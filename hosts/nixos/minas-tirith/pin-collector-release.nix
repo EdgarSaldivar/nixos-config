@@ -10,15 +10,20 @@
   # iOS only, also in the range). The search fill's fingerprint backfill (#430): `app.maintenance.search_backfill
   # export`, a read-only export of the pins with no searchable picture for the Mac's tools/search_fill, and
   # single-source review batches in `app.maintenance.search_vectors ingest` (single-source pins a person reviewed one
-  # by one, with that review's note; shown on Catalog > Search fingerprints). Discovery's trial (#429):
-  # `app.maintenance.search_discovery export`, read-only. No new settings; search vectors stay behind their switch. ONE
-  # PRODUCTION MIGRATION, 20261126_fpreview01 (from 20261124_autotick01): two columns on search_vector_batches (one
-  # with a constant default, so no row is rewritten) and one check, additive, under a 5 s lock_timeout. Rollback is
-  # not image-only: the API's init check (alembic current --check-heads) refuses e2c5cf9d's image on an fpreview01
-  # database, so `alembic downgrade 20261124_autotick01` (with this image) comes first, and it refuses while a
-  # single-source review batch holds any search vector (purge that batch's vectors first). The model image is the live
-  # base relabelled (model-service/, seed-data/ and .dockerignore unchanged since e2c5cf9d; RootFS matches). Published
-  # by hand on nardol; both revision labels and the API's .build-sha verified.
+  # by one, with that review's note; shown on Catalog > Search fingerprints). #430 also changes whose thumbnails may
+  # become fingerprints (ADR 0022 as amended 2026-11-26): ingest now accepts thumbnails whose result is on Instagram,
+  # Facebook, Threads, Reddit or TikTok (e2c5cf9d refused them), each platform counted as its own source group, the
+  # runner cutting them to the pin and dropping any cut that shows a face; their link is kept only for a takedown
+  # (`search_vectors purge --site`). Discovery's trial (#429): `app.maintenance.search_discovery export`, read-only. No
+  # new settings; search vectors stay behind their switch. ONE PRODUCTION MIGRATION, 20261126_fpreview01 (from
+  # 20261124_autotick01): two columns on search_vector_batches (one with a constant default, so no row is rewritten) and
+  # one check, additive, under a 5 s lock_timeout. Rollback is not image-only: the API's init check (alembic current
+  # --check-heads) refuses e2c5cf9d's image on an fpreview01 database, so `alembic downgrade 20261124_autotick01` (with
+  # this image) comes first, and it refuses while a single-source review batch holds any search vector (purge that
+  # batch's vectors first). Vectors from those five platforms survive a rollback, and e2c5cf9d counts them once
+  # released; `search_vectors purge --site <platform> --write` removes them if e2c5cf9d's rule must hold again. The
+  # model image is the live base relabelled (model-service/, seed-data/ and .dockerignore unchanged since e2c5cf9d;
+  # RootFS matches). Published by hand on nardol; both revision labels and the API's .build-sha verified.
   #
   # Release e2c5cf9d (release 5; the owner's "go for it all with your recs", 2026-11-26): PinCollector #422, #423,
   # #425, #427, #426 and #428, 76 commits on top of 2cbfc18d (with #421, the Mac art job, and #424, iOS only, already on
