@@ -13,8 +13,8 @@
   # Image published from reviewed Dungeon Scriber commit 87ec2336f3d2f57b79ddb076026aab93f90e7122:
   # 3068197b plus #200 to #217. Server changes: voice retention (migration 0058:
   # voice_profiles.last_used_at; the API's maintenance run deletes voice data on the privacy
-  # policy's schedule, switched by api.voiceRetention below, "count" in this release, so it only
-  # logs what would go), the premium beta API (migration 0059: grants, the allowance, premium
+  # policy's schedule, switched by api.voiceRetention below, "count" at the release, then "on"
+  # in a commit of its own), the premium beta API (migration 0059: grants, the allowance, premium
   # runs, members' notes and recaps, withdrawal triggers; premium comes only from a campaign's
   # grant, every PREMIUM_* setting stays unset, so no premium job is enqueued or leased and Beta
   # premium isn't offered; DEFAULT_ENTITLEMENTS stays beta-all, which never expands to a premium
@@ -149,6 +149,6 @@
     # profiles each rule would delete, "on" deletes. The first deleting run is a production
     # data deletion: raise it to "on" only in a commit of its own, with the owner's go, after
     # a "count" run (see the runbook).
-    voiceRetention = "count";
+    voiceRetention = "on";
   };
 }
