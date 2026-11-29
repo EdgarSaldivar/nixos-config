@@ -6,6 +6,26 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release eeb2f7e8 (release 6, 2026-11-28): PinCollector #430 and #429, 22 commits on top of e2c5cf9d (with #431, iOS
+  # only, also in the range). The search fill's fingerprint backfill (#430): `app.maintenance.search_backfill export`, a
+  # read-only export of the pins with no searchable picture for the Mac's tools/search_fill, and single-source review
+  # batches in `app.maintenance.search_vectors ingest` (single-source pins a person reviewed one by one, with that
+  # review's note; shown on Catalog > Search fingerprints). #430 also changes whose thumbnails may become fingerprints
+  # (owner-approved, ADR 0021 and 0022 as amended 2026-11-26): ingest now accepts thumbnails whose result is on
+  # Instagram, Facebook, Threads, Reddit or TikTok in ordinary batches (e2c5cf9d refused them), each platform counted as
+  # its own source group, the runner cutting them to the pin and dropping any cut that shows a face; their link is kept
+  # only for a takedown (`search_vectors purge --site`). Discovery's trial (#429): `app.maintenance.search_discovery
+  # export`, read-only. No new settings; search vectors stay behind their switch. ONE PRODUCTION MIGRATION,
+  # 20261126_fpreview01 (from 20261124_autotick01): two columns on search_vector_batches (one with a constant default,
+  # so no row is rewritten) and one check, additive, under a 5 s lock_timeout. Rollback is not image-only: the API's
+  # init check (alembic current --check-heads) refuses e2c5cf9d's image on an fpreview01 database, so `alembic downgrade
+  # 20261124_autotick01` (with this image) comes first, and it refuses while a single-source review batch holds any
+  # search vector (purge that batch's vectors first). Vectors from those five platforms survive the downgrade and a
+  # rollback, and e2c5cf9d counts them once released; `search_vectors purge --site <platform> --write` removes them if
+  # e2c5cf9d's rule must hold again, a production write that needs its own go. The model image is the live base
+  # relabelled (model-service/, seed-data/ and .dockerignore unchanged since e2c5cf9d; RootFS matches). Published by
+  # hand on nardol; both revision labels and the API's .build-sha verified.
+  #
   # Release e2c5cf9d (release 5; the owner's "go for it all with your recs", 2026-11-26): PinCollector #422, #423,
   # #425, #427, #426 and #428, 76 commits on top of 2cbfc18d (with #421, the Mac art job, and #424, iOS only, already on
   # master). The asking-price due list's art arm for art-only release pins (#422; asking ingest stays off). Search
@@ -332,9 +352,9 @@
   photoScreeningKey = true;
   photoChecks = true;
   peopleReportsAlert = false;
-  gitRevision = "e2c5cf9db6d266610ef6fe3550f7ee3137ce76db";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:0acee897ec0d4be6efa9fb5668cc53bd92c196387b34978f67827c799bc1b144";
-  apiImageRevision = "e2c5cf9db6d266610ef6fe3550f7ee3137ce76db";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:e043156b64134e44a4540c977c8187ce81f53a83efd36b055b427af0658754c0";
-  modelImageRevision = "e2c5cf9db6d266610ef6fe3550f7ee3137ce76db";
+  gitRevision = "eeb2f7e8d7ec5629ff0c2d0d96a4d9d314a5ba66";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:3a087e3441a8b27ee811ab5ede138d551f32d9c6b3509c4d44e6d474709a35b7";
+  apiImageRevision = "eeb2f7e8d7ec5629ff0c2d0d96a4d9d314a5ba66";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:a999150db3155e870b49608baaa7cb039da2ae2a1b989fb0b4ed05b5105ff9a3";
+  modelImageRevision = "eeb2f7e8d7ec5629ff0c2d0d96a4d9d314a5ba66";
 }
