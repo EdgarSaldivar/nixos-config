@@ -57,6 +57,7 @@ let
       rotationRateLimitMax = 600;
       serverSpeakerNaming = true;
       modelArtifacts = false;
+      voiceRetention = "off";
     };
   };
   valid = off // {
@@ -218,6 +219,45 @@ if
     valid
     // {
       api = builtins.removeAttrs valid.api [ "serverSpeakerNaming" ];
+    }
+  )
+  # Voice retention is exactly off, count or on, never absent.
+  || !accepts (
+    valid
+    // {
+      api = valid.api // {
+        voiceRetention = "count";
+      };
+    }
+  )
+  || !accepts (
+    valid
+    // {
+      api = valid.api // {
+        voiceRetention = "on";
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = valid.api // {
+        voiceRetention = "ON";
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = valid.api // {
+        voiceRetention = true;
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = builtins.removeAttrs valid.api [ "voiceRetention" ];
     }
   )
   # The model switch is a boolean too, and the model store is its own dataset.
