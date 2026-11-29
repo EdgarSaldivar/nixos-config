@@ -49,6 +49,25 @@ Secrets reach Pods only as mounted files. The API and migration containers read
 own shell. They are never `secretKeyRef` env, whose resolved values persist in
 containerd's on-disk metadata.
 
+### Voice retention
+
+`api.voiceRetention` sets `VOICE_RETENTION`, the API's own deletion of voice data on the
+schedule its privacy policy promises: a revoked voice profile after 30 days, a member's
+one-campaign profile 12 months after they left, a retired guest's profiles 12 months after
+retirement, and any profile unused for 24 months. Each profile is deleted as a person's own
+deletion is; the audio goes with the next blob collection.
+
+- `"off"` (the API's default) leaves voice data alone.
+- `"count"` logs, at each maintenance run, how many profiles each rule would delete. It
+  deletes and writes nothing.
+- `"on"` deletes.
+
+The contract accepts only these three values, and the key must be present. Each change rolls
+the API (Recreate). The first deleting run is a production data deletion: raise the value to
+`"on"` only in a commit of its own, with the owner's go, after a `"count"` run whose log shows
+what would go (`voiceRetentionDue` in the `recording maintenance run completed` line). Going
+back to `"count"` or `"off"` stops further deletions; it can't bring a deleted profile back.
+
 ## What merging changes with every gate off
 
 Merging this into `master` and rebuilding does not start a Pod, create a Secret or read a

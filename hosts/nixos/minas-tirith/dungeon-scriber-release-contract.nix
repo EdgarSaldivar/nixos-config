@@ -98,6 +98,13 @@ in
     assert lib.assertMsg (builtins.isBool (
       release.api.serverSpeakerNaming or null
     )) "Dungeon Scriber api.serverSpeakerNaming must be a boolean";
+    # The API refuses to start on any other value, and a missing key would silently take
+    # the API's default ("off"), so both are refused here.
+    assert lib.assertMsg (lib.elem (release.api.voiceRetention or null) [
+      "off"
+      "count"
+      "on"
+    ]) "Dungeon Scriber api.voiceRetention must be \"off\", \"count\" or \"on\"";
     assert lib.assertMsg (isStaticNodePort release.tailnet.port)
       "The Dungeon Scriber tailnet port must be a static-band NodePort (30000-30085)";
     assert lib.assertMsg (

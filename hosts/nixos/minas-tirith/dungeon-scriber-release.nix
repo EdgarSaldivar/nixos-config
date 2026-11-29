@@ -10,32 +10,32 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit
-  # 3068197b61c7e664316f20b971b3b569666b3976: d7922ecb plus #148 to #198 (it supersedes the
-  # never-switched b4298e8c pin). Server changes: homebrew capabilities and delivery (an app
-  # is served only the homebrew, characters and cards it can read, and is told to update
-  # otherwise), Codex factions and structured facts (migration 0056: a faction kind and a
-  # codex_facts table with hold triggers), feature text of the SRD character pack as table
-  # rows (catalog 63e03d1f, the same mechanics as 95f1ff7e, so stored characters stay accepted
-  # and are re-pinned on their next write), a homebrew item's attunement classes checked
-  # against the pack, and the license registry's multi-slot card reader
-  # (q2-ev9-multi5-coreml), already in the model dataset: this image lists six phone models
-  # and accepts that reader's cards. CODEX_ENGINE_FEATURES and HOMEBREW_ENGINE_FEATURES stay
-  # unset (empty), so the ConfigMap is unchanged. The migration Job (renamed with the
-  # digest) applies 0056.
-  # GitHub Actions was unavailable, so the image was built from a clean `git archive` of
-  # that commit with `docker buildx` (linux/amd64, min provenance) on the owner's build
-  # host and pushed to the same package. Its org.opencontainers.image.revision label matches
-  # the commit (User node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package
-  # is private, so pulls need the dungeon-scriber-registry Secret, and the runbook proves a
-  # pull of this digest with it on the API's node before the switch. The previous image
-  # (d7922ecb, sha256:0826dffd…) runs on this schema and is a way back after one SQL step
-  # that pins characters on 63e03d1f back to 95f1ff7e (the release runbook's
-  # rollback-repin.sql); without it, d7922ecb answers 409 rule_pack_unavailable for
-  # characters written under this image, and it refuses new cards from the multi-slot
-  # reader. The earlier releases' rollback notes (ab54d537, de9dcc66, 0053 to 0055, and
-  # never below a96d244b once an offline hold exists) still apply below that. No production
-  # worker runs, and nardol's worker pin is unchanged.
+  # Image published from reviewed Dungeon Scriber commit 87ec2336f3d2f57b79ddb076026aab93f90e7122:
+  # 3068197b plus #200 to #217. Server changes: voice retention (migration 0058:
+  # voice_profiles.last_used_at; the API's maintenance run deletes voice data on the privacy
+  # policy's schedule, switched by api.voiceRetention below, "count" in this release, so it only
+  # logs what would go), the premium beta API (migration 0059: grants, the allowance, premium
+  # runs, members' notes and recaps, withdrawal triggers; premium comes only from a campaign's
+  # grant, every PREMIUM_* setting stays unset, so no premium job is enqueued or leased and Beta
+  # premium isn't offered; DEFAULT_ENTITLEMENTS stays beta-all, which never expands to a premium
+  # capability), the training consent wording each answer was given to (migration 0060, two
+  # nullable columns), and two license-registry entries, q2-ev9-multi5-pn3-coreml (the multi-slot
+  # card reader with the phone notes slot filled) and its slot patch, already in the model
+  # dataset: this image lists eight phone models; the previous image skips the two new ones. The
+  # migration Job (renamed with the digest) applies 0058 to 0060; all three are additive and the
+  # previous image runs on them. No SRD pack changed, so stored characters are unaffected.
+  # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
+  # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
+  # to the same package. Its org.opencontainers.image.revision label matches the commit (User
+  # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
+  # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
+  # on the API's node before the switch. The previous image (3068197b, sha256:bb4d8efe…) is the
+  # way back with no SQL step before it serves, while no app build pins the new reader; training
+  # choices made while it serves keep the new wording column's earlier value, so a roll forward
+  # afterwards resets the wording of those answers first (the release runbook's
+  # rollforward-wording.sql). The earlier releases' rollback notes (d7922ecb, ab54d537, de9dcc66,
+  # 0053 to 0056, and never below a96d244b once an offline hold exists) still apply below that. No
+  # production worker runs, and nardol's worker pin is unchanged.
   staged = true;
   enabled = true;
   # Set only after secrets/dungeon-scriber.yaml exists with every key the runbook
@@ -45,9 +45,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "3068197b61c7e664316f20b971b3b569666b3976";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:bb4d8efea82d190203b4bda511f1f026dd7dc59e68094972925eab11e75e33ba";
-  apiImageRevision = "3068197b61c7e664316f20b971b3b569666b3976";
+  gitRevision = "87ec2336f3d2f57b79ddb076026aab93f90e7122";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:30d5ed64aeea56fc3cdd7322b0d299c1331e09928e8e89589e9da5d0a195bb26";
+  apiImageRevision = "87ec2336f3d2f57b79ddb076026aab93f90e7122";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
@@ -142,5 +142,13 @@
     # exist on minas (runbook). false is the off switch: the API serves an empty
     # model manifest and nothing else changes.
     modelArtifacts = true;
+    # VOICE_RETENTION: the API's maintenance run deletes voice data on the privacy policy's
+    # schedule (Dungeon Scriber ADR 0015 amendment 2026-11-27): a revoked profile after 30
+    # days, a member who left or a retired guest after 12 months, any profile unused for 24
+    # months. "off" leaves voice data alone (the API's default), "count" only logs how many
+    # profiles each rule would delete, "on" deletes. The first deleting run is a production
+    # data deletion: raise it to "on" only in a commit of its own, with the owner's go, after
+    # a "count" run (see the runbook).
+    voiceRetention = "count";
   };
 }

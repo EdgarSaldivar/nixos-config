@@ -79,6 +79,7 @@ let
       rotationRateLimitMax = 600;
       serverSpeakerNaming = true;
       modelArtifacts = false;
+      voiceRetention = "off";
     };
   };
   direct = off // {
@@ -115,6 +116,13 @@ let
     };
   };
 
+  # Serve, with voice retention deleting.
+  retentionOn = https // {
+    api = https.api // {
+      voiceRetention = "on";
+    };
+  };
+
   # Serve, with the phone model volume mounted.
   models = https // {
     api = https.api // {
@@ -144,6 +152,7 @@ let
     https = render https;
     draining = render draining;
     namingOff = render namingOff;
+    retentionOn = render retentionOn;
     models = render models;
   };
 
@@ -444,8 +453,8 @@ else
         || fail "the model PersistentVolume is not at the release's modelHostPath"
 
       # The settings hash covers the COMPLETE ConfigMap data, every key.
-      for f in ${renders.declared} ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.namingOff} ${renders.models}; do
-        for key in NODE_ENV HOST PORT BLOB_ROOT TRUST_PROXY_HOPS LOG_LEVEL DEFAULT_ENTITLEMENTS AUTH_LOGIN_RATE_LIMIT_MAX AUTH_ROTATION_RATE_LIMIT_MAX SERVER_SPEAKER_NAMING_ENABLED; do
+      for f in ${renders.declared} ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.namingOff} ${renders.retentionOn} ${renders.models}; do
+        for key in NODE_ENV HOST PORT BLOB_ROOT TRUST_PROXY_HOPS LOG_LEVEL DEFAULT_ENTITLEMENTS AUTH_LOGIN_RATE_LIMIT_MAX AUTH_ROTATION_RATE_LIMIT_MAX SERVER_SPEAKER_NAMING_ENABLED VOICE_RETENTION; do
           [ -n "$(q "select(.kind == \"ConfigMap\") | .data.$key // \"\"" "$f")" ] || fail "ConfigMap lacks $key"
         done
         data_hash=$(q 'select(.kind == "ConfigMap") | .data' "$f" | yq -o=json -I=0 '.' | tr -d '\n' | sha256sum | cut -d' ' -f1)
@@ -459,6 +468,14 @@ else
       [ "$(naming ${renders.namingOff})" = false ] || fail "serverSpeakerNaming = false does not render SERVER_SPEAKER_NAMING_ENABLED=false"
       [ "$(confighash ${renders.namingOff})" != "$(confighash ${renders.https})" ] \
         || fail "switching speaker naming does not change the Pod template"
+
+      # Voice retention: the API accepts exactly off, count or on, and switching it rolls the Pod.
+      retention() { q 'select(.kind == "ConfigMap") | .data.VOICE_RETENTION' "$1"; }
+      case "$(retention ${renders.declared})" in off | count | on) ;; *) fail "VOICE_RETENTION is not off, count or on" ;; esac
+      [ "$(retention ${renders.https})" = off ] || fail "voiceRetention = \"off\" does not render VOICE_RETENTION=off"
+      [ "$(retention ${renders.retentionOn})" = on ] || fail "voiceRetention = \"on\" does not render VOICE_RETENTION=on"
+      [ "$(confighash ${renders.retentionOn})" != "$(confighash ${renders.https})" ] \
+        || fail "switching voice retention does not change the Pod template"
 
       # All off: nothing runs, nothing is exposed, nothing is admitted.
       [ -z "$(q 'select(.spec.replicas != null and .spec.replicas != 0) | .metadata.name' ${renders.off})" ] \

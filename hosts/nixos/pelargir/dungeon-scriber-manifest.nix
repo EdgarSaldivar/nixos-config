@@ -92,6 +92,7 @@ let
     AUTH_LOGIN_RATE_LIMIT_MAX = toString release.api.loginRateLimitMax;
     AUTH_ROTATION_RATE_LIMIT_MAX = toString release.api.rotationRateLimitMax;
     SERVER_SPEAKER_NAMING_ENABLED = lib.boolToString release.api.serverSpeakerNaming;
+    VOICE_RETENTION = release.api.voiceRetention;
   }
   // lib.optionalAttrs release.api.modelArtifacts { MODEL_ARTIFACT_DIR = modelRoot; };
   # JSON is valid YAML, and builtins.toJSON quotes every value as a string.
