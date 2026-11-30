@@ -25,6 +25,7 @@ let
     "postgres_password"
     "database_url"
     "internal_worker_tokens"
+    "report_watch_ping_url"
   ];
   expectedKeys = runtimeKeys ++ lib.optional release.registryPullSecretReady "ghcr_dockerconfigjson";
 

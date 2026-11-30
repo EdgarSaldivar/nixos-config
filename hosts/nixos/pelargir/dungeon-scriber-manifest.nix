@@ -93,6 +93,9 @@ let
     AUTH_ROTATION_RATE_LIMIT_MAX = toString release.api.rotationRateLimitMax;
     SERVER_SPEAKER_NAMING_ENABLED = lib.boolToString release.api.serverSpeakerNaming;
     VOICE_RETENTION = release.api.voiceRetention;
+    # The report watch pings its healthchecks check's /fail URL once an undecided
+    # report has waited longer than this (whole hours, 1-168).
+    REPORT_WATCH_OVERDUE_HOURS = "12";
   }
   // lib.optionalAttrs release.api.modelArtifacts { MODEL_ARTIFACT_DIR = modelRoot; };
   # JSON is valid YAML, and builtins.toJSON quotes every value as a string.

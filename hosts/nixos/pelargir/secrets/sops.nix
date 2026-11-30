@@ -251,6 +251,9 @@ in
       # Only `workerId:sha256hex(token)` entries. The raw worker tokens never enter
       # this repository or this cluster; they live solely with the workers.
       dungeon_scriber_internal_worker_tokens = dungeonScriberSecret "internal_worker_tokens";
+      # The report watch's healthchecks ping URL. Anyone holding it can mark the
+      # check healthy, so it is a secret, not a setting.
+      dungeon_scriber_report_watch_ping_url = dungeonScriberSecret "report_watch_ping_url";
     }
     // lib.optionalAttrs dungeonScriberRelease.registryPullSecretReady {
       dungeon_scriber_ghcr_dockerconfigjson = dungeonScriberSecret "ghcr_dockerconfigjson";
