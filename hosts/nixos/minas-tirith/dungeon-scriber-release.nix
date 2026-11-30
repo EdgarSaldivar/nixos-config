@@ -10,31 +10,26 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 87ec2336f3d2f57b79ddb076026aab93f90e7122:
-  # 3068197b plus #200 to #217. Server changes: voice retention (migration 0058:
-  # voice_profiles.last_used_at; the API's maintenance run deletes voice data on the privacy
-  # policy's schedule, switched by api.voiceRetention below, "count" at the release, then "on"
-  # in a commit of its own), the premium beta API (migration 0059: grants, the allowance, premium
-  # runs, members' notes and recaps, withdrawal triggers; premium comes only from a campaign's
-  # grant, every PREMIUM_* setting stays unset, so no premium job is enqueued or leased and Beta
-  # premium isn't offered; DEFAULT_ENTITLEMENTS stays beta-all, which never expands to a premium
-  # capability), the training consent wording each answer was given to (migration 0060, two
-  # nullable columns), and two license-registry entries, q2-ev9-multi5-pn3-coreml (the multi-slot
-  # card reader with the phone notes slot filled) and its slot patch, already in the model
-  # dataset: this image lists eight phone models; the previous image skips the two new ones. The
-  # migration Job (renamed with the digest) applies 0058 to 0060; all three are additive and the
-  # previous image runs on them. No SRD pack changed, so stored characters are unaffected.
+  # Image published from reviewed Dungeon Scriber commit 523fcfe4b0c4a20653a11456a84b56401154e619: 87ec2336 plus #209, #216, #218,
+  # #219 and #221. Server changes: the beta's table safety (migration 0061: the age check at
+  # sign-up, users.adult_confirmed_at, only that and its time; reports about a person or a night
+  # for the operator's queue; blocks, which keep a person out of a campaign, and hides, which hide
+  # another person's additions for one viewer) and night bug reports (migration 0062:
+  # night_problems, an optional clip of the reporter's own recording with holds and DM-only speech
+  # silenced, deleted when the report is decided; a person report may name the night). The report
+  # watch stays off: REPORT_WATCH_PING_URL is unset, so the ConfigMap is unchanged. #216 and #221
+  # change no server code; #209 adds phone contracts. The migration Job (renamed with the digest)
+  # applies 0061 and 0062; both are additive and the previous image runs on them, but it doesn't
+  # enforce blocks or ask the age. No SRD pack or model registry change.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image (3068197b, sha256:bb4d8efe…) is the
-  # way back with no SQL step before it serves, while no app build pins the new reader; training
-  # choices made while it serves keep the new wording column's earlier value, so a roll forward
-  # afterwards resets the wording of those answers first (the release runbook's
-  # rollforward-wording.sql). The earlier releases' rollback notes (d7922ecb, ab54d537, de9dcc66,
-  # 0053 to 0056, and never below a96d244b once an offline hold exists) still apply below that. No
+  # on the API's node before the switch. The previous image (87ec2336, sha256:30d5ed64…) is the
+  # way back with no SQL step; the earlier releases' rollback notes (3068197b, d7922ecb, ab54d537,
+  # de9dcc66, 0053 to 0056, never below a96d244b once an offline hold exists, and the consent
+  # wording reset after a stay on an image older than 0cae6985) still apply below that. No
   # production worker runs, and nardol's worker pin is unchanged.
   staged = true;
   enabled = true;
@@ -45,9 +40,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "87ec2336f3d2f57b79ddb076026aab93f90e7122";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:30d5ed64aeea56fc3cdd7322b0d299c1331e09928e8e89589e9da5d0a195bb26";
-  apiImageRevision = "87ec2336f3d2f57b79ddb076026aab93f90e7122";
+  gitRevision = "523fcfe4b0c4a20653a11456a84b56401154e619";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:7b76ad1d0d803cafbc453fee846884abf6ada50f6f07431f90ccb65b147bedfa";
+  apiImageRevision = "523fcfe4b0c4a20653a11456a84b56401154e619";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
