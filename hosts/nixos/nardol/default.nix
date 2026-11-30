@@ -16,6 +16,8 @@
     ./hardware-configuration.nix
     ./boot.nix
     ./disk-guard.nix
+    # Hardware watchdog, reboot on panic or hard lockup, machine-check records.
+    ./recovery.nix
     ./wolf.nix
 
     ../../../modules/nixos/roles/game-streaming-docker.nix
