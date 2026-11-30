@@ -231,7 +231,8 @@ in
         for src in \
           ${config.sops.secrets.dungeon_scriber_postgres_password.path} \
           ${config.sops.secrets.dungeon_scriber_database_url.path} \
-          ${config.sops.secrets.dungeon_scriber_internal_worker_tokens.path}; do
+          ${config.sops.secrets.dungeon_scriber_internal_worker_tokens.path} \
+          ${config.sops.secrets.dungeon_scriber_report_watch_ping_url.path}; do
           if [ ! -f "$src" ]; then
             echo "required tmpfs secret source missing at $src" >&2
             exit 1
@@ -251,6 +252,7 @@ in
           --from-file=postgres-password=${config.sops.secrets.dungeon_scriber_postgres_password.path} \
           --from-file=database-url=${config.sops.secrets.dungeon_scriber_database_url.path} \
           --from-file=internal-worker-tokens=${config.sops.secrets.dungeon_scriber_internal_worker_tokens.path} \
+          --from-file=report-watch-ping-url=${config.sops.secrets.dungeon_scriber_report_watch_ping_url.path} \
           --dry-run=client -o yaml \
           | k3s kubectl apply -f -
       ''}
