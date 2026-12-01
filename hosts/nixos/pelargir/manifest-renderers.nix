@@ -27,6 +27,9 @@ let
   pinCollectorPhotoScreeningKey = pinCollectorRelease.photoScreeningKey or false;
   pinCollectorPhotoChecks = pinCollectorRelease.photoChecks or false;
   pinCollectorPeopleReportsAlert = pinCollectorRelease.peopleReportsAlert or false;
+  # Gift lists: the switch alone (see collectorPagesApiConfig and apiFeatureGatesAnnotation). Its
+  # key is the collector pages' link key, which collectorPages mounts.
+  pinCollectorGiftLists = pinCollectorRelease.giftLists or false;
   # The one-time stardust conversion: null, "dry-run", "apply" or "refresh".
   pinCollectorStardustConversion = pinCollectorRelease.stardustConversion or null;
 
@@ -242,6 +245,13 @@ let
         "# Set only when the release sets peopleReportsAlert (manifest-renderers.nix)."
         "PIN_COLLECTOR_PEOPLE_REPORTS_ALERT_URL_FILE: /run/secrets/pin-collector/people-reports-alert-url"
       ]
+      # Gift lists are the API's alone, and off by the app's default, so the switch is set only
+      # when on. The release contract refuses it without collectorPages, whose link key signs
+      # the gift page's cookie.
+      ++ lib.optionals pinCollectorGiftLists [
+        "# Set only when the release sets giftLists (manifest-renderers.nix)."
+        "PIN_COLLECTOR_GIFT_LISTS_ENABLED: \"true\""
+      ]
     );
     collectorLinkKeyItem = pinCollectorRuntimeSecretItems;
     # A ConfigMap edit does not restart the Pods reading it, and unlike collectorPages the
@@ -258,7 +268,9 @@ let
       )
       # The photo check's switch is a ConfigMap edit too. It gets an annotation of its own, so the
       # feature-gates value above stays what it is; off, it adds nothing.
-      + lib.optionalString pinCollectorPhotoChecks "\n        pin-collector.saldivar.io/photo-checks: \"on\"";
+      + lib.optionalString pinCollectorPhotoChecks "\n        pin-collector.saldivar.io/photo-checks: \"on\""
+      # So is the gift lists' switch, with an annotation of its own for the same reason.
+      + lib.optionalString pinCollectorGiftLists "\n        pin-collector.saldivar.io/gift-lists: \"on\"";
   };
   # The API's optional runtime-secret items, rendered into the template's one
   # @collectorLinkKeyItem@ line (14 spaces in, in both templates that carry it). With every

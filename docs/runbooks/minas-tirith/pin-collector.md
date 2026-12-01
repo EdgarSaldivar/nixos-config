@@ -98,6 +98,13 @@ image.
   restarts the API with the release. `plus_beta_open` keeps the app's default (true), so
   while it is on every signed-in account has Plus. Turn stardust on only after the
   conversion below. Neither gate renames the migration Job.
+- `giftLists = true` (PinCollector #434, gift lists) sets `PIN_COLLECTOR_GIFT_LISTS_ENABLED: "true"`
+  in the API ConfigMap, and the API Pod's own `pin-collector.saldivar.io/gift-lists` annotation
+  restarts the API onto it. It adds no secret: the gift page's cookie is signed with the
+  collector pages' link key, so the release contract refuses it without `collectorPages`. Off
+  (the default) every gift list route answers 404. Turn it on in a release whose image carries
+  the gift list (its migration adds two tables) and after the app that shows Share wish list has
+  shipped. It does not rename the migration Job (`checks/pin-collector-gift-lists-gate.nix`).
 
 - `suggestDetailsKeys = true` (PinCollector Step 3 of Suggest details, PR #251, and later) declares
   `serpapi_api_key`, `searchapi_api_key` (PinCollector #279 and later) and `detail_reader_api_key`

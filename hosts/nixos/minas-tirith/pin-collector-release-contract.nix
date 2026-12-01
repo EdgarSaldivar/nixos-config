@@ -106,6 +106,14 @@ in
     assert lib.assertMsg (builtins.isBool (
       release.peopleReportsAlert or false
     )) "PinCollector peopleReportsAlert must be a boolean";
+    # Gift lists (PinCollector #434): a collector's private link to their wish list. The switch
+    # alone: the page's cookie is signed with the collector pages' link key, so it needs
+    # collectorPages, which mounts that key; without it the app would keep gift lists off.
+    assert lib.assertMsg (builtins.isBool (
+      release.giftLists or false
+    )) "PinCollector giftLists must be a boolean";
+    assert lib.assertMsg (!(release.giftLists or false) || (release.collectorPages or false))
+      "PinCollector giftLists needs collectorPages, which mounts the link key that signs the gift page's cookie";
     # The nightly release import mounts the reader's key, so it needs the release that declares it.
     assert lib.assertMsg (builtins.isBool (
       release.releaseImport or false
