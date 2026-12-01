@@ -1,1 +1,1 @@
-"ghcr.io/edgarsaldivar/nardol-xfce-vpn@sha256:4252c70cfd61ec9f823ecf68bc04f208dccf1a818ff6ebcc3de39266656563b6"
+"ghcr.io/edgarsaldivar/nardol-xfce-vpn@sha256:e7b4a20c245a3c2d711b30179a00e8ae1a3f2cfd163f7c3d7bf14056c489a8dc"
