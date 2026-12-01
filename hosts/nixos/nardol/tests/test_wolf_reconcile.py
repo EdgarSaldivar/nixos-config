@@ -209,7 +209,8 @@ def test_existing_one_player_path_backups_and_byte_stable_second_run(template, t
     "ghcr.io/games-on-whales/xfce:edge",
     PINS["ghcr.io/games-on-whales/xfce:edge"],
 ])
-def test_owner_xfce_vpn_upgrade_preserves_state_and_guest(template, tmp_path, old_image):
+@pytest.mark.parametrize("literal", [False, True])
+def test_owner_xfce_vpn_upgrade_preserves_state_and_guest(template, tmp_path, old_image, literal):
     config = tmp_path / "config.toml"
     reconcile.run(template, config, PATHS, PINS)
     doc = tomlkit.parse(config.read_text())
@@ -220,7 +221,9 @@ def test_owner_xfce_vpn_upgrade_preserves_state_and_guest(template, tmp_path, ol
     runner["mounts"].remove(reconcile.VPN_NETPLAN_MOUNT)
     base_create = json.loads(runner["base_create_json"])
     del base_create["HostConfig"]["NetworkMode"]
-    runner["base_create_json"] = json.dumps(base_create)
+    runner["base_create_json"] = tomlkit.string(
+        json.dumps(base_create, indent=2), literal=literal, multiline=True
+    )
     owner["video"] = {"source": "custom-video"}
     doc["paired_clients"].append({"client_id": "retained"})
     guest_before = copy.deepcopy(app(doc, "guest", "Desktop (xfce)"))

@@ -568,9 +568,8 @@ def migrate_owner_xfce_vpn(doc: Any, template: Any) -> None:
         assign_preserving_trivia(runner, "image", new_app["runner"]["image"])
         runner["devices"].append(VPN_TUN_DEVICE)
         runner["mounts"].append(VPN_NETPLAN_MOUNT)
-        previous_create = json.loads(plain(runner["base_create_json"]))
-        previous_create["HostConfig"]["NetworkMode"] = "bridge"
-        assign_preserving_trivia(runner, "base_create_json", json.dumps(previous_create, indent=2))
+        reviewed_runner = raw_app_map(template)["user"]["Desktop (xfce)"]["runner"]
+        runner["base_create_json"] = copy.deepcopy(reviewed_runner["base_create_json"])
 
 
 def parse(text: str, label: str) -> Any:
