@@ -2,10 +2,12 @@
   lib,
   paths,
   optionalApp ? null,
+  ownerXfceImage,
 }:
 let
   # These hashes are the recursive semantic identities of each complete app
-  # table after removing only video/audio and parsing base_create_json. They
+  # table after removing video/audio, parsing base_create_json, and replacing
+  # the exact reviewed owner XFCE (or optional Eglantine) image with a token. They
   # make process runners just as reviewable as containers without maintaining
   # a dangerous allowlist of selected fields.
   baseExpectedHashes = {
@@ -20,7 +22,7 @@ let
       Pegasus = "71ac49162a4bad283065ed852d376e3c630b504db0de3018680232370d270351";
       Lutris = "ab3f3ed6f15ec0e64a892d19cec0a12eedaf76ea9b10bbb25852b529095df4e3";
       Prismlauncher = "7db14fa2870a5ce00334ba8b33acfcd06cc4bfc1107831e6a8e34bbc8c9b7db6";
-      "Desktop (xfce)" = "1c4fd7588fd71a67ae5fb43c8d2c82aa082b1beced7e58b0b2206d5c75db786a";
+      "Desktop (xfce)" = "7700ed371636cb6c9400a7f0e20e846082e2634684e6403300a41dd5e3d80279";
       EmulationStation = "54e8a466c3d28a912cf439316cf66df495882fbe368e882abacb3ad890a66500";
       Kodi = "91648eb6d0aa67d21e708cd25692136c9eb4b831096fadd9d5984956fe4c88bb";
     };
@@ -75,7 +77,7 @@ let
     values:
     lib.foldl' (seen: value: if lib.elem value seen then seen else seen ++ [ value ]) [ ] values;
   normalizeApp =
-    app:
+    profileId: app:
     let
       withoutOverrides = builtins.removeAttrs app [
         "video"
@@ -84,6 +86,12 @@ let
       runner = withoutOverrides.runner or { };
       imageCheckedRunner =
         if
+          profileId == "user"
+          && (app.title or "") == "Desktop (xfce)"
+          && (runner.image or null) == ownerXfceImage
+        then
+          runner // { image = "@OWNER_XFCE_IMAGE@"; }
+        else if
           (app.title or "") == "Eglantine"
           && optionalApp != null
           && (runner.image or null) == optionalApp.runner.image
@@ -98,7 +106,8 @@ let
           imageCheckedRunner;
     in
     withoutOverrides // { runner = normalizedRunner; };
-  appHash = app: builtins.hashString "sha256" (builtins.toJSON (normalizeApp app));
+  appHash =
+    profileId: app: builtins.hashString "sha256" (builtins.toJSON (normalizeApp profileId app));
   splitMount = mount: lib.splitString ":" mount;
   mountSource = mount: builtins.head (splitMount mount);
   mountMode =
@@ -137,7 +146,7 @@ let
             app:
             app ? title
             && builtins.hasAttr app.title expectedHashes.${profileId}
-            && appHash app == expectedHashes.${profileId}.${app.title}
+            && appHash profileId app == expectedHashes.${profileId}.${app.title}
           ) apps;
           multiplicityValid = lib.all (
             title:

@@ -39,7 +39,9 @@ let
   expectedValheimMount = "/etc/nardol/valheim-launch:/etc/nardol/valheim-launch:ro";
   gameFocusRule = cfg.environment.etc."nardol/sway-game-focus.conf";
   wolfPaths = import ../hosts/nixos/nardol/wolf-paths.nix;
+  xfceVpnImage = import ../hosts/nixos/nardol/wolf/xfce-vpn-image.nix;
   imagePins = {
+    "ghcr.io/edgarsaldivar/nardol-xfce-vpn:staged" = xfceVpnImage;
     "ghcr.io/games-on-whales/es-de:edge" =
       "ghcr.io/games-on-whales/es-de@sha256:f5d1037e9dd6ff7406e190e00457152d0a9dcb4adbc32fe2132585cb5bbe7829";
     "ghcr.io/games-on-whales/firefox:edge" =
@@ -66,12 +68,22 @@ let
     builtins.readFile ../hosts/nixos/nardol/wolf-config.template.toml
   );
   wolfConfig = builtins.fromTOML wolfConfigText;
+  xfceApp =
+    profileId:
+    let
+      profile = builtins.head (builtins.filter (item: item.id == profileId) wolfConfig.profiles);
+    in
+    builtins.head (builtins.filter (app: app.title == "Desktop (xfce)") profile.apps);
+  ownerXfce = xfceApp "user";
+  guestXfce = xfceApp "guest";
+  ownerXfceHostConfig = (builtins.fromJSON ownerXfce.runner.base_create_json).HostConfig;
   steamApps = lib.concatMap (
     profile: builtins.filter (app: (app.title or null) == "Steam") (profile.apps or [ ])
   ) wolfConfig.profiles;
   validateWolfConfig = import ../hosts/nixos/nardol/wolf-validator.nix {
     inherit lib;
     paths = wolfPaths;
+    ownerXfceImage = xfceVpnImage;
   };
   mapProfile =
     profileId: operation: configValue:
@@ -136,6 +148,24 @@ let
       }
     ) wolfConfig)
     (mapApp "guest" "Steam" (app: app // { start_virtual_compositor = false; }) wolfConfig)
+    (mapApp "user" "Desktop (xfce)" (
+      app:
+      app
+      // {
+        runner = app.runner // {
+          devices = [ ];
+        };
+      }
+    ) wolfConfig)
+    (mapApp "user" "Desktop (xfce)" (
+      app:
+      app
+      // {
+        runner = app.runner // {
+          mounts = lib.remove "/srv/wolf/data/xfce-vpn-netplan:/etc/netplan:rw" app.runner.mounts;
+        };
+      }
+    ) wolfConfig)
   ];
   expectedGamingDirectories = [
     "d ${wolfPaths.user.steamapps} 0750 1000 1000 - -"
@@ -156,6 +186,7 @@ let
     "d ${wolfPaths.guest.logs} 0750 1000 1000 - -"
     "d ${wolfPaths.guest.manifests} 0750 1000 1000 - -"
     "d ${wolfPaths.guest.tools} 0750 1000 1000 - -"
+    "d /srv/wolf/data/xfce-vpn-netplan 0700 root root - -"
   ];
   wolfPreStart = cfg.systemd.services.docker-wolf.serviceConfig.ExecStartPre or [ ];
   wakeLink = cfg.systemd.network.links."10-nardol-rtl8125-wake";
@@ -306,6 +337,14 @@ else if
   || !lib.elem expectedNvrtcMount wolf.volumes
   || !validateWolfConfig wolfConfig
   || !lib.all (fixture: !(validateWolfConfig fixture)) malformedFixtures
+  || ownerXfce.runner.image != xfceVpnImage
+  || ownerXfce.runner.devices != [ "/dev/net/tun:/dev/net/tun:rwm" ]
+  || !lib.elem "/srv/wolf/data/xfce-vpn-netplan:/etc/netplan:rw" ownerXfce.runner.mounts
+  || !lib.elem "NET_ADMIN" ownerXfceHostConfig.CapAdd
+  || ownerXfceHostConfig.NetworkMode != "bridge"
+  || guestXfce.runner.image != imagePins."ghcr.io/games-on-whales/xfce:edge"
+  || guestXfce.runner.devices != [ ]
+  || lib.elem "/srv/wolf/data/xfce-vpn-netplan:/etc/netplan:rw" guestXfce.runner.mounts
   || !lib.elem "/dev/uinput:/dev/uinput" wolf.devices
   || !lib.elem "/dev/uhid:/dev/uhid" wolf.devices
   || !lib.all (rule: lib.elem rule cfg.systemd.tmpfiles.rules) expectedGamingDirectories

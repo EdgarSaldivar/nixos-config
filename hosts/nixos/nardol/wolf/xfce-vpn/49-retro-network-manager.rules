@@ -1,0 +1,15 @@
+// Let the GoW desktop user import/edit VPN profiles and activate them.
+// No general administrator or sudo rights are granted.
+polkit.addRule(function(action, subject) {
+    if (subject.user !== "retro") {
+        return;
+    }
+    var allowed = [
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.settings.modify.own",
+        "org.freedesktop.NetworkManager.settings.modify.system"
+    ];
+    if (allowed.indexOf(action.id) !== -1) {
+        return polkit.Result.YES;
+    }
+});

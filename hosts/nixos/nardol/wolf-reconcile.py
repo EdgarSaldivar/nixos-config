@@ -53,6 +53,8 @@ PINNED_IMAGE = re.compile(r"^[^@]+@sha256:[0-9a-f]{64}$")
 MIC_INIT_MOUNT = "/etc/nardol/wolf-client-mic.sh:/etc/cont-init.d/95-nardol-client-mic.sh:ro"
 VALHEIM_LAUNCH_MOUNT = "/etc/nardol/valheim-launch:/etc/nardol/valheim-launch:ro"
 GAME_FOCUS_MOUNT = "/etc/nardol/sway-game-focus.conf:/etc/sway/config.d/60-nardol-game-focus.conf:ro"
+VPN_NETPLAN_MOUNT = "/srv/wolf/data/xfce-vpn-netplan:/etc/netplan:rw"
+VPN_TUN_DEVICE = "/dev/net/tun:/dev/net/tun:rwm"
 
 
 class PolicyError(RuntimeError):
@@ -513,7 +515,7 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
     if xfce_env == required_xfce_env[:1]:
         xfce["env"] = copy.deepcopy(required_xfce_env)
     old_xfce_mounts = plain(xfce.get("mounts", []))
-    current_xfce_mounts = [
+    previous_xfce_mounts = [
         p["mounts"]["graphicalSteamLibrary"], p["mounts"]["nonsteam"],
         p["mounts"]["modding"], p["mounts"]["downloads"],
     ]
@@ -522,7 +524,7 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
         [f'{p["steamapps"]}:/home/retro/Games/Steam:rw', p["mounts"]["modding"], p["mounts"]["downloads"]],
     ]
     if old_xfce_mounts in legacy_xfce_mounts:
-        xfce["mounts"] = copy.deepcopy(current_xfce_mounts)
+        xfce["mounts"] = copy.deepcopy(previous_xfce_mounts)
 
     # The microphone init script and the sway game-focus rule are host-owned
     # read-only mounts added after the profiles existed. Upgrade both existing
@@ -545,6 +547,29 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
             ]
             if plain(guest_steam["runner"].get("mounts", [])) in legacy_guest_mounts:
                 guest_steam["runner"]["mounts"] = copy.deepcopy(reviewed_guest_mounts)
+
+
+def migrate_owner_xfce_vpn(doc: Any, template: Any) -> None:
+    """Upgrade only the complete, previously reviewed owner XFCE identity."""
+    reviewed = app_map(template)
+    new_app = reviewed["user"]["Desktop (xfce)"]
+    previous = copy.deepcopy(new_app)
+    previous_runner = previous["runner"]
+    # The guest still uses the reviewed upstream XFCE image. Reuse its pin so
+    # a future registry update does not create an independent migration value.
+    previous_runner["image"] = reviewed["guest"]["Desktop (xfce)"]["runner"]["image"]
+    previous_runner["devices"] = []
+    previous_runner["mounts"].remove(VPN_NETPLAN_MOUNT)
+    del previous_runner["base_create_json"]["HostConfig"]["NetworkMode"]
+    user = next(profile for profile in doc["profiles"] if plain(profile["id"]) == "user")
+    xfce = next(app for app in user["apps"] if plain(app["title"]) == "Desktop (xfce)")
+    if strict_equal(normalized_app(xfce), previous):
+        runner = xfce["runner"]
+        assign_preserving_trivia(runner, "image", new_app["runner"]["image"])
+        runner["devices"].append(VPN_TUN_DEVICE)
+        runner["mounts"].append(VPN_NETPLAN_MOUNT)
+        reviewed_runner = raw_app_map(template)["user"]["Desktop (xfce)"]["runner"]
+        runner["base_create_json"] = copy.deepcopy(reviewed_runner["base_create_json"])
 
 
 def parse(text: str, label: str) -> Any:
@@ -718,6 +743,7 @@ def _reconcile(template_path: Path, config_path: Path, paths: dict[str, Any], re
     candidate = copy.deepcopy(source)
     replace_known_images(candidate, rewrites)
     reconcile_legacy_user(candidate, template, paths)
+    migrate_owner_xfce_vpn(candidate, template)
     for entry in restore_reviewed_apps(candidate, template):
         print(f"Wolf config: restored reviewed app {entry}", file=sys.stderr)
     validate_root(candidate, template)

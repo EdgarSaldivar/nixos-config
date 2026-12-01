@@ -268,23 +268,25 @@ icon_png_path = "https://games-on-whales.github.io/wildlife/apps/xfce/assets/ico
 [profiles.apps.runner]
 type = 'docker'
 name = 'WolfXFCE'
-image = 'ghcr.io/games-on-whales/xfce:edge'
+image = 'ghcr.io/edgarsaldivar/nardol-xfce-vpn:staged'
 env = [
     'GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*',
     'STEAM_DIR=/home/retro/Games/Steam',
 ]
-devices = []
+devices = ["/dev/net/tun:/dev/net/tun:rwm"]
 mounts = [
     "/srv/games/steamapps:/home/retro/Games/Steam/steamapps:rw",
     "/srv/games/nonsteam:/home/retro/Games/NonSteam:rw",
     "/srv/mods:/home/retro/Modding:rw",
     "/srv/mods/downloads:/home/retro/Downloads:rw",
+    "/srv/wolf/data/xfce-vpn-netplan:/etc/netplan:rw",
 ]
 ports = []
 base_create_json = """
 {
   "HostConfig": {
     "IpcMode": "host",
+    "NetworkMode": "bridge",
     "Privileged": false,
     "CapAdd": ["SYS_ADMIN", "SYS_NICE", "SYS_PTRACE", "NET_RAW", "MKNOD", "NET_ADMIN"],
     "SecurityOpt": ["seccomp=unconfined", "apparmor=unconfined"],

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=NetworkManager Applet
+Comment=Manage container VPN connections
+Exec=nm-applet
+TryExec=nm-applet
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
