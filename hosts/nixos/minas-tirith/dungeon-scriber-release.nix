@@ -10,27 +10,24 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 523fcfe4b0c4a20653a11456a84b56401154e619: 87ec2336 plus #209, #216, #218,
-  # #219 and #221. Server changes: the beta's table safety (migration 0061: the age check at
-  # sign-up, users.adult_confirmed_at, only that and its time; reports about a person or a night
-  # for the operator's queue; blocks, which keep a person out of a campaign, and hides, which hide
-  # another person's additions for one viewer) and night bug reports (migration 0062:
-  # night_problems, an optional clip of the reporter's own recording with holds and DM-only speech
-  # silenced, deleted when the report is decided; a person report may name the night). The report
-  # watch stays off: REPORT_WATCH_PING_URL is unset, so the ConfigMap is unchanged. #216 and #221
-  # change no server code; #209 adds phone contracts. The migration Job (renamed with the digest)
-  # applies 0061 and 0062; both are additive and the previous image runs on them, but it doesn't
-  # enforce blocks or ask the age. No SRD pack or model registry change.
+  # Image published from reviewed Dungeon Scriber commit 629f7a2496f1bd6893befea1ce457377be0193c1: 523fcfe4 plus #222, #223,
+  # #224, #225, #226, #227 and Phone Cards 3's registry entries. Server changes: report retention
+  # (REPORT_RETENTION, unset here, so off: no report is ever deleted by this release); an operator
+  # command that imports the review account's invented night's model-made notes and recaps
+  # (apps/api/dist/import-outputs.js, run by hand in the pod, dry run first); the registry lists
+  # Phone Cards 3's phone bundle and its slot patch (q2-ev9-multi5-pn3-pc3-coreml and -patch), served
+  # once the model dataset holds them. #224 changes contracts and the ML worker only; #222 and #223
+  # are iOS only; #227 adds the read-only ops role script. No migration: the Job (renamed with the
+  # digest) applies nothing, and the previous image runs on the same schema. No SRD pack change.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image (87ec2336, sha256:30d5ed64…) is the
-  # way back with no SQL step; the earlier releases' rollback notes (3068197b, d7922ecb, ab54d537,
-  # de9dcc66, 0053 to 0056, never below a96d244b once an offline hold exists, and the consent
-  # wording reset after a stay on an image older than 0cae6985) still apply below that. No
-  # production worker runs, and nardol's worker pin is unchanged.
+  # on the API's node before the switch. The previous image (523fcfe4, sha256:7b76ad1d…) is the
+  # way back with no SQL step; it lists the eight models it knows and skips Phone Cards 3's two
+  # entries. The earlier releases' rollback notes still apply below that. No production worker
+  # runs, and nardol's worker pin is unchanged.
   staged = true;
   enabled = true;
   # Set only after secrets/dungeon-scriber.yaml exists with every key the runbook
@@ -40,9 +37,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "523fcfe4b0c4a20653a11456a84b56401154e619";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:7b76ad1d0d803cafbc453fee846884abf6ada50f6f07431f90ccb65b147bedfa";
-  apiImageRevision = "523fcfe4b0c4a20653a11456a84b56401154e619";
+  gitRevision = "629f7a2496f1bd6893befea1ce457377be0193c1";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:32eb57bfc4ae16fadf9a2437194e3053da483c9221d132f539e1fb559dd1c807";
+  apiImageRevision = "629f7a2496f1bd6893befea1ce457377be0193c1";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
