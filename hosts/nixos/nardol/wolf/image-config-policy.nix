@@ -54,6 +54,8 @@ let
   # Normalise older toolbox and upstream configs without rewriting unrelated app
   # state. These sources are migration inputs, not valid template identities.
   wolfImageMigrations = {
+    "ghcr.io/edgarsaldivar/nardol-xfce-vpn@sha256:4252c70cfd61ec9f823ecf68bc04f208dccf1a818ff6ebcc3de39266656563b6" =
+      xfceVpnImage;
     "ghcr.io/edgarsaldivar/nardol-steam-tools:git-214fce8091fc0524d64996a3b225ee3a98251c36" =
       steamToolsImage;
     "ghcr.io/edgarsaldivar/nardol-steam-tools@sha256:629951ab9461def4aa78424d45a5748c7a114b421a46c68a86609126cb1238d8" =

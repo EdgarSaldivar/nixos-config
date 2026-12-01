@@ -28,6 +28,12 @@ RUN . /etc/os-release \
     && install -d -o root -g root -m 0700 /etc/NetworkManager/system-connections \
     && rm -rf /var/lib/apt/lists/*
 
+# The upstream launcher also starts D-Bus. Reuse the live system bus if
+# the root NetworkManager hook has already started it.
+RUN printf '%s\n' '#!/bin/sh' \
+      'if dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null 2>&1; then' \
+      '  exit 0' 'fi' 'exec service dbus start' > /opt/gow/startdbus
+
 COPY --chown=0:0 --chmod=0644 90-nardol-network-manager.sh /etc/cont-init.d/90-nardol-network-manager.sh
 COPY --chown=0:0 --chmod=0644 90-nardol-container.conf /etc/NetworkManager/conf.d/90-nardol-container.conf
 COPY --chown=0:0 --chmod=0755 90-nardol-resolver.sh /etc/NetworkManager/dispatcher.d/90-nardol-resolver
