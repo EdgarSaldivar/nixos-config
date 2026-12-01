@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 import stat
 import sys
 import tomllib
@@ -12,6 +13,7 @@ import tomlkit
 
 
 NARDOL = Path(__file__).parents[1]
+VPN_IMAGE = (NARDOL / "wolf/xfce-vpn-image.nix").read_text().strip().strip('"')
 SPEC = importlib.util.spec_from_file_location("wolf_reconcile", NARDOL / "wolf-reconcile.py")
 reconcile = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = reconcile
@@ -42,6 +44,7 @@ for owned in PATHS.values():
     }
 
 PINS = {
+    "ghcr.io/edgarsaldivar/nardol-xfce-vpn:staged": VPN_IMAGE,
     "ghcr.io/games-on-whales/es-de:edge": "ghcr.io/games-on-whales/es-de@sha256:f5d1037e9dd6ff7406e190e00457152d0a9dcb4adbc32fe2132585cb5bbe7829",
     "ghcr.io/games-on-whales/firefox:edge": "ghcr.io/games-on-whales/firefox@sha256:1ea7331934d31d346079fb67462b371586d65b5ebb792acee8c0e64e87c185b1",
     "ghcr.io/games-on-whales/kodi:edge": "ghcr.io/games-on-whales/kodi@sha256:e3db2ca9492b85f98c253436c22d47c841009d278b7e8dc7f3f349aca2ebfe8a",
@@ -202,6 +205,67 @@ def test_existing_one_player_path_backups_and_byte_stable_second_run(template, t
     assert (tmp_path / "config.toml.pre-two-player").read_bytes() == immutable
 
 
+@pytest.mark.parametrize("old_image", [
+    "ghcr.io/games-on-whales/xfce:edge",
+    PINS["ghcr.io/games-on-whales/xfce:edge"],
+])
+def test_owner_xfce_vpn_upgrade_preserves_state_and_guest(template, tmp_path, old_image):
+    config = tmp_path / "config.toml"
+    reconcile.run(template, config, PATHS, PINS)
+    doc = tomlkit.parse(config.read_text())
+    owner = app(doc, "user", "Desktop (xfce)")
+    runner = owner["runner"]
+    runner["image"] = old_image
+    runner["devices"] = []
+    runner["mounts"].remove(reconcile.VPN_NETPLAN_MOUNT)
+    base_create = json.loads(runner["base_create_json"])
+    del base_create["HostConfig"]["NetworkMode"]
+    runner["base_create_json"] = json.dumps(base_create)
+    owner["video"] = {"source": "custom-video"}
+    doc["paired_clients"].append({"client_id": "retained"})
+    guest_before = copy.deepcopy(app(doc, "guest", "Desktop (xfce)"))
+    old_bytes = write_doc(config, doc)
+
+    assert reconcile.run(template, config, PATHS, PINS)
+    result = tomlkit.parse(config.read_text())
+    owner_after = app(result, "user", "Desktop (xfce)")
+    assert owner_after["runner"]["image"] == VPN_IMAGE
+    assert list(owner_after["runner"]["devices"]) == [reconcile.VPN_TUN_DEVICE]
+    assert owner_after["runner"]["mounts"][-1] == reconcile.VPN_NETPLAN_MOUNT
+    assert owner_after["video"] == owner["video"]
+    assert result["paired_clients"] == doc["paired_clients"]
+    assert app(result, "guest", "Desktop (xfce)") == guest_before
+    assert "/home/retro/Games/Steam/steamapps:rw" in owner_after["runner"]["mounts"][0]
+    assert (tmp_path / "config.toml.bak").read_bytes() == old_bytes
+    first = config.read_bytes()
+    assert not reconcile.run(template, config, PATHS, PINS)
+    assert config.read_bytes() == first
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda r: r["env"].append("LD_PRELOAD=/tmp/evil.so"),
+    lambda r: r["mounts"].append("/srv/games/guest-steamapps:/home/retro/stolen:rw"),
+    lambda r: r["devices"].append("/dev/sda:/dev/sda:rwm"),
+    lambda r: r.__setitem__("image", "unknown:latest"),
+])
+def test_owner_xfce_vpn_upgrade_rejects_unreviewed_prior_runner(template, tmp_path, mutation):
+    config = tmp_path / "config.toml"
+    reconcile.run(template, config, PATHS, PINS)
+    doc = tomlkit.parse(config.read_text())
+    runner = app(doc, "user", "Desktop (xfce)")["runner"]
+    runner["image"] = PINS["ghcr.io/games-on-whales/xfce:edge"]
+    runner["devices"] = []
+    runner["mounts"].remove(reconcile.VPN_NETPLAN_MOUNT)
+    base_create = json.loads(runner["base_create_json"])
+    del base_create["HostConfig"]["NetworkMode"]
+    runner["base_create_json"] = json.dumps(base_create)
+    mutation(runner)
+    before = write_doc(config, doc)
+    with pytest.raises(reconcile.PolicyError):
+        reconcile.run(template, config, PATHS, PINS)
+    assert config.read_bytes() == before
+
+
 @pytest.mark.parametrize("previous_image", [
     "ghcr.io/edgarsaldivar/nardol-steam-tools:git-214fce8091fc0524d64996a3b225ee3a98251c36",
     "ghcr.io/edgarsaldivar/nardol-steam-tools@sha256:629951ab9461def4aa78424d45a5748c7a114b421a46c68a86609126cb1238d8",
@@ -242,6 +306,11 @@ def test_legacy_images_env_and_mount_forms_are_normalized(template, tmp_path, im
         [PATHS["user"]["mounts"]["steamLibrary"], "/srv/games/steamapps:/home/retro/Games/Steam:rw", PATHS["user"]["mounts"]["mods"], allocator],
     ][variant]
     xfce = app(doc, "user", "Desktop (xfce)")["runner"]
+    xfce["image"] = PINS["ghcr.io/games-on-whales/xfce:edge"]
+    xfce["devices"] = []
+    base_create = json.loads(xfce["base_create_json"])
+    del base_create["HostConfig"]["NetworkMode"]
+    xfce["base_create_json"] = json.dumps(base_create)
     xfce["env"] = list(xfce["env"][:1])
     xfce["mounts"] = [] if variant % 2 == 0 else [
         "/srv/games/steamapps:/home/retro/Games/Steam:rw",

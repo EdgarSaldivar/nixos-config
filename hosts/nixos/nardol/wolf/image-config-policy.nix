@@ -26,7 +26,9 @@ let
   steamToolsTag = "ghcr.io/edgarsaldivar/nardol-steam-tools:git-7748332dbd21b6dcb3ec1aa553f2b3a9cca8e17e";
   steamToolsImage = "ghcr.io/edgarsaldivar/nardol-steam-tools@sha256:f503d58ab280159ae086cd966bfbb415053657f5808f1b0b51106949e53d69dc";
   upstreamSteamImage = "ghcr.io/games-on-whales/steam@sha256:ded0b1b47acd9adb8af9f068342f26ac31008904d9bbb91045d1a04e7d66a632";
+  xfceVpnImage = import ./xfce-vpn-image.nix;
   wolfImagePins = {
+    "ghcr.io/edgarsaldivar/nardol-xfce-vpn:staged" = xfceVpnImage;
     "ghcr.io/games-on-whales/es-de:edge" =
       "ghcr.io/games-on-whales/es-de@sha256:f5d1037e9dd6ff7406e190e00457152d0a9dcb4adbc32fe2132585cb5bbe7829";
     "ghcr.io/games-on-whales/firefox:edge" =
@@ -90,6 +92,7 @@ let
     inherit lib;
     paths = wolfPaths;
     optionalApp = eglantineApp;
+    ownerXfceImage = xfceVpnImage;
   };
   wolfConfigTemplate = pkgs.writeText "nardol-wolf-config.toml" wolfConfigText;
   wolfImageRewrites = wolfImagePins // wolfImageMigrations;
@@ -160,6 +163,7 @@ in
       "d ${wolfPaths.guest.tools} 0750 1000 1000 - -"
       "d ${wolfState} 0750 root root - -"
       "d ${wolfHostStatePath} 0750 1000 1000 - -"
+      "d ${wolfHostStatePath}/xfce-vpn-netplan 0700 root root - -"
       "d /run/wolf 0755 root root - -"
     ]
     ++ lib.optionals eglantineEnabled [
