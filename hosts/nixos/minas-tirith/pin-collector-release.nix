@@ -6,6 +6,17 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release 4960370f (release 8, 2026-12-01; the owner's "go ahead and do both fix and deploy"): PinCollector #450 only,
+  # on top of bfa849f9. Sheet-panel links: an operator, by kubectl exec in the API Pod (`python -m
+  # app.maintenance.sheet_panel_links lend|give-back`), can lend one pin's panel crop of a stored release sheet through
+  # the existing short-lived /l/<token>.jpg link (at most 5 minutes, at most 20 a call, a box at most a quarter of the
+  # sheet, never the whole sheet), for the fingerprint backfill's Lens searches. Nothing in the app links to it, nothing
+  # runs it by itself, and lending in production waits for the owner to accept ADR 0022's proposed amendment. No
+  # migration (the head stays 20261130_gift01), no new setting, no ConfigMap change; giftLists stays unset. Rollback is
+  # image-only: the previous generation, then a revert. The model image is the live base relabelled (model-service/,
+  # seed-data/ and .dockerignore unchanged since bfa849f9; RootFS matches). Published by hand on nardol; both revision
+  # labels and the API's .build-sha verified.
+  #
   # Release bfa849f9 (release 7, 2026-12-01; the owner's "Go for it do it all"): PinCollector #432 to #449, 18 PRs and
   # 94 commits on top of eeb2f7e8. Gift lists (#434, with #437's Share wish list in the app): a collector's private link
   # to their wish list, where givers mark the pins they're getting, behind a new setting, gift_lists_enabled, that stays
@@ -370,9 +381,9 @@
   photoScreeningKey = true;
   photoChecks = true;
   peopleReportsAlert = false;
-  gitRevision = "bfa849f9a31e15b1430ec0145d99fb4fe6f9e8eb";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:67ecd745b0dfa73238ab9496cbd8bd4a3c67839ee07117ac68c6c7526d51364c";
-  apiImageRevision = "bfa849f9a31e15b1430ec0145d99fb4fe6f9e8eb";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:e5b25980a4d0909cd4b38f4950beb816e090cb451003716182408556c6366af4";
-  modelImageRevision = "bfa849f9a31e15b1430ec0145d99fb4fe6f9e8eb";
+  gitRevision = "4960370f628036e5fbd702d464cbcfca572eb486";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:226315967bb6c14551d1b447d0bf5e15204d7fdc461df26254c06bc319c09b85";
+  apiImageRevision = "4960370f628036e5fbd702d464cbcfca572eb486";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:9f1794c1ca9419cc2bdcb35e03de019dc6e5ef4ef16984b4461055a41a468acf";
+  modelImageRevision = "4960370f628036e5fbd702d464cbcfca572eb486";
 }
