@@ -6,6 +6,24 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release bfa849f9 (release 7, 2026-12-01; the owner's "Go for it do it all"): PinCollector #432 to #449, 18 PRs and
+  # 94 commits on top of eeb2f7e8. Gift lists (#434, with #437's Share wish list in the app): a collector's private link
+  # to their wish list, where givers mark the pins they're getting, behind a new setting, gift_lists_enabled, that stays
+  # off here (giftLists is unset): /me/gift-list answers 404 (401 signed out), every /w/ page the same 404, and the
+  # privacy page doesn't mention them. The look-alike family (#447, not gated): POST /recognitions/embedding reads 25
+  # matches deep and adds lookalike_family, and check pack entries carry their family; the pack's fingerprint format
+  # moves to 2, so every app downloads its pack again once. Diagnostics reports accept the system's visual search
+  # (#449: scan kind visual_search, how it ended and the standing of the pin it named, never which pin). The rest is the
+  # app (#436, #437, #439, #440, #441, #444, #445, #446), the Mac's search-fill tools (#432, #433, #435, #443, #448), an
+  # eval fix (#438) and ADR amendments (#442, owner-approved 2026-12-01: private training on release art and kept search
+  # photos; nothing in this image changes because of them). ONE PRODUCTION MIGRATION, 20261130_gift01 (from
+  # 20261126_fpreview01): two new tables, gift_lists and gift_claims, and an index, additive, under a 5 s lock_timeout.
+  # Rollback is not image-only: the API's init check (alembic current --check-heads) refuses eeb2f7e8's image on a
+  # gift01 database, so `alembic downgrade 20261126_fpreview01` (with this image) comes first; nothing refuses it, and
+  # it drops both tables with their rows (none while gift lists are off). The model image is the live base relabelled
+  # (model-service/, seed-data/ and .dockerignore unchanged since eeb2f7e8; RootFS matches). Published by hand on
+  # nardol; both revision labels and the API's .build-sha verified.
+  #
   # Release eeb2f7e8 (release 6, 2026-11-28): PinCollector #430 and #429, 22 commits on top of e2c5cf9d (with #431, iOS
   # only, also in the range). The search fill's fingerprint backfill (#430): `app.maintenance.search_backfill export`, a
   # read-only export of the pins with no searchable picture for the Mac's tools/search_fill, and single-source review
@@ -352,9 +370,9 @@
   photoScreeningKey = true;
   photoChecks = true;
   peopleReportsAlert = false;
-  gitRevision = "eeb2f7e8d7ec5629ff0c2d0d96a4d9d314a5ba66";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:3a087e3441a8b27ee811ab5ede138d551f32d9c6b3509c4d44e6d474709a35b7";
-  apiImageRevision = "eeb2f7e8d7ec5629ff0c2d0d96a4d9d314a5ba66";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:a999150db3155e870b49608baaa7cb039da2ae2a1b989fb0b4ed05b5105ff9a3";
-  modelImageRevision = "eeb2f7e8d7ec5629ff0c2d0d96a4d9d314a5ba66";
+  gitRevision = "bfa849f9a31e15b1430ec0145d99fb4fe6f9e8eb";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:67ecd745b0dfa73238ab9496cbd8bd4a3c67839ee07117ac68c6c7526d51364c";
+  apiImageRevision = "bfa849f9a31e15b1430ec0145d99fb4fe6f9e8eb";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:e5b25980a4d0909cd4b38f4950beb816e090cb451003716182408556c6366af4";
+  modelImageRevision = "bfa849f9a31e15b1430ec0145d99fb4fe6f9e8eb";
 }
