@@ -1,9 +1,9 @@
-# Public hostnames served by the docker `traefik` on minas-tirith (10.0.1.6).
+# Public hostnames served by the docker `traefik` on minas-tirith (./node-address.nix).
 #
 # SINGLE SOURCE OF TRUTH — consumed by two places that must never disagree:
 #
 #   1. `containers.nix` → `networking.hosts`, so the HOST and its docker containers
-#      resolve these names to the LAN address instead of hairpinning out through the
+#      resolve these names to the node address instead of hairpinning out through the
 #      public IP and back in via NAT loopback.
 #   2. `pelargir/manifests.nix` → the `coredns-custom` ConfigMap, so k3s PODS resolve
 #      them the same way. Without it a migrated Pod resolves e.g. tautulli.saldivar.io
@@ -19,7 +19,7 @@
 # terminates on minas.
 #
 # Entries stay valid now that every service runs on k3s: traefik is still the single
-# ingress for these names, so each resolves to 10.0.1.6 and traefik forwards to the
+# ingress for these names, so each resolves to the node address and traefik forwards to the
 # Pod. The only cost is one extra hop for Pod→Pod traffic that could have used a
 # cluster DNS name directly.
 #
@@ -75,6 +75,6 @@
   "opencode.saldivar.io"
 
   # Bigcapital. Load-bearing for Pods too: the server's S3 endpoint is this origin, and
-  # CoreDNS answering 10.0.1.6 is what keeps its uploads on the LAN.
+  # CoreDNS answering the node address is what keeps its uploads on this host.
   "accounting.saldivar.io"
 ]

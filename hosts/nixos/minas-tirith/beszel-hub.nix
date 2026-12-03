@@ -1,13 +1,13 @@
 # minas-tirith — Beszel hub: the fleet's live system-metrics dashboard.
 #
 # Browser path: https://status.saldivar.io → Traefik (Authentik ForwardAuth) → the
-# selector-less `monitoring/beszel` Service → 10.0.1.6:8090 on cni0. See
+# selector-less `monitoring/beszel` Service → 10.42.1.1:8090 on cni0. See
 # manifests/node-services.yaml and traefik-routes/catalog.nix.
 #
 # ⛔ The hub logs a request in as whoever `X-authentik-email` names, so nothing but
 # Traefik may reach it. Traefik's ForwardAuth overwrites that header, but cni0 is
 # shared by EVERY Pod on this node, so "arrives on cni0" is not "came from
-# Traefik": any Pod could call 10.0.1.6:8090 with a forged header and be logged
+# Traefik": any Pod could call 10.42.1.1:8090 with a forged header and be logged
 # in as the administrator (cross-review, 2026-09-26). Hence the gate:
 #
 #   Traefik ══(mutual TLS)══▶ nginx 0.0.0.0:8090 ──▶ hub 127.0.0.1:8091
@@ -40,7 +40,7 @@ let
   cfg = config.services.beszel.hub;
   dataDir = "${cfg.dataDir}/beszel_data";
 
-  # gatePort is what the monitoring/beszel EndpointSlice targets (10.0.1.6:8090);
+  # gatePort is what the monitoring/beszel EndpointSlice targets (10.42.1.1:8090);
   # hubPort is loopback-only behind it.
   gatePort = 8090;
   hubPort = 8091;

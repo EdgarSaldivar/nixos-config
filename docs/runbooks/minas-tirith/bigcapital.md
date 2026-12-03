@@ -88,12 +88,12 @@ containers as `secretKeyRef` env.
    applied, the Bigcapital provider is on the embedded outpost, and the `Accounting users`
    group exists.
 4. Switch **minas** from `origin/master`: the three routes and `/etc/hosts`.
-5. Before DNS exists, test through the real ingress from the LAN:
+5. Before DNS exists, test through the real ingress, on minas:
 
    ```sh
-   curl -sI --resolve accounting.saldivar.io:443:10.0.1.6 https://accounting.saldivar.io/
-   curl -sI --resolve accounting.saldivar.io:443:10.0.1.6 https://accounting.saldivar.io/api/system_db
-   curl -sI --resolve accounting.saldivar.io:443:10.0.1.6 https://accounting.saldivar.io/bigcapital-files/x
+   curl -sI --resolve accounting.saldivar.io:443:10.42.1.1 https://accounting.saldivar.io/
+   curl -sI --resolve accounting.saldivar.io:443:10.42.1.1 https://accounting.saldivar.io/api/system_db
+   curl -sI --resolve accounting.saldivar.io:443:10.42.1.1 https://accounting.saldivar.io/bigcapital-files/x
    ```
 
    The first two must answer `302` to `auth.saldivar.io`; the third must answer `403` from

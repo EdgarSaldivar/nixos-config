@@ -598,7 +598,7 @@ API does not roll, because its settings and Pod template are unchanged.
    ```sh
    sudo k3s kubectl -n dungeon-scriber get networkpolicy api-ingress -o jsonpath='{.spec.ingress}'
    ls -l /usr/local/etc/traefik/k8s-dungeon-scriber.yml          # on minas
-   curl -fsS --resolve dungeon.saldivar.io:443:10.0.1.6 https://dungeon.saldivar.io/health
+   curl -fsS --resolve dungeon.saldivar.io:443:10.42.1.1 https://dungeon.saldivar.io/health
    ```
 
    The last command runs from a LAN host. It must return 200 with a valid certificate

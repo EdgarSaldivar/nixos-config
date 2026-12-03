@@ -1012,8 +1012,13 @@ spec:
   policyTypes: [Egress]
   egress:
     # Narrow exception for the embedded outpost's https://auth.saldivar.io callback.
+    # Select the Traefik Pod, never the node address: hostPort DNAT rewrites the
+    # destination before the policy is evaluated, so an ipBlock for the node never
+    # matched (zero packets, connection refused; measured 2026-12-02).
     - to:
-        - ipBlock:
-            cidr: 10.0.1.6/32
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: traefik }
+          podSelector:
+            matchLabels: { app: traefik }
       ports:
         - { protocol: TCP, port: 443 }

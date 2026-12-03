@@ -44,9 +44,9 @@ One PR, two hosts, pelargir first (AGENTS.md):
    ForwardAuth applications" applied successfully and the OpenCode provider is on the
    embedded outpost.
 3. Switch **minas** from `origin/master` (the route, the callback host, `/etc/hosts`).
-4. Before DNS exists, test through the real ingress:
+4. Before DNS exists, test through the real ingress, on minas:
    ```sh
-   curl -sI --resolve opencode.saldivar.io:443:10.0.1.6 https://opencode.saldivar.io/
+   curl -sI --resolve opencode.saldivar.io:443:10.42.1.1 https://opencode.saldivar.io/
    ```
    An anonymous request must answer `302` to `auth.saldivar.io`. A `502` means Traefik
    cannot reach the Mac: check `tailscale ping macmax` from minas and the Mac's server.

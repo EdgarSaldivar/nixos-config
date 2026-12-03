@@ -285,7 +285,7 @@ done
 #    since it was written and nothing ever implemented.
 #
 #    A bridge is a selectorless Service plus a hand-written EndpointSlice pointing
-#    at 10.0.1.6. Kubernetes keeps advertising that endpoint whether or not the
+#    at 10.42.1.1. Kubernetes keeps advertising that endpoint whether or not the
 #    docker container behind it is running, crashed, or had its published port
 #    changed — a Pod being Ready proves NOTHING about the far side. The consumer
 #    just gets connection refused, and nothing anywhere says why.
@@ -306,12 +306,12 @@ done
 #    should re-add its host:port here rather than reinvent the probe.
 for bp in ; do
   bn=${bp%%:*}; bport=${bp##*:}
-  curl -fsS -o /dev/null -m 10 "http://10.0.1.6:$bport/" 2>/dev/null && continue
+  curl -fsS -o /dev/null -m 10 "http://10.42.1.1:$bport/" 2>/dev/null && continue
   # A 401/403 is a HEALTHY answer from an authenticated UI — curl -f treats it as
   # failure, so re-check for any HTTP response at all before complaining.
-  code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://10.0.1.6:$bport/" 2>/dev/null || echo 000)
+  code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://10.42.1.1:$bport/" 2>/dev/null || echo 000)
   [ "$code" != "000" ] && continue
-  problems="${problems}BRIDGE DEAD: $bn advertises 10.0.1.6:$bport but nothing answers; "
+  problems="${problems}BRIDGE DEAD: $bn advertises 10.42.1.1:$bport but nothing answers; "
 done
 
 #    Restart loops present as "running" to a counter. Catch them explicitly.
