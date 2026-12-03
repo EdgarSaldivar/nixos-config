@@ -11,8 +11,18 @@
   # hardware before. Matching on MAC means the config survives enp38s0 becoming
   # something else.
   #
-  # Static rather than DHCP: the old install relied on a DHCP reservation on a
-  # LAN whose owner reconfigures things. A server should not depend on that.
+  # DHCP since 2026-12-02, at the owner's request: the LAN is DHCP-managed and this
+  # host must not assign its own address.
+  #
+  # ⛔ The router must keep leasing 10.0.1.6 to a8:a1:59:c0:4e:73. The WAN forwards,
+  # networking.hosts (./containers.nix), the cluster's coredns-custom names and the
+  # EndpointSlices in manifests/node-services.yaml and docker-bridges.yaml all name
+  # that address, and none of them follows a lease. On 2026-12-02 the router
+  # (10.0.0.1) offered 10.0.1.6/20 to this MAC; that proves the offer, not that a
+  # reservation exists.
+  #
+  # useDHCP stays false: it would add catch-all DHCP units for every NIC. DHCP is
+  # enabled only on the MAC-matched LAN network below.
   networking.useDHCP = false;
   networking.useNetworkd = true;
   systemd.network.enable = true;
@@ -81,22 +91,28 @@
 
   systemd.network.networks."10-lan" = {
     matchConfig.MACAddress = "a8:a1:59:c0:4e:73"; # was enp38s0
-    address = [ "10.0.1.6/20" ];
+    # Address, default route and DNS all come from the lease.
+    networkConfig = {
+      DHCP = "ipv4";
+      IPv6AcceptRA = true;
+    };
+    dhcpV4Config = {
+      # Identify by MAC, as the initrd does (./boot.nix), so both stages get the
+      # same lease and a router reservation matches.
+      ClientIdentifier = "mac";
+      # Keep the lease across reboots and the initrd handoff.
+      SendRelease = false;
+    };
     routes = [
-      { Gateway = "10.0.0.1"; }
       # This subnet is retired for k3s transport, which now uses Tailscale, but
       # it is NOT stale yet: site A's router still terminates the WireGuard
       # lifeline to pelargir. Keep the return route until that peer is retired.
       # Docker must also remain pinned away from 192.168.x (see ./containers.nix).
       {
         Destination = "192.168.4.0/24";
-        Gateway = "10.0.0.1";
+        Gateway = "_dhcp4";
       }
     ];
-    networkConfig = {
-      DNS = [ "10.0.0.1" ];
-      IPv6AcceptRA = true;
-    };
     linkConfig.RequiredForOnline = "routable";
   };
 
