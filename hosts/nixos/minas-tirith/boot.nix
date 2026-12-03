@@ -65,23 +65,26 @@
   ];
 
   # ---------------------------------------------------------------------------
-  # Initrd networking — static, matched by MAC.
+  # Initrd networking — DHCP, matched by MAC.
   # ---------------------------------------------------------------------------
-  # Previously `ip=dhcp`, which reintroduced exactly the dependency the rest of
-  # this config rejects: a DHCP reservation on a LAN whose owner reconfigures
-  # things. If that reservation moves or the DHCP server is down, the initrd gets
-  # no address, SSH unlock is impossible, and the only way in is the SOL console.
-  #
-  # systemd-initrd can run networkd, so the initrd gets the same MAC-matched
-  # static configuration as userspace (see ./networking.nix). Matching on MAC also
+  # Same MAC-matched DHCP configuration as userspace, and the same dependency on
+  # the router leasing 10.0.1.6 (see ./networking.nix). Matching on MAC also
   # survives this board's PCI renumbering, which `eth0` would not.
+  #
+  # ⚠️ If the DHCP server is down or leases another address, the :2222 forward
+  # does not reach the initrd, remote SSH unlock is impossible, and the way in is
+  # the SOL console.
   boot.initrd.systemd.network = {
     enable = true;
     networks."10-lan" = {
       matchConfig.MACAddress = "a8:a1:59:c0:4e:73";
-      address = [ "10.0.1.6/20" ];
-      routes = [ { Gateway = "10.0.0.1"; } ];
-      networkConfig.DNS = [ "10.0.0.1" ];
+      networkConfig.DHCP = "ipv4";
+      dhcpV4Config = {
+        # The initrd has no persistent machine-id, so a DUID would differ from
+        # userspace's and could draw a different lease.
+        ClientIdentifier = "mac";
+        SendRelease = false;
+      };
       linkConfig.RequiredForOnline = "routable";
     };
   };
