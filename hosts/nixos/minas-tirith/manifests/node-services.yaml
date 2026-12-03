@@ -1,14 +1,14 @@
 # Host-native services on minas-tirith, published to Traefik through cluster DNS.
 #
 # Scrutiny and the Beszel hub are NixOS services, not Pods. A selector-less Service
-# plus a manual EndpointSlice at the node's LAN address lets the route renderer keep
+# plus a manual EndpointSlice at the node's bridge address lets the route renderer keep
 # its one rule — backends are cluster DNS names, never raw addresses — exactly as
 # pelargir's home-assistant-external does. The Traefik Pod runs on this node, so the
 # packet arrives on cni0, which k3s-node.nix trusts; neither port is opened on the
 # LAN interface.
 #
-# ⛔ 10.0.1.6 is minas' static LAN address (containers.nix and traefik-hostnames.nix
-# depend on it too). If it ever changes, these endpoints go dark silently.
+# ⛔ 10.42.1.1 is minas' end of the Pod bridge, not its LAN address, which DHCP may
+# change. It must equal ../node-address.nix (checks/minas-address.nix).
 #
 # ⛔ The frozen AddOn basename is `minas-node-services.yaml`. It sorts after
 # `minas-namespaces.yaml`, so the `monitoring` namespace exists before this applies.
@@ -38,7 +38,7 @@ ports:
     port: 9080
 endpoints:
   - addresses:
-      - 10.0.1.6
+      - 10.42.1.1
     conditions:
       ready: true
 ---
@@ -71,6 +71,6 @@ ports:
     port: 8090
 endpoints:
   - addresses:
-      - 10.0.1.6
+      - 10.42.1.1
     conditions:
       ready: true

@@ -67,13 +67,13 @@
   # ---------------------------------------------------------------------------
   # Initrd networking — DHCP, matched by MAC.
   # ---------------------------------------------------------------------------
-  # Same MAC-matched DHCP configuration as userspace, and the same dependency on
-  # the router leasing 10.0.1.6 (see ./networking.nix). Matching on MAC also
-  # survives this board's PCI renumbering, which `eth0` would not.
+  # Same MAC-matched DHCP configuration as userspace (see ./networking.nix).
+  # Matching on MAC also survives this board's PCI renumbering, which `eth0`
+  # would not.
   #
-  # ⚠️ If the DHCP server is down or leases another address, the :2222 forward
-  # does not reach the initrd, remote SSH unlock is impossible, and the way in is
-  # the SOL console.
+  # ⚠️ The initrd is reachable only through the router's :2222 forward. If that
+  # forward does not point at the current lease, or DHCP is down, remote SSH unlock
+  # is impossible and the way in is the SOL console.
   boot.initrd.systemd.network = {
     enable = true;
     networks."10-lan" = {
@@ -118,7 +118,7 @@
     # WRONG for this network, because it silently defeated the entire purpose of
     # this file. The actual topology:
     #
-    #     minas.saldivar.io:2222 --NAT--> 10.0.1.6:22      (the only forward)
+    #     minas.saldivar.io:2222 --NAT--> <DHCP lease>:22  (the only forward)
     #     production sshd listens on 22 internally
     #
     # The external forward lands on internal port 22. With the initrd listening

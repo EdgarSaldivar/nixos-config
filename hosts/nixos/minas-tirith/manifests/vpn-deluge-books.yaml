@@ -329,6 +329,26 @@ spec:
             limits: { memory: 32Mi }
           volumeMounts:
             - { name: shared, mountPath: /shared }
+        # Download PIA's CURRENT server list before the tunnel starts. The list baked into
+        # this digest is from 2026-08-06; the Netherlands servers pinned from it stopped
+        # answering and all three VPN Pods crash-looped for four days from 2026-11-28, while
+        # PIA's live list held different servers. This is the only traffic
+        # that leaves outside the tunnel: PIA's public list, resolved over gluetun's own
+        # DNS-over-HTTPS, before any app container exists. It retries until it succeeds.
+        # UPDATER_PERIOD below then refreshes the same files through the tunnel.
+        - name: server-list
+          image: qmcgaw/gluetun@sha256:5fe20348352ca20d2d06d9a74b5f55c7eaecef924496c616aae41eba9c8dc718
+          imagePullPolicy: IfNotPresent
+          command: ["/gluetun-entrypoint", "update", "-providers", "private internet access"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: gluetun-state, mountPath: /gluetun }
         # ---------------------------------------------------------------------------
         #  1. gluetun — NATIVE SIDECAR (restartPolicy: Always)
         # ---------------------------------------------------------------------------
@@ -355,22 +375,22 @@ spec:
           env:
             - { name: VPN_SERVICE_PROVIDER, value: "private internet access" }
             - { name: VPN_TYPE, value: openvpn }
-            # UDP/8080 repeatedly stopped receiving OpenVPN keepalives on every tested
-            # Netherlands endpoint on 2026-08-11, taking both tunnels and their DNS down.
-            # TCP/8443 retains PIA port forwarding and the pinned AS212238 server pool.
-            - { name: OPENVPN_PROTOCOL, value: tcp }
-            # binhex ran Denmark; the proven-working gluetun here runs Netherlands. Keep
-            # them on the same provider but do not assume the region is interchangeable
-            # for tracker geo rules.
-            - { name: SERVER_REGIONS, value: Netherlands }
-            # MAM sessions tolerate exit-IP changes only inside the session's ASN.
-            # Region-only selection crossed AS212238 -> AS3257 -> AS174 during reconnects
-            # on 2026-08-10, even though every gateway was in PIA's Netherlands region.
-            # Split the full current Netherlands/AS212238 pool with deluge-vpn. The pools
-            # must be disjoint: simultaneous recreation otherwise selected the same PIA
-            # gateway for both and caused the connections to repeatedly displace each
-            # other. Three groups here retain failover without crossing MAM's ASN boundary.
-            - { name: SERVER_NAMES, value: "amsterdam441,amsterdam442,amsterdam445" }
+            # UDP, not TCP: gluetun always dials the first IP of a server, and in PIA's list
+            # that is a UDP address. On 2026-12-02 TCP/8443 to it timed out on nearly every
+            # dial while UDP/8080 connected first time in all three regions. (TCP was chosen on
+            # 2026-08-11, when UDP keepalives died on Netherlands servers since retired.)
+            - { name: OPENVPN_PROTOCOL, value: udp }
+            # ⛔ ONE PIA REGION PER TUNNEL: deluge-vpn Netherlands, deluge-books Belgium,
+            # books-netns Switzerland. All three share one PIA identity and displaced each
+            # other whenever two picked the same gateway. Regions keep them apart without
+            # SERVER_NAMES, which PIA retires.
+            #
+            # ⛔ Belgium because MAM sessions tolerate exit-IP changes only inside the
+            # session's ASN, AS212238. PIA moved Netherlands to AS62240; every Belgium
+            # server sampled on 2026-12-02 was in AS212238. If MAM starts refusing
+            # registration, check the exit IP's ASN first.
+            - { name: SERVER_REGIONS, value: Belgium }
+            - { name: UPDATER_PERIOD, value: 24h }
             - { name: VPN_PORT_FORWARDING, value: "on" }
             # ⛔ CREDENTIALS FROM A SECRET VOLUME, never secretKeyRef. A resolved env
             # value reaches containerd's on-disk container metadata on the node, which
@@ -425,6 +445,7 @@ spec:
             # WHOLE DIRECTORY — ⛔ never subPath, which does not receive updates, so a
             # credential rotation would appear to succeed and change nothing.
             - { name: pia, mountPath: /run/secrets, readOnly: true }
+            - { name: gluetun-state, mountPath: /gluetun }
             - { name: tun, mountPath: /dev/net/tun }
             - { name: shared, mountPath: /shared }
         # ---------------------------------------------------------------------------
@@ -633,6 +654,8 @@ spec:
         # Memory-backed: gluetun's public-IP and forwarded-port files never touch disk.
         - name: shared
           emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: gluetun-state
+          emptyDir: {}
         - name: tun
           hostPath: { path: /dev/net/tun, type: CharDevice }
         # ⛔ `type: Directory` — the default CREATES a missing path, which here would mean

@@ -130,11 +130,16 @@ spec:
         - { protocol: TCP, port: 3000 }
     # S3 goes through the public hostname, not straight to Garage: Bigcapital has ONE S3
     # client, and the presigned download URLs it hands the browser are signed for its
-    # endpoint. CoreDNS maps accounting.saldivar.io to minas' LAN address, so this is
+    # endpoint. CoreDNS maps accounting.saldivar.io to minas' node address, so this is
     # the hairpin to Traefik's hostPort — the same exception Authentik's server uses.
+    # Select the Traefik Pod, never the node address: hostPort DNAT rewrites the
+    # destination before the policy is evaluated, so an ipBlock for the node never
+    # matched (zero packets, connection refused; measured 2026-12-02).
     - to:
-        - ipBlock:
-            cidr: 10.0.1.6/32
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: traefik }
+          podSelector:
+            matchLabels: { app: traefik }
       ports:
         - { protocol: TCP, port: 443 }
 ---

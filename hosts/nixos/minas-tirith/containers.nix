@@ -134,9 +134,9 @@
   # This is NOT a literal reimplementation, and deliberately so: docker-hoster
   # mapped *container names* to their current container IPs, which are dynamic and
   # cannot be expressed statically. What actually matters on this host is reaching
-  # the traefik-published service names, so those are pinned to the LAN address
-  # instead. That also avoids depending on hairpin NAT for host- and LAN-side
-  # access, which the public records would otherwise require.
+  # the traefik-published service names, so those are pinned to the node's own
+  # address (./node-address.nix) instead. That also avoids depending on hairpin NAT,
+  # which the public records would otherwise require.
   #
   # Keep this list in step with the traefik `Host(...)` rules in ~/git/docker/*.
   # Regenerate with:
@@ -146,6 +146,6 @@
   # ConfigMap generated in pelargir/manifests.nix so the HOST and k3s PODS can never
   # disagree about where these services live.
   networking.hosts = {
-    "10.0.1.6" = import ./traefik-hostnames.nix;
+    ${import ./node-address.nix} = import ./traefik-hostnames.nix;
   };
 }

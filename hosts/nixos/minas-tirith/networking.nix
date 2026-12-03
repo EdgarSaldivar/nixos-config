@@ -1,7 +1,7 @@
 # minas-tirith — networking.
 #
 # Split out of system.nix on 2026-08-16; contents unchanged.
-{ config, pkgs, ... }:
+{ ... }:
 {
   # ---------------------------------------------------------------------------
   # Networking — systemd-networkd, matched by MAC not by interface name.
@@ -11,15 +11,11 @@
   # hardware before. Matching on MAC means the config survives enp38s0 becoming
   # something else.
   #
-  # DHCP since 2026-12-02, at the owner's request: the LAN is DHCP-managed and this
-  # host must not assign its own address.
-  #
-  # ⛔ The router must keep leasing 10.0.1.6 to a8:a1:59:c0:4e:73. The WAN forwards,
-  # networking.hosts (./containers.nix), the cluster's coredns-custom names and the
-  # EndpointSlices in manifests/node-services.yaml and docker-bridges.yaml all name
-  # that address, and none of them follows a lease. On 2026-12-02 the router
-  # (10.0.0.1) offered 10.0.1.6/20 to this MAC; that proves the offer, not that a
-  # reservation exists.
+  # DHCP since 2026-12-02, at the owner's request: the LAN is DHCP-managed, and its
+  # subnet changes. Nothing in this repository may depend on the lease. Services are
+  # reached at ./node-address.nix and the routing rule below follows the connected
+  # subnet. What lives outside this host (port forwards, the LAN's reverse proxy) is in
+  # docs/runbooks/minas-tirith/lan-move.md.
   #
   # useDHCP stays false: it would add catch-all DHCP units for every NIC. DHCP is
   # enabled only on the MAC-matched LAN network below.
@@ -50,9 +46,13 @@
   # which leaves the reply to ordinary policy routing — so migrating traefik to k3s
   # is what made a long-latent routing conflict fatal.
   #
-  # Priority 5000 places this ABOVE Tailscale's 5270. Destinations outside the LAN,
-  # including all 100.64.0.0/10 tailnet traffic and the k3s control-plane link to
-  # pelargir, are untouched.
+  # The rule consults the main table before Tailscale's 5270 but ignores its default
+  # route (SuppressPrefixLength=0). So every directly connected subnet wins, whatever
+  # DHCP makes it, and everything else, including all 100.64.0.0/10 tailnet traffic and
+  # the k3s control-plane link to pelargir, falls through untouched.
+  #
+  # ⛔ networkd must own it. It was an `ip rule add` in a oneshot unit until 2026-12-02,
+  # when a networkd reload deleted it as foreign and took every public hostname down.
   #
   # ⛔ DO NOT "FIX" THIS UPSTREAM BY UNADVERTISING 10.0.1.0/24 ON PELARGIR. That
   # advertisement is deliberate: it is how tailnet clients reach site A's BMC through
@@ -70,25 +70,6 @@
   # that is advertised into the tailnet. pelargir is not on 10.0.1.0/24; osgiliath is
   # on 192.168.117.0/24. So this rule is complete, not one instance of a pattern — but
   # if a future node is added ON an advertised subnet, it needs the same rule.
-  systemd.services.lan-route-priority = {
-    description = "Prefer the LAN link over Tailscale for local 10.0.0.0/20 destinations";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    wantedBy = [ "multi-user.target" ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      # Idempotent: `ip rule add` duplicates silently on re-run, so delete first.
-      ExecStart = pkgs.writeShellScript "lan-route-priority" ''
-        ${pkgs.iproute2}/bin/ip rule del to 10.0.0.0/20 lookup main priority 5000 2>/dev/null || true
-        ${pkgs.iproute2}/bin/ip rule add to 10.0.0.0/20 lookup main priority 5000
-      '';
-      ExecStop = pkgs.writeShellScript "lan-route-priority-stop" ''
-        ${pkgs.iproute2}/bin/ip rule del to 10.0.0.0/20 lookup main priority 5000 2>/dev/null || true
-      '';
-    };
-  };
-
   systemd.network.networks."10-lan" = {
     matchConfig.MACAddress = "a8:a1:59:c0:4e:73"; # was enp38s0
     # Address, default route and DNS all come from the lease.
@@ -103,14 +84,12 @@
       # Keep the lease across reboots and the initrd handoff.
       SendRelease = false;
     };
-    routes = [
-      # This subnet is retired for k3s transport, which now uses Tailscale, but
-      # it is NOT stale yet: site A's router still terminates the WireGuard
-      # lifeline to pelargir. Keep the return route until that peer is retired.
-      # Docker must also remain pinned away from 192.168.x (see ./containers.nix).
+    routingPolicyRules = [
       {
-        Destination = "192.168.4.0/24";
-        Gateway = "_dhcp4";
+        Family = "ipv4";
+        Priority = 5000;
+        Table = "main";
+        SuppressPrefixLength = 0;
       }
     ];
     linkConfig.RequiredForOnline = "routable";

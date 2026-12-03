@@ -72,6 +72,9 @@ ported** from their Compose originals.
   variables, never as `secretKeyRef` env. A resolved env value lands in
   containerd's on-disk container metadata on the node, which defeats the point of
   encrypting it.
+- The server list is downloaded, not pinned: an init container fetches PIA's current
+  list before the tunnel starts and gluetun refreshes it daily. Each tunnel has its own
+  PIA region, because the three share one identity and must never share a gateway.
 - Neither VPN manifest declares its own Service. Both selector-backed Services
   remain in `manifests/docker-bridges.yaml` under their original AddOn owner.
   Moving one to its workload's manifest would be a

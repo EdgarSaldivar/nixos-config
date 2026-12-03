@@ -36,7 +36,7 @@ in
   # ---------------------------------------------------------------------------
   services.openssh = {
     # EXPLICIT, not relying on the default. The only external route to this
-    # machine is a NAT forward `minas.saldivar.io:2222 -> 10.0.1.6:22`, owned by
+    # machine is a NAT forward `minas.saldivar.io:2222 -> <DHCP lease>:22`, owned by
     # someone else's router. If this port ever silently changed, remote access
     # would vanish with no way to fix it remotely. It also has to match the
     # initrd sshd port (see ./boot.nix), which shares 22 so that the same single
