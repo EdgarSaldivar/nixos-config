@@ -10,24 +10,24 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 629f7a2496f1bd6893befea1ce457377be0193c1: 523fcfe4 plus #222, #223,
-  # #224, #225, #226, #227 and Phone Cards 3's registry entries. Server changes: report retention
-  # (REPORT_RETENTION, unset here, so off: no report is ever deleted by this release); an operator
-  # command that imports the review account's invented night's model-made notes and recaps
-  # (apps/api/dist/import-outputs.js, run by hand in the pod, dry run first); the registry lists
-  # Phone Cards 3's phone bundle and its slot patch (q2-ev9-multi5-pn3-pc3-coreml and -patch), served
-  # once the model dataset holds them. #224 changes contracts and the ML worker only; #222 and #223
-  # are iOS only; #227 adds the read-only ops role script. No migration: the Job (renamed with the
-  # digest) applies nothing, and the previous image runs on the same schema. No SRD pack change.
+  # Image published from reviewed Dungeon Scriber commit 384f45f6e87ffd4e4fdf0c7b30f512c3360f102a: 629f7a24 plus #230 to #235.
+  # Server changes: account names separate from sign-in usernames; one invitation that seats a whole
+  # table, with a preview; Sign in with Apple, which stays off because no APPLE_SIGN_IN_* value is
+  # set (its routes answer 503); an operator command that switches an account off and on; one log
+  # line per model file sent. #230 is a test, #233 is the ML worker and #234 is iOS only. No model
+  # registry, SRD pack, setting or secret changes.
+  # Migration 0063 is additive: new columns on users and invitations, four new tables. The Job
+  # (renamed with the digest) applies it before the API starts, and the previous image runs on the
+  # new schema with no SQL step. Once people use a chosen name or a shared invitation, fix forward:
+  # the previous image shows usernames again and lets a shared invitation admit one person.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image (523fcfe4, sha256:7b76ad1d…) is the
-  # way back with no SQL step; it lists the eight models it knows and skips Phone Cards 3's two
-  # entries. The earlier releases' rollback notes still apply below that. No production worker
-  # runs, and nardol's worker pin is unchanged.
+  # on the API's node before the switch. The previous image is 629f7a24 (sha256:32eb57bf…). The
+  # earlier releases' rollback notes still apply below that. No production worker runs, and
+  # nardol's worker pin is unchanged.
   staged = true;
   enabled = true;
   # Set only after secrets/dungeon-scriber.yaml exists with every key the runbook
@@ -37,9 +37,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "629f7a2496f1bd6893befea1ce457377be0193c1";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:32eb57bfc4ae16fadf9a2437194e3053da483c9221d132f539e1fb559dd1c807";
-  apiImageRevision = "629f7a2496f1bd6893befea1ce457377be0193c1";
+  gitRevision = "384f45f6e87ffd4e4fdf0c7b30f512c3360f102a";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:4232489f52a21e22d79d7da919a6a25a321667f46aae340a78c890f2feab14fb";
+  apiImageRevision = "384f45f6e87ffd4e4fdf0c7b30f512c3360f102a";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
