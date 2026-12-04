@@ -33,6 +33,8 @@ let
     ../hosts/nixos/minas-tirith/manifests/backup_restore_objects.py
     ../hosts/nixos/minas-tirith/tests/test_backup_restore_objects.py
     ../hosts/nixos/nardol/wolf-reconcile.py
+    ../hosts/nixos/edoras/scripts/rtx3090-fan-curve.py
+    ../hosts/nixos/edoras/tests/test_rtx3090_fan_curve.py
     ../scripts/ha-drift.py
     ../scripts/inference-ab.py
     ../scripts/offload-bench.py
