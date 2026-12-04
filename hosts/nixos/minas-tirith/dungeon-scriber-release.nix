@@ -147,6 +147,6 @@
     # then delivers apple_sign_in_private_key and apple_sign_in_sealing_key from
     # secrets/dungeon-scriber.yaml, so both must be in that document first (runbook).
     # Once people sign in with Apple, null locks out every account that has no password.
-    appleKeyId = null;
+    appleKeyId = "3B48L5KK8Q";
   };
 }
