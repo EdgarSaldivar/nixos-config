@@ -50,6 +50,9 @@
     inputs.nardol-tools.nixosModules.stash
     inputs.nardol-tools.nixosModules.jellyfin
     ../../../modules/nixos/fleet/nvidia-headless.nix
+    # Full-rate tensor cores on the 4090: loads gpu_unlock in the initrd before
+    # NVIDIA binds the card. Non-fatal; a power-off reverts to stock.
+    ./gpu-unlock.nix
 
     ../../../users/edgar
   ];
