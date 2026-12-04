@@ -645,7 +645,8 @@ API does not roll, because its settings and Pod template are unchanged.
    logs (`kubectl -n dungeon-scriber logs deploy/api`), check that the request's client
    address is the phone's public address, not Traefik's Pod IP.
 4. Merge the baseline commit and rebuild **pelargir**. The external ingress monitor
-   (`minas-ingress-external`) now expects `404` for `GET /`. It pages after three
+   (`minas-ingress-external`) now expects `404` for `GET /`, and `GET /health` to answer
+   `{"status":"ok"}` while `public.enable` is set. It pages after three
    consecutive failures, about 15 minutes. If the baseline lands before DNS and the route
    are live, it pages, so keep this step last. If it lands in the same merge, finish steps
    1 to 3 within that window.

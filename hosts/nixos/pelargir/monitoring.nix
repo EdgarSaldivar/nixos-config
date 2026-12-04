@@ -10,6 +10,8 @@ let
   ingressBaseline = ../minas-tirith/baselines/minas-ingress-authentik-baseline-20260811T062828Z.txt;
   ingressHealthchecksSecret = config.sops.secrets."minas-ingress-healthchecks-url".path;
 
+  dungeonScriberRelease = import ../minas-tirith/dungeon-scriber-release.nix;
+
   # ⛔ The backends are DERIVED from the route catalog, never listed by hand.
   #
   # Same single-source-of-truth rule traefik-hostnames.nix follows: a list copied
@@ -18,7 +20,7 @@ let
   # never gets endpoints fails here instead of in a user's browser.
   routeCatalog = import ../minas-tirith/traefik-routes/catalog.nix {
     pinCollectorRelease = import ../minas-tirith/pin-collector-release.nix;
-    dungeonScriberRelease = import ../minas-tirith/dungeon-scriber-release.nix;
+    inherit dungeonScriberRelease;
   };
   # `serviceName or name` mirrors render.nix, which derives the backend DNS name the
   # same way. A disabled route publishes no router, so it has nothing to back.
@@ -228,9 +230,19 @@ in
         fi
       done
 
+      # Dungeon Scriber's baseline is a 404 for `/`, which Traefik answers by itself, so the
+      # probe below can match while the app's own route is broken. Ask the API one real
+      # question too, over public DNS like every other observation here.
+      ${lib.optionalString dungeonScriberRelease.public.enable ''
+        if ! ${pkgs.curl}/bin/curl -fsS -m 15 --doh-url https://cloudflare-dns.com/dns-query \
+             https://${dungeonScriberRelease.public.hostname}/health 2>/dev/null \
+             | ${pkgs.gnugrep}/bin/grep -qF '"status":"ok"'; then
+          backend_gaps="$backend_gaps dungeon-scriber/health"
+        fi
+      ''}
       : > "$result_file"
       if [ -n "$backend_gaps" ]; then
-        ${pkgs.coreutils}/bin/printf 'BACKEND GAPS (Service has no endpoints):%s\n' \
+        ${pkgs.coreutils}/bin/printf 'BACKEND GAPS (no endpoints, or /health not answering):%s\n' \
           "$backend_gaps" >>"$result_file"
       fi
 
@@ -268,7 +280,7 @@ in
       # `tail -1` is the HTTP probe's line, which is exactly the signal that stayed
       # green through both outages. Lead with the gap so the alert names the cause.
       if [ -n "$backend_gaps" ]; then
-        summary="no endpoints:$backend_gaps | $summary"
+        summary="backend gaps:$backend_gaps | $summary"
       fi
 
       if [ "$failures" -lt 3 ]; then
