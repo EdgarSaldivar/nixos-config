@@ -142,5 +142,11 @@
     # data deletion: raise it to "on" only in a commit of its own, with the owner's go, after
     # a "count" run (see the runbook).
     voiceRetention = "on";
+    # Sign in with Apple: null is off (Apple's routes answer 503 and nothing else changes).
+    # The Key ID of the Sign in with Apple key (ten capitals and digits) turns it on: pelargir
+    # then delivers apple_sign_in_private_key and apple_sign_in_sealing_key from
+    # secrets/dungeon-scriber.yaml, so both must be in that document first (runbook).
+    # Once people sign in with Apple, null locks out every account that has no password.
+    appleKeyId = "3B48L5KK8Q";
   };
 }

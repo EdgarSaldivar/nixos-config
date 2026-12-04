@@ -428,7 +428,7 @@ spec:
               DATABASE_URL="$(cat /run/secrets/dungeon-scriber/database-url)"
               INTERNAL_WORKER_TOKENS="$(cat /run/secrets/dungeon-scriber/internal-worker-tokens)"
               REPORT_WATCH_PING_URL="$(cat /run/secrets/dungeon-scriber/report-watch-ping-url)"
-              export DATABASE_URL INTERNAL_WORKER_TOKENS REPORT_WATCH_PING_URL
+              export DATABASE_URL INTERNAL_WORKER_TOKENS REPORT_WATCH_PING_URL@appleSecretEnv@
               exec node apps/api/dist/server.js
           securityContext:
             allowPrivilegeEscalation: false
@@ -472,7 +472,7 @@ spec:
             items:
               - { key: database-url, path: database-url, mode: 0440 }
               - { key: internal-worker-tokens, path: internal-worker-tokens, mode: 0440 }
-              - { key: report-watch-ping-url, path: report-watch-ping-url, mode: 0440 }
+              - { key: report-watch-ping-url, path: report-watch-ping-url, mode: 0440 }@appleSecretItems@
         # Memory-backed: the one-off owner bootstrap stages its password file here.
         - name: tmp
           emptyDir: { medium: Memory, sizeLimit: 16Mi }

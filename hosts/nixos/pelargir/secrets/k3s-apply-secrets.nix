@@ -33,6 +33,11 @@ let
     lib.optionalString pinCollectorPhotoScreeningKey "\n  --from-file=openai-api-key=${config.sops.secrets.pin_collector_openai_api_key.path} \\"
     + lib.optionalString pinCollectorPeopleReportsAlert "\n  --from-file=people-reports-alert-url=${config.sops.secrets.pin_collector_people_reports_alert_url.path} \\";
   dungeonScriberRelease = import ../../minas-tirith/dungeon-scriber-release.nix;
+  # Dungeon Scriber's Sign in with Apple key and the key that seals Apple's refresh tokens,
+  # both behind api.appleKeyId; off, they add nothing.
+  dungeonScriberApple = (dungeonScriberRelease.api.appleKeyId or null) != null;
+  dungeonScriberAppleSrcs = lib.optionalString dungeonScriberApple " \\\n  ${config.sops.secrets.dungeon_scriber_apple_sign_in_private_key.path} \\\n  ${config.sops.secrets.dungeon_scriber_apple_sign_in_sealing_key.path}";
+  dungeonScriberAppleFiles = lib.optionalString dungeonScriberApple "\n  --from-file=apple-sign-in-private-key=${config.sops.secrets.dungeon_scriber_apple_sign_in_private_key.path} \\\n  --from-file=apple-sign-in-sealing-key=${config.sops.secrets.dungeon_scriber_apple_sign_in_sealing_key.path} \\";
   # Shared with sops.nix: the same list decides what is decrypted and what is applied.
   bigcapitalKeys = (import ./bigcapital-keys.nix { inherit lib; }).keys;
   bigcapitalSrcs = lib.concatMapStringsSep " " (
@@ -232,7 +237,7 @@ in
           ${config.sops.secrets.dungeon_scriber_postgres_password.path} \
           ${config.sops.secrets.dungeon_scriber_database_url.path} \
           ${config.sops.secrets.dungeon_scriber_internal_worker_tokens.path} \
-          ${config.sops.secrets.dungeon_scriber_report_watch_ping_url.path}; do
+          ${config.sops.secrets.dungeon_scriber_report_watch_ping_url.path}${dungeonScriberAppleSrcs}; do
           if [ ! -f "$src" ]; then
             echo "required tmpfs secret source missing at $src" >&2
             exit 1
@@ -252,7 +257,7 @@ in
           --from-file=postgres-password=${config.sops.secrets.dungeon_scriber_postgres_password.path} \
           --from-file=database-url=${config.sops.secrets.dungeon_scriber_database_url.path} \
           --from-file=internal-worker-tokens=${config.sops.secrets.dungeon_scriber_internal_worker_tokens.path} \
-          --from-file=report-watch-ping-url=${config.sops.secrets.dungeon_scriber_report_watch_ping_url.path} \
+          --from-file=report-watch-ping-url=${config.sops.secrets.dungeon_scriber_report_watch_ping_url.path} \${dungeonScriberAppleFiles}
           --dry-run=client -o yaml \
           | k3s kubectl apply -f -
       ''}

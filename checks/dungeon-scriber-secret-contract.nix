@@ -27,7 +27,15 @@ let
     "internal_worker_tokens"
     "report_watch_ping_url"
   ];
-  expectedKeys = runtimeKeys ++ lib.optional release.registryPullSecretReady "ghcr_dockerconfigjson";
+  # Sign in with Apple's two secrets follow api.appleKeyId, in sops and in the applier.
+  apple = (release.api.appleKeyId or null) != null;
+  expectedKeys =
+    runtimeKeys
+    ++ lib.optionals apple [
+      "apple_sign_in_private_key"
+      "apple_sign_in_sealing_key"
+    ]
+    ++ lib.optional release.registryPullSecretReady "ghcr_dockerconfigjson";
 
   secretFile = ../secrets/dungeon-scriber.yaml;
   fileLines = lib.splitString "\n" (builtins.readFile secretFile);
@@ -56,6 +64,10 @@ let
         ++ lib.optional (
           !lib.hasInfix "--from-file=internal-worker-tokens=" script
         ) "the applier does not pass the worker token hashes by file"
+        ++ lib.optional (lib.any (k: lib.hasInfix "--from-file=${k}=" script != apple) [
+          "apple-sign-in-private-key"
+          "apple-sign-in-sealing-key"
+        ]) "the applier's Apple key files don't follow api.appleKeyId"
         ++ lib.optional (
           !builtins.pathExists secretFile
         ) "runtimeSecretReady is set but secrets/dungeon-scriber.yaml does not exist"

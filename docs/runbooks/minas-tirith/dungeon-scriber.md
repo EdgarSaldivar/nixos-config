@@ -222,7 +222,10 @@ encrypts it to the admin and pelargir recipients only. The keys:
 | `postgres_password` | A new random password, hex so it needs no URL escaping |
 | `database_url` | `postgres://dungeon_scriber:<that password>@postgres:5432/dungeon_scriber` |
 | `internal_worker_tokens` | `<workerId>:<sha256 hex of the worker token>`, comma-separated for several workers |
+| `report_watch_ping_url` | The report watch's healthchecks ping URL |
 | `ghcr_dockerconfigjson` | Compact Docker config JSON for a read-only GHCR token scoped to `dungeon-scriber-api` |
+| `apple_sign_in_private_key` | Only with `api.appleKeyId`: the Sign in with Apple `.p8` file, whole |
+| `apple_sign_in_sealing_key` | Only with `api.appleKeyId`: 32 random bytes, `openssl rand -base64 32` |
 
 Mint a worker token on the Mac and keep only its hash in this document. The raw token goes
 to the worker alone and never enters this repository:
@@ -496,6 +499,27 @@ The PVCs and the blob PersistentVolume are Retain and survive. To return to an e
 image, restore the previous release values; database migrations do not roll back. Never
 remove the manifest from the catalog or rename it. Each of these is a deployment action
 that needs its own authority.
+
+## Sign in with Apple
+
+`api.appleKeyId` is the one switch. `null` is off: the API's Apple routes answer 503 and
+nothing else changes. The Key ID of the Sign in with Apple key for `app.dungeonscriber` is
+on: the API gets the client, team and Key ID as settings, and the two `apple_sign_in_*`
+secrets as files of `dungeon-scriber-runtime`. The API takes all five values or refuses to
+start, so add both secrets to `secrets/dungeon-scriber.yaml` in the same commit.
+
+1. Apple developer account: turn on Sign in with Apple for `app.dungeonscriber`, and make a
+   key with Sign in with Apple for it. Apple offers the `.p8` once.
+2. Add both secrets with `sops`, never through argv or a plaintext file, and set the Key ID.
+3. Merge, then rebuild **pelargir** only. The API Pod waits for the new Secret keys.
+4. Check `kubectl -n dungeon-scriber logs deploy/api`: the start log no longer says that Sign
+   in with Apple isn't configured. `POST /v1/auth/apple` with a made-up token is refused
+   instead of answering 503.
+
+Keep the sealing key for as long as the database holds Apple accounts. It decrypts their
+refresh tokens, which the API needs to revoke them at Apple when an account is deleted.
+Before anyone has signed in with Apple, `null` is a complete way back. Afterwards it locks
+out every account that has no password, so fix forward.
 
 ## Public origin (`dungeon.saldivar.io`)
 

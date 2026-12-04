@@ -255,6 +255,13 @@ in
       # check healthy, so it is a secret, not a setting.
       dungeon_scriber_report_watch_ping_url = dungeonScriberSecret "report_watch_ping_url";
     }
+    // lib.optionalAttrs ((dungeonScriberRelease.api.appleKeyId or null) != null) {
+      # Sign in with Apple: the .p8 key that signs requests to Apple, and the 32 random bytes
+      # that seal Apple's refresh tokens in the database. Declared only while api.appleKeyId is
+      # set: sops-nix validates the document at build time, so both must be in it first.
+      dungeon_scriber_apple_sign_in_private_key = dungeonScriberSecret "apple_sign_in_private_key";
+      dungeon_scriber_apple_sign_in_sealing_key = dungeonScriberSecret "apple_sign_in_sealing_key";
+    }
     // lib.optionalAttrs dungeonScriberRelease.registryPullSecretReady {
       dungeon_scriber_ghcr_dockerconfigjson = dungeonScriberSecret "ghcr_dockerconfigjson";
     }

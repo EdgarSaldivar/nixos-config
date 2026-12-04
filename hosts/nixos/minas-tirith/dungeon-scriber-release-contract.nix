@@ -105,6 +105,18 @@ in
       "count"
       "on"
     ]) "Dungeon Scriber api.voiceRetention must be \"off\", \"count\" or \"on\"";
+    # The API refuses to start on a malformed Key ID or on only some of Apple's values, so the
+    # one switch is either null or a whole Key ID, and it needs the runtime Secret.
+    assert lib.assertMsg (
+      (release.api.appleKeyId or null) == null
+      || (
+        builtins.isString release.api.appleKeyId
+        && builtins.match "[A-Z0-9]{10}" release.api.appleKeyId != null
+      )
+    ) "Dungeon Scriber api.appleKeyId must be null or Apple's ten-character Key ID";
+    assert lib.assertMsg (
+      (release.api.appleKeyId or null) == null || release.runtimeSecretReady
+    ) "Dungeon Scriber Sign in with Apple needs the SOPS runtime Secret";
     assert lib.assertMsg (isStaticNodePort release.tailnet.port)
       "The Dungeon Scriber tailnet port must be a static-band NodePort (30000-30085)";
     assert lib.assertMsg (
