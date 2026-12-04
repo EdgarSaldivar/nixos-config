@@ -10,22 +10,25 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 384f45f6e87ffd4e4fdf0c7b30f512c3360f102a: 629f7a24 plus #230 to #235.
-  # Server changes: account names separate from sign-in usernames; one invitation that seats a whole
-  # table, with a preview; Sign in with Apple, which stays off because no APPLE_SIGN_IN_* value is
-  # set (its routes answer 503); an operator command that switches an account off and on; one log
-  # line per model file sent. #230 is a test, #233 is the ML worker and #234 is iOS only. No model
-  # registry, SRD pack, setting or secret changes.
-  # Migration 0063 is additive: new columns on users and invitations, four new tables. The Job
-  # (renamed with the digest) applies it before the API starts, and the previous image runs on the
-  # new schema with no SQL step. Once people use a chosen name or a shared invitation, fix forward:
-  # the previous image shows usernames again and lets a shared invitation admit one person.
+  # Image published from reviewed Dungeon Scriber commit b71b5f46080d6fe4c01f37f6ed6e3c98ea511aa4: 384f45f6 plus the shared API
+  # shapes, the training question and reports of Guide answers.
+  # Server changes: an account counts for training only after a yes to the question of 2026-12-03
+  # (wording 3); no answer, or a yes to an earlier wording, counts as a no. The API document shares
+  # its repeated shapes; what the routes send and accept is otherwise the same. POST
+  # /v1/me/guide-reports takes a report of a wrong answer of the app's rules assistant. Migration
+  # 0064 adds its table (guide_reports) and changes nothing else. The registry gains the
+  # phone bundle that adds the rules assistant; the API lists it once its files are served. No SRD pack,
+  # setting or secret changes.
+  # Release this before an app build that asks the question. Rolling back keeps every answer, but
+  # the previous image takes no yes to wording 3 (the app keeps it and sends it later) and its
+  # training export counts yeses to earlier wordings again: don't export from it. It also leaves reports of
+  # Guide answers behind when an account is deleted: delete those by hand after a rollback.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 629f7a24 (sha256:32eb57bf…). The
+  # on the API's node before the switch. The previous image is 384f45f6 (sha256:4232489f…). The
   # earlier releases' rollback notes still apply below that. No production worker runs, and
   # nardol's worker pin is unchanged.
   staged = true;
@@ -37,9 +40,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "384f45f6e87ffd4e4fdf0c7b30f512c3360f102a";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:4232489f52a21e22d79d7da919a6a25a321667f46aae340a78c890f2feab14fb";
-  apiImageRevision = "384f45f6e87ffd4e4fdf0c7b30f512c3360f102a";
+  gitRevision = "b71b5f46080d6fe4c01f37f6ed6e3c98ea511aa4";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:d993f7e5b5a36da62c25f926063a578a45dcd4f0aee3d8b379357e99bfd238aa";
+  apiImageRevision = "b71b5f46080d6fe4c01f37f6ed6e3c98ea511aa4";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
