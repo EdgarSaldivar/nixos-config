@@ -1,7 +1,7 @@
 # edoras — a quieter fan curve for the RTX 3090 while it is working.
 #
 # Asked for by the owner on 2026-12-04 ("change the fan curve"): under a long job
-# the driver's own curve holds the card's three fans at 83-89 %, and lowering the
+# the driver's own curve holds the card's fans at 83-89 %, and lowering the
 # power cap barely moves them (350 W -> 200 W: 83 % -> 77 %). The driver's curve
 # follows the core, which stays cool; the curve here aims at the core and at the
 # GDDR6X junction that ./vram-temp.nix reads, the card's real limit.
