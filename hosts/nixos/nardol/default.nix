@@ -41,6 +41,8 @@
     ./dungeon-scriber-worker.nix
     # The archive enclosure and its SMB share; optional to the boot.
     ./archive.nix
+    # A 1 TB NVMe for models and job output; also optional to the boot.
+    ./scratch.nix
     # The archive's two organisers, over the same pool. Private modules from
     # the nardol-tools input (its README documents the fetch setup); their
     # secrets materialise out of band at /run/secrets-stash, because nardol
