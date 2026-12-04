@@ -285,3 +285,29 @@ answers ping or ARP. After 5 minutes without one, it restarts
 reboots. A link test that takes the cable's interface down must bring it back
 within 5 minutes, from a detached job started first, so a failure can't
 strand the box and the watchdog never acts during the test.
+
+## 11. Hardware errors
+
+`rasdaemon` records every machine check (MCE) and PCIe AER error the kernel
+reports, with a timestamp, in `/var/lib/rasdaemon/ras-mc_event.db` on the root
+disk, so the records survive reboots. It is enabled in
+[`recovery.nix`](../../../hosts/nixos/edoras/recovery.nix). Read it, read-only:
+
+```sh
+ssh edoras 'sudo ras-mc-ctl --summary'   # counts per error type
+ssh edoras 'sudo ras-mc-ctl --errors'    # every record: time, CPU, bank, status
+```
+
+Two kinds of error it cannot show:
+
+- **Memory errors.** The DIMMs are non-ECC, so the memory controller has
+  nothing to report and no EDAC driver binds (`/sys/devices/system/edac/mc` is
+  absent). A bad DIMM shows up only as crashes or corrupted data; an offline
+  memory test is the way to check one.
+- **A machine check that resets the box.** It is gone before rasdaemon runs.
+  The next kernel prints it early in boot, so look in the kernel log of the
+  boot after an unexplained reset:
+
+```sh
+ssh edoras 'journalctl -k -b --no-pager | grep -i "hardware error"'
+```
