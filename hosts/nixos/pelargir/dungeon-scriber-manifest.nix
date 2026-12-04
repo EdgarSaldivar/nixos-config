@@ -79,6 +79,19 @@ let
       };
     }
   );
+  # Sign in with Apple (api.appleKeyId): the API takes five values or none. The client, team
+  # and Key ID are settings; the private key and the sealing key are files of the runtime
+  # Secret. Each piece continues an existing template line, so off renders the same bytes.
+  appleOn = (release.api.appleKeyId or null) != null;
+  appleSecretEnv = lib.optionalString appleOn (
+    "\n              APPLE_SIGN_IN_PRIVATE_KEY=\"$(cat /run/secrets/dungeon-scriber/apple-sign-in-private-key)\""
+    + "\n              APPLE_SIGN_IN_SEALING_KEY=\"$(cat /run/secrets/dungeon-scriber/apple-sign-in-sealing-key)\""
+    + "\n              export APPLE_SIGN_IN_PRIVATE_KEY APPLE_SIGN_IN_SEALING_KEY"
+  );
+  appleSecretItems = lib.optionalString appleOn (
+    "\n              - { key: apple-sign-in-private-key, path: apple-sign-in-private-key, mode: 0440 }"
+    + "\n              - { key: apple-sign-in-sealing-key, path: apple-sign-in-sealing-key, mode: 0440 }"
+  );
   # The complete API ConfigMap data. It is rendered into the ConfigMap and hashed into
   # the Pod template from this one value, so any edit to any key rolls the API.
   apiConfig = {
@@ -97,7 +110,12 @@ let
     # report has waited longer than this (whole hours, 1-168).
     REPORT_WATCH_OVERDUE_HOURS = "12";
   }
-  // lib.optionalAttrs release.api.modelArtifacts { MODEL_ARTIFACT_DIR = modelRoot; };
+  // lib.optionalAttrs release.api.modelArtifacts { MODEL_ARTIFACT_DIR = modelRoot; }
+  // lib.optionalAttrs appleOn {
+    APPLE_SIGN_IN_CLIENT_ID = "app.dungeonscriber";
+    APPLE_SIGN_IN_TEAM_ID = "N449SAELDJ";
+    APPLE_SIGN_IN_KEY_ID = release.api.appleKeyId;
+  };
   # JSON is valid YAML, and builtins.toJSON quotes every value as a string.
   apiConfigData = builtins.toJSON apiConfig;
   configHash = builtins.hashString "sha256" apiConfigData;
@@ -145,6 +163,7 @@ pkgs.replaceVars ../minas-tirith/manifests/dungeon-scriber.yaml.in {
     modelCapacity
     ;
   inherit modelInitContainer modelVolumeMount modelVolume;
+  inherit appleSecretEnv appleSecretItems;
   inherit apiConfigData configHash;
   inherit apiIngressRules;
   statefulReplicas = if release.staged then "1" else "0";

@@ -80,6 +80,7 @@ let
       serverSpeakerNaming = true;
       modelArtifacts = false;
       voiceRetention = "off";
+      appleKeyId = null;
     };
   };
   direct = off // {
@@ -130,6 +131,29 @@ let
     };
   };
 
+  # Serve, with Sign in with Apple on, and before the setting existed.
+  appleKeyId = "ABCDE12345";
+  apple = https // {
+    api = https.api // {
+      inherit appleKeyId;
+    };
+  };
+  appleAbsent = https // {
+    api = builtins.removeAttrs https.api [ "appleKeyId" ];
+  };
+  refusesAppleKeyId =
+    value:
+    !(builtins.tryEval (
+      builtins.seq (contract.assertValid (
+        https
+        // {
+          api = https.api // {
+            appleKeyId = value;
+          };
+        }
+      )) true
+    )).success;
+
   # The public route in front of Serve (the deployed shape), and on its own.
   public = https // {
     public = https.public // {
@@ -154,6 +178,8 @@ let
     namingOff = render namingOff;
     retentionOn = render retentionOn;
     models = render models;
+    apple = render apple;
+    appleAbsent = render appleAbsent;
   };
 
   template = builtins.readFile ../hosts/nixos/minas-tirith/manifests/dungeon-scriber.yaml.in;
@@ -201,6 +227,15 @@ let
 
   problems =
     lib.optional (
+      !lib.all refusesAppleKeyId [
+        ""
+        "abc"
+        "abcde12345"
+        "ABCDE123456"
+        true
+      ]
+    ) "the release contract takes a malformed api.appleKeyId"
+    ++ lib.optional (
       lib.hasInfix "kubernetes.io/hostname: minas" template || lib.hasInfix "values: [minas" template
     ) "the manifest template names a node literally instead of @nodeName@"
     ++ lib.optional (
@@ -420,7 +455,7 @@ else
       confighash() { api '.spec.template.metadata.annotations."dungeon-scriber.saldivar.io/config-sha256"' "$1"; }
 
       check_common ${renders.declared} "$declaredNode"
-      for f in ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.public} ${renders.publicOnly} ${renders.models}; do
+      for f in ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.public} ${renders.publicOnly} ${renders.models} ${renders.apple}; do
         check_common "$f" "$fixtureNode"
       done
 
@@ -453,7 +488,7 @@ else
         || fail "the model PersistentVolume is not at the release's modelHostPath"
 
       # The settings hash covers the COMPLETE ConfigMap data, every key.
-      for f in ${renders.declared} ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.namingOff} ${renders.retentionOn} ${renders.models}; do
+      for f in ${renders.declared} ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.namingOff} ${renders.retentionOn} ${renders.models} ${renders.apple}; do
         for key in NODE_ENV HOST PORT BLOB_ROOT TRUST_PROXY_HOPS LOG_LEVEL DEFAULT_ENTITLEMENTS AUTH_LOGIN_RATE_LIMIT_MAX AUTH_ROTATION_RATE_LIMIT_MAX SERVER_SPEAKER_NAMING_ENABLED VOICE_RETENTION; do
           [ -n "$(q "select(.kind == \"ConfigMap\") | .data.$key // \"\"" "$f")" ] || fail "ConfigMap lacks $key"
         done
@@ -476,6 +511,28 @@ else
       [ "$(retention ${renders.retentionOn})" = on ] || fail "voiceRetention = \"on\" does not render VOICE_RETENTION=on"
       [ "$(confighash ${renders.retentionOn})" != "$(confighash ${renders.https})" ] \
         || fail "switching voice retention does not change the Pod template"
+
+      # Sign in with Apple: off changes nothing at all. On, the API gets all five values (three
+      # settings, two files of the runtime Secret), only the API gets them, and the Pod rolls.
+      cmp -s ${renders.appleAbsent} ${renders.https} || fail "appleKeyId = null changes the manifest"
+      ! grep -qiE 'apple.sign' ${renders.https} || fail "Apple values are rendered while appleKeyId is null"
+      appleconf() { q "select(.kind == \"ConfigMap\") | .data.APPLE_SIGN_IN_$1 // \"\"" ${renders.apple}; }
+      [ "$(appleconf CLIENT_ID)" = app.dungeonscriber ] || fail "the Apple client isn't the app's bundle ID"
+      [ "$(appleconf TEAM_ID)" = N449SAELDJ ] || fail "the Apple team isn't N449SAELDJ"
+      [ "$(appleconf KEY_ID)" = ${appleKeyId} ] || fail "the Apple Key ID isn't the release's"
+      [ -z "$(appleconf PRIVATE_KEY)$(appleconf SEALING_KEY)" ] || fail "an Apple secret is in the ConfigMap"
+      start=$(api '.spec.template.spec.containers[0].args[0]' ${renders.apple})
+      for pair in PRIVATE_KEY:apple-sign-in-private-key SEALING_KEY:apple-sign-in-sealing-key; do
+        var=APPLE_SIGN_IN_''${pair%%:*}; key=''${pair#*:}
+        grep -qF "$var=\"\$(cat /run/secrets/dungeon-scriber/$key)\"" <<< "$start" || fail "the API doesn't read $var from $key"
+        grep -E '^export ' <<< "$start" | grep -qw "$var" || fail "the API doesn't export $var"
+        [ "$(api ".spec.template.spec.volumes[] | select(.name == \"runtime-secret\") | .secret.items[] | select(.key == \"$key\") | .path" ${renders.apple})" = "$key" ] \
+          || fail "the API's runtime Secret volume lacks $key"
+        [ "$(grep -c "key: $key" ${renders.apple})" = 1 ] || fail "a workload other than the API mounts $key"
+      done
+      [ "$(tail -n 1 <<< "$start")" = "exec node apps/api/dist/server.js" ] || fail "the API's start command doesn't end in the server"
+      [ "$(confighash ${renders.apple})" != "$(confighash ${renders.https})" ] \
+        || fail "switching Sign in with Apple does not change the Pod template"
 
       # All off: nothing runs, nothing is exposed, nothing is admitted.
       [ -z "$(q 'select(.spec.replicas != null and .spec.replicas != 0) | .metadata.name' ${renders.off})" ] \
