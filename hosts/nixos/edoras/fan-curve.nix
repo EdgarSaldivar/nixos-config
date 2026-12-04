@@ -21,9 +21,9 @@
 # thermal slowdown. The GDDR6X term came the same day, when a 277-310 W stretch
 # of the same job took the junction from 82-84 C to 96 C (./vram-temp.nix's
 # "hot" line) with the fans at 63 %; even on the driver's 89 % it then held
-# 92-94 C at 310 W. So at ./power-cap.nix's 320 W expect the 90 C guard to
-# hand the fans back during heavy stretches; the quiet curve is for the lighter
-# ones.
+# 92-94 C at 310 W. That is why ./power-cap.nix is 280 W, not the 320 W first
+# picked: the quiet curve mostly holds below about 250-280 W, and above that
+# expect the 90 C guard to hand the fans back during heavy stretches.
 #
 # The script is ./scripts/rtx3090-fan-curve.py; ./tests/ checks its decisions
 # (checks/edoras-fan-curve.nix). It runs as root because NVML only lets root set
