@@ -97,7 +97,7 @@ for what is expected and `scripts/ha-drift.py` for checking that it still holds.
 
 ```sh
 nix fmt                          # nixfmt-rfc-style
-nix flake check                  # the 49 invariants — see below
+nix flake check                  # the 50 invariants — see below
 nh os switch                     # on a NixOS host
 nh darwin switch                 # on dol-amroth
 ```
@@ -110,7 +110,7 @@ work on this fleet at all.
 
 ## Checks
 
-`nix flake check` enforces 49 invariants, most encoding a mistake actually
+`nix flake check` enforces 50 invariants, most encoding a mistake actually
 made here. They live one per file in [`checks/`](checks/), and run natively on
 both `x86_64-linux` and `aarch64-darwin`.
 
@@ -118,9 +118,10 @@ both `x86_64-linux` and `aarch64-darwin`.
 `wolf-reconciler` builds a Python environment and runs 57 tests,
 `ingress-acceptance` runs 7 offline characterization tests,
 `backup-restore-objects` runs the PinCollector restore tool's 41 tests,
-`log-retention` runs the container-log age cap's 15 tests, and
+`log-retention` runs the container-log age cap's 15 tests,
+`edoras-fan-curve` runs the RTX 3090 fan curve's 26 tests, and
 `minas-shell-fixtures` runs the backup and heartbeat bats suites — `--no-build`
-skips all five.
+skips all six.
 
 The most important is `minas-tirith-disko-targets`. disko destroys exactly the
 disks it is handed, and nine of that host's ten drives are live ZFS pool members

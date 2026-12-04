@@ -244,8 +244,8 @@ ssh edoras 'sudo bootctl set-default nixos-generation-<old>.conf && sudo bootctl
 ```
 
 When it is back and healthy (`systemctl is-system-running`, the gpu-unlock
-line, the 300 W cap, `docker-vllm` answering), drop the override so the new
-generation is the default:
+line, the 280 W cap, `rtx3090-fan-curve` active, `docker-vllm` answering), drop
+the override so the new generation is the default:
 
 ```sh
 ssh edoras 'sudo bootctl set-default ""'

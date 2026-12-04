@@ -55,10 +55,11 @@ let
   # ~6 C under GDDR6X's ~110 C throttle) at critical. The latest value is also
   # in /run/vram-temp/rtx3090 for anything that wants to read it.
   #
-  # Monitoring only: nothing here changes a power limit. GDDR6X throttles
-  # itself, and the cap that keeps it well clear of that is ./power-cap.nix,
-  # chosen from this reading. A warning in this journal under a real workload
-  # is the signal to revisit that number.
+  # Monitoring only: nothing here changes a power limit or a fan. GDDR6X
+  # throttles itself; ./power-cap.nix keeps it clear of that, and
+  # ./fan-curve.nix reads /run/vram-temp/rtx3090 to steer the fans and to hand
+  # them back to the driver when it runs hot. A warning in this journal under a
+  # real workload is the signal to revisit the cap.
   monitor = pkgs.writeShellApplication {
     name = "vram-temp-monitor";
     runtimeInputs = [
