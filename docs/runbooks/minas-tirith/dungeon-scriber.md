@@ -431,8 +431,16 @@ Authentik uses, to the same admin and pelargir recipients:
   `/storage2/backup/dumps/k8s-dungeon-scriber-postgres.sql.gz.age`.
 - Blobs are mirrored as one age file per blob under
   `/storage2/backup/dumps/k8s-dungeon-scriber-blobs/<aa>/<bb>/<sha256>.age`. Unpublished
-  `.incoming` and `.staged` uploads are skipped. Blobs are immutable, so only new audio is
-  encrypted each night and unchanged files cost nothing in the snapshots.
+  `.incoming` and `.staged` uploads are skipped, and so is `.training-transit` (Dungeon
+  Scriber ADR 0010 amendment 2026-12-04): consenting tables' night audio on its way to the
+  owner's machine, which must never be in a backup. The mirror's `??/??` glob never reaches
+  it, and `backup.bats` checks that. The API refuses `TRAINING_AUDIO_INTAKE=on` until
+  `<blob root>/.training-transit/.no-backup` exists: the owner creates it by hand, as for the
+  blob-root sentinel, once this exclusion is on the host:
+  `sudo install -m 0644 /dev/null /storage/dungeon-scriber/blobs/.training-transit/.no-backup`
+  (create the directory first if the API hasn't, owned like the blob root).
+- Blobs are immutable, so only new audio is encrypted each night and unchanged files cost
+  nothing in the snapshots.
 
 The run keeps the database and the blobs at one consistent point. Order matters:
 

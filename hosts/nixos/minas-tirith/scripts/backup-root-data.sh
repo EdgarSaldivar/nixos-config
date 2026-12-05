@@ -175,7 +175,10 @@ ds_blobs_prune() {
 # Encrypt every published blob not yet mirrored. Blobs are immutable and named by
 # their SHA-256 (<root>/<aa>/<bb>/<sha256>), so an existing mirror entry is final and
 # only new audio is encrypted. .incoming and .staged are unpublished uploads and are
-# never copied. Each entry is written to .tmp and promoted only once it carries the
+# never copied. Neither is .training-transit (Dungeon Scriber ADR 0010 amendment
+# 2026-12-04): consenting tables' night audio in transit to the owner's machine, which
+# must never be in a backup. The ??/?? glob never reaches it, and the API refuses
+# training-audio intake until its .no-backup sentinel exists (see the runbook). Each entry is written to .tmp and promoted only once it carries the
 # age header, so a crash cannot leave a truncated entry that looks complete.
 ds_blobs_mirror() {
   local root="$1" mirror="$2" rc=0 added=0 f rel name out

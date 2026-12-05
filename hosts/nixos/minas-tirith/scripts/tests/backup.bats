@@ -209,6 +209,7 @@ EOF2
 
 sha_a=$(printf 'a%.0s' $(seq 1 64))
 sha_b=$(printf 'b%.0s' $(seq 1 64))
+sha_c=$(printf 'c%.0s' $(seq 1 64))
 
 blob_store() {
   root="$TESTDIR/blobs"
@@ -218,6 +219,11 @@ blob_store() {
   echo partial > "$root/.incoming/upload.part"
   echo staged > "$root/.staged/upload.blob"
   echo stray > "$root/aa/aa/not-a-hash"
+  # Training audio in transit (Dungeon Scriber ADR 0010 amendment 2026-12-04): a blob
+  # store of its own under the root, never backed up.
+  mkdir -p "$root/.training-transit/cc/cc"
+  echo training-audio > "$root/.training-transit/cc/cc/$sha_c"
+  : > "$root/.training-transit/.no-backup"
 }
 
 @test "blob mirror: encrypts published blobs only, and each only once" {
@@ -232,6 +238,9 @@ blob_store() {
   [ -f "$mirror/bb/bb/$sha_b.age" ]
   [ ! -e "$mirror/aa/aa/not-a-hash.age" ]
   ! grep -q -e '.incoming' -e '.staged' "$TESTDIR/age-calls"
+  # Training audio in transit is never mirrored.
+  ! grep -q -e '.training-transit' -e "$sha_c" "$TESTDIR/age-calls"
+  [ -z "$(find "$mirror" -name "$sha_c*")" ]
   # A second night encrypts nothing: blobs are immutable.
   run ds_blobs_mirror "$TESTDIR/blobs" "$mirror"
   [ "$status" -eq 0 ]
