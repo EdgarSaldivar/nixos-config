@@ -18,6 +18,8 @@
     ./disk-guard.nix
     # Hardware watchdog, reboot on panic or hard lockup, machine-check records.
     ./recovery.nix
+    # Cores stay out of their deepest idle state; a workaround for idle freezes.
+    ./cpu-idle.nix
     ./wolf.nix
 
     ../../../modules/nixos/roles/game-streaming-docker.nix
