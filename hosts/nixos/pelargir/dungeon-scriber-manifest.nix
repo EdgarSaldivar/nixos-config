@@ -106,6 +106,8 @@ let
     AUTH_ROTATION_RATE_LIMIT_MAX = toString release.api.rotationRateLimitMax;
     SERVER_SPEAKER_NAMING_ENABLED = lib.boolToString release.api.serverSpeakerNaming;
     VOICE_RETENTION = release.api.voiceRetention;
+    TRAINING_AUDIO_INTAKE = release.api.trainingAudioIntake;
+    TRAINING_AUDIO_RETENTION = release.api.trainingAudioRetention;
     # The report watch pings its healthchecks check's /fail URL once an undecided
     # report has waited longer than this (whole hours, 1-168).
     REPORT_WATCH_OVERDUE_HOURS = "12";

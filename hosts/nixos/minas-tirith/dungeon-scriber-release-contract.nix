@@ -105,6 +105,20 @@ in
       "count"
       "on"
     ]) "Dungeon Scriber api.voiceRetention must be \"off\", \"count\" or \"on\"";
+    # Night audio kept for training ships inert. With intake on the API needs a transit
+    # directory outside the blob store, the nightly mirror's exclusion and its sentinel, none of
+    # which this release declares, so "off" is the only value until a later commit adds them.
+    # A missing key would silently take the API's default, so it is refused too.
+    assert lib.assertMsg (
+      (release.api.trainingAudioIntake or null) == "off"
+    ) "Dungeon Scriber api.trainingAudioIntake must be \"off\" (nothing declares a transit directory yet)";
+    # Retention runs the deletions the policy promises for kept audio: "off" serves no due
+    # list, "count" only logs, "on" serves deletions and empties transit.
+    assert lib.assertMsg (lib.elem (release.api.trainingAudioRetention or null) [
+      "off"
+      "count"
+      "on"
+    ]) "Dungeon Scriber api.trainingAudioRetention must be \"off\", \"count\" or \"on\"";
     # The API refuses to start on a malformed Key ID or on only some of Apple's values, so the
     # one switch is either null or a whole Key ID, and it needs the runtime Secret.
     assert lib.assertMsg (

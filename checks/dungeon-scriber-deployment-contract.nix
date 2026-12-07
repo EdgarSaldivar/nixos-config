@@ -80,6 +80,8 @@ let
       serverSpeakerNaming = true;
       modelArtifacts = false;
       voiceRetention = "off";
+      trainingAudioIntake = "off";
+      trainingAudioRetention = "off";
       appleKeyId = null;
     };
   };
@@ -489,7 +491,7 @@ else
 
       # The settings hash covers the COMPLETE ConfigMap data, every key.
       for f in ${renders.declared} ${renders.off} ${renders.direct} ${renders.https} ${renders.draining} ${renders.namingOff} ${renders.retentionOn} ${renders.models} ${renders.apple}; do
-        for key in NODE_ENV HOST PORT BLOB_ROOT TRUST_PROXY_HOPS LOG_LEVEL DEFAULT_ENTITLEMENTS AUTH_LOGIN_RATE_LIMIT_MAX AUTH_ROTATION_RATE_LIMIT_MAX SERVER_SPEAKER_NAMING_ENABLED VOICE_RETENTION; do
+        for key in NODE_ENV HOST PORT BLOB_ROOT TRUST_PROXY_HOPS LOG_LEVEL DEFAULT_ENTITLEMENTS AUTH_LOGIN_RATE_LIMIT_MAX AUTH_ROTATION_RATE_LIMIT_MAX SERVER_SPEAKER_NAMING_ENABLED VOICE_RETENTION TRAINING_AUDIO_INTAKE TRAINING_AUDIO_RETENTION; do
           [ -n "$(q "select(.kind == \"ConfigMap\") | .data.$key // \"\"" "$f")" ] || fail "ConfigMap lacks $key"
         done
         data_hash=$(q 'select(.kind == "ConfigMap") | .data' "$f" | yq -o=json -I=0 '.' | tr -d '\n' | sha256sum | cut -d' ' -f1)
@@ -511,6 +513,16 @@ else
       [ "$(retention ${renders.retentionOn})" = on ] || fail "voiceRetention = \"on\" does not render VOICE_RETENTION=on"
       [ "$(confighash ${renders.retentionOn})" != "$(confighash ${renders.https})" ] \
         || fail "switching voice retention does not change the Pod template"
+
+      # Training audio ships inert: intake off and retention off in every render, and no transit
+      # directory or puller/operator token reaches the API.
+      for f in ${renders.declared} ${renders.https} ${renders.retentionOn} ${renders.models} ${renders.apple}; do
+        [ "$(q 'select(.kind == "ConfigMap") | .data.TRAINING_AUDIO_INTAKE' "$f")" = off ] || fail "TRAINING_AUDIO_INTAKE is not off"
+        case "$(q 'select(.kind == "ConfigMap") | .data.TRAINING_AUDIO_RETENTION' "$f")" in off | count | on) ;; *) fail "TRAINING_AUDIO_RETENTION is not off, count or on" ;; esac
+        ! grep -qE 'TRAINING_AUDIO_(TRANSIT_ROOT|PULLER_TOKENS|OPERATOR_TOKENS)' "$f" || fail "a training-audio transit directory or token is rendered"
+      done
+      [ "$(q 'select(.kind == "ConfigMap") | .data.TRAINING_AUDIO_RETENTION' ${renders.https})" = off ] \
+        || fail "trainingAudioRetention = \"off\" does not render TRAINING_AUDIO_RETENTION=off"
 
       # Sign in with Apple: off changes nothing at all. On, the API gets all five values (three
       # settings, two files of the runtime Secret), only the API gets them, and the Pod rolls.
