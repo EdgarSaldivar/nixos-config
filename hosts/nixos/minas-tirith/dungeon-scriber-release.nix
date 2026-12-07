@@ -10,25 +10,24 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit b71b5f46080d6fe4c01f37f6ed6e3c98ea511aa4: 384f45f6 plus the shared API
-  # shapes, the training question and reports of Guide answers.
-  # Server changes: an account counts for training only after a yes to the question of 2026-12-03
-  # (wording 3); no answer, or a yes to an earlier wording, counts as a no. The API document shares
-  # its repeated shapes; what the routes send and accept is otherwise the same. POST
-  # /v1/me/guide-reports takes a report of a wrong answer of the app's rules assistant. Migration
-  # 0064 adds its table (guide_reports) and changes nothing else. The registry gains the
-  # phone bundle that adds the rules assistant; the API lists it once its files are served. No SRD pack,
-  # setting or secret changes.
-  # Release this before an app build that asks the question. Rolling back keeps every answer, but
-  # the previous image takes no yes to wording 3 (the app keeps it and sends it later) and its
-  # training export counts yeses to earlier wordings again: don't export from it. It also leaves reports of
-  # Guide answers behind when an account is deleted: delete those by hand after a rollback.
+  # Image published from reviewed Dungeon Scriber commit 3f9ff9053dbebfed21db67653d61a7ae9c34b323: b71b5f46 plus the
+  # server side of night audio kept for training (shipped inert), the app's own crash reports and homebrew takedowns.
+  # Server changes: the training-audio routes, eligibility, transit and the operator's and puller's internal routes.
+  # With TRAINING_AUDIO_INTAKE=off and TRAINING_AUDIO_RETENTION=off (set below) the API wants no audio, refuses every
+  # training upload, keeps nothing and serves no due list; no transit directory and no puller or operator token is
+  # configured. The account question takes wording 4 (audio and text) and the table line wording 3. POST
+  # /v1/me/crash-reports takes a crash report from the app (call stack, versions, no night content), with an operator
+  # queue. Reports share one receipt shape. Migrations 0065-0067 add three tables (training_audio_chunks,
+  # training_audio_nights, crash_reports) and change nothing else. No SRD pack, secret or other setting changes.
+  # Rolling back to b71b5f46 runs on the migrated schema (tested offline): it ignores the new tables, refuses wording 4
+  # and crash reports (the app keeps them and sends them later), and leaves the crash reports of accounts deleted
+  # meanwhile, which this image's maintenance run deletes once it is back. Never drop training_audio_nights.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 384f45f6 (sha256:4232489f…). The
+  # on the API's node before the switch. The previous image is b71b5f46 (sha256:d993f7e5…). The
   # earlier releases' rollback notes still apply below that. No production worker runs, and
   # nardol's worker pin is unchanged.
   staged = true;
@@ -40,9 +39,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "b71b5f46080d6fe4c01f37f6ed6e3c98ea511aa4";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:d993f7e5b5a36da62c25f926063a578a45dcd4f0aee3d8b379357e99bfd238aa";
-  apiImageRevision = "b71b5f46080d6fe4c01f37f6ed6e3c98ea511aa4";
+  gitRevision = "3f9ff9053dbebfed21db67653d61a7ae9c34b323";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:65aa21f5e4d7bc3463d01efec9d3b3ca65ace313248724b35f529b27f2f3723d";
+  apiImageRevision = "3f9ff9053dbebfed21db67653d61a7ae9c34b323";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
@@ -145,6 +144,13 @@
     # data deletion: raise it to "on" only in a commit of its own, with the owner's go, after
     # a "count" run (see the runbook).
     voiceRetention = "on";
+    # TRAINING_AUDIO_INTAKE and TRAINING_AUDIO_RETENTION (runbook, "Training audio"): night audio
+    # kept for training ships inert. "off" is the only intake the contract takes until a transit
+    # directory, the nightly mirror's exclusion and its sentinel are declared; retention stays
+    # "off" until the owner's machine is set up to pull, then "count", then "on", each with the
+    # owner's go.
+    trainingAudioIntake = "off";
+    trainingAudioRetention = "off";
     # Sign in with Apple: null is off (Apple's routes answer 503 and nothing else changes).
     # The Key ID of the Sign in with Apple key (ten capitals and digits) turns it on: pelargir
     # then delivers apple_sign_in_private_key and apple_sign_in_sealing_key from

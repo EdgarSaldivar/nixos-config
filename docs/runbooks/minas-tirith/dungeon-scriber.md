@@ -68,6 +68,21 @@ the API (Recreate). The first deleting run is a production data deletion: raise 
 what would go (`voiceRetentionDue` in the `recording maintenance run completed` line). Going
 back to `"count"` or `"off"` stops further deletions; it can't bring a deleted profile back.
 
+### Training audio
+
+`api.trainingAudioIntake` and `api.trainingAudioRetention` set `TRAINING_AUDIO_INTAKE` and
+`TRAINING_AUDIO_RETENTION`: night audio a phone sends after an eligible night, kept on the
+owner's own machine for training (Dungeon Scriber ADR 0020 amendment 2026-12-04).
+
+- Intake is `"off"`, the only value the contract accepts for now. The API then refuses every
+  training upload and keeps nothing. Turning it on needs a transit directory outside the blob
+  store, the nightly mirror's exclusion and its sentinel, and retention `"on"`; a later commit
+  adds those, with the owner's go.
+- Retention is `"off"` (no due list, nothing swept), `"count"` (logs what is owed) or `"on"`
+  (serves deletions to the owner's machine and empties transit).
+
+Both keys must be present. Each change rolls the API (Recreate).
+
 ## What merging changes with every gate off
 
 Merging this into `master` and rebuilding does not start a Pod, create a Secret or read a

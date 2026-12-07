@@ -58,6 +58,8 @@ let
       serverSpeakerNaming = true;
       modelArtifacts = false;
       voiceRetention = "off";
+      trainingAudioIntake = "off";
+      trainingAudioRetention = "off";
     };
   };
   valid = off // {
@@ -258,6 +260,59 @@ if
     valid
     // {
       api = builtins.removeAttrs valid.api [ "voiceRetention" ];
+    }
+  )
+  # Training audio intake is "off" only, never absent; its retention is off, count or on.
+  || accepts (
+    valid
+    // {
+      api = valid.api // {
+        trainingAudioIntake = "on";
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = valid.api // {
+        trainingAudioIntake = false;
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = builtins.removeAttrs valid.api [ "trainingAudioIntake" ];
+    }
+  )
+  || !accepts (
+    valid
+    // {
+      api = valid.api // {
+        trainingAudioRetention = "count";
+      };
+    }
+  )
+  || !accepts (
+    valid
+    // {
+      api = valid.api // {
+        trainingAudioRetention = "on";
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = valid.api // {
+        trainingAudioRetention = "OFF";
+      };
+    }
+  )
+  || accepts (
+    valid
+    // {
+      api = builtins.removeAttrs valid.api [ "trainingAudioRetention" ];
     }
   )
   # The model switch is a boolean too, and the model store is its own dataset.
