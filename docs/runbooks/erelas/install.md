@@ -61,13 +61,18 @@ or a chat:
 
 ```sh
 cd ~/Development/nixos-config
-ssh-to-age -private-key -i ~/.ssh/id_ed25519 -o /tmp/age.key
-pbpaste | tr -d '\r\n' | SOPS_AGE_KEY_FILE=/tmp/age.key \
-  sops set --value-stdin secrets/erelas.yaml '["tailscale_auth_key"]'
-shred -u /tmp/age.key
+K=$(mktemp) && nix run nixpkgs#ssh-to-age -- -private-key -i ~/.ssh/id_ed25519 -o "$K" &&
+  SOPS_AGE_KEY_FILE="$K" sops -d --output-type json secrets/erelas.yaml |
+  python3 -c 'import json,subprocess,sys; d=json.load(sys.stdin); v=subprocess.run(["pbpaste"],capture_output=True,text=True).stdout.strip(); v.startswith("tskey-auth-") or sys.exit("clipboard does not hold a tskey-auth- key"); d["tailscale_auth_key"]=v; print(json.dumps(d))' |
+  sops --encrypt --input-type json --output-type yaml --filename-override secrets/erelas.yaml /dev/stdin > secrets/erelas.yaml.new &&
+  mv secrets/erelas.yaml.new secrets/erelas.yaml && pbcopy </dev/null; rm -P "$K"; rm -f secrets/erelas.yaml.new
 ```
 
-`ssh-to-age` is not installed on the Mac; `nix run nixpkgs#ssh-to-age --` works.
+Not `sops set --value-stdin`: that flag is newer than the Mac's sops (3.9) and
+the one nixpkgs pins. Here the plaintext moves only through pipes, the key
+never appears in a command line, a clipboard without a `tskey-auth-` key
+leaves the file untouched, and the clipboard is cleared only on success.
+`ssh-to-age` is not installed on the Mac; `nix run` supplies it.
 That edit is a commit of its own, merged like any other.
 
 Then decrypt through the consumer's path, erelas's own host key, and confirm no
