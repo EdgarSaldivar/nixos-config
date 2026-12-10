@@ -1,6 +1,6 @@
 # nixos-config
 
-Nix flake managing a small home fleet: six NixOS hosts and one nix-darwin Mac,
+Nix flake managing a small home fleet: seven NixOS hosts and one nix-darwin Mac,
 plus the k3s cluster they run.
 
 > **This repository is PUBLIC.** Secrets live in sops-encrypted files
@@ -16,6 +16,7 @@ plus the k3s cluster they run.
 | `nardol` | x86_64-linux | RTX 4090: game streaming (Wolf) **or** LLM inference, never both; LUKS unlock via Tang |
 | `osgiliath` | x86_64-linux | k3s agent for Frigate — **declared, not yet deployed** |
 | `edoras` | x86_64-linux | RTX 3090 + RTX A4000 at a friend's house: the always-on inference host. vLLM (`qwen3.5-9b-fp8-batch`) on the A4000, on the tailnet only (HTTPS, and TCP 8000 at its address); not a k3s node |
+| `erelas` | x86_64-linux | EPYC 7532 (BMC, ECC), RTX 3090 + RTX 3060 on the home LAN: Dungeon Scriber's GPU host (processing worker and one vLLM profile, arriving after install); no disk encryption; not a k3s node — **declared, not yet deployed** |
 | `pelargir` | aarch64-linux | Raspberry Pi 5; k3s **server**, Home Assistant, and the wake gateway |
 | `dol-amroth` | aarch64-darwin | Mac; drives remote fleet builds |
 
@@ -97,7 +98,7 @@ for what is expected and `scripts/ha-drift.py` for checking that it still holds.
 
 ```sh
 nix fmt                          # nixfmt-rfc-style
-nix flake check                  # the 50 invariants — see below
+nix flake check                  # the 51 invariants — see below
 nh os switch                     # on a NixOS host
 nh darwin switch                 # on dol-amroth
 ```
@@ -110,7 +111,7 @@ work on this fleet at all.
 
 ## Checks
 
-`nix flake check` enforces 50 invariants, most encoding a mistake actually
+`nix flake check` enforces 51 invariants, most encoding a mistake actually
 made here. They live one per file in [`checks/`](checks/), and run natively on
 both `x86_64-linux` and `aarch64-darwin`.
 

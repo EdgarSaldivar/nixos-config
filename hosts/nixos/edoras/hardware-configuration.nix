@@ -30,7 +30,7 @@
 #   3090 capped at 300 W: 71 C, fan 85 %.   A4000 140 W: 91 C (its 90 C target).
 #   3090 at stock 420 W:  85 C, fan 96 %.   No thermal throttling, no Xid,
 #   0 compute errors, the host stayed up. The 3090's GDDR6X temperature was
-#   not visible then; see ./vram-temp.nix.
+#   not visible then; see modules/nixos/fleet/vram-temp.nix.
 # GDDR6X and gpu-unlock, 2026-11-15 (gpu-burn -tc after the unlock): the memory
 #   reached 104 C within 3 minutes at 420 W with the core at 80 C, so the card
 #   was capped at 300 W (./power-cap.nix, 250 W since 2026-12-04): 86-88 C,

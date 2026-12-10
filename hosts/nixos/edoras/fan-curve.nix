@@ -4,7 +4,7 @@
 # the driver's own curve holds the card's fans at 83-89 %, and lowering the
 # power cap barely moves them (350 W -> 200 W: 83 % -> 77 %). The driver's curve
 # follows the core, which stays cool; the curve here aims at the core and at the
-# GDDR6X junction that ./vram-temp.nix reads, the card's real limit.
+# GDDR6X junction that modules/nixos/fleet/vram-temp.nix reads, the card's real limit.
 #
 #   core   60 C 50 %   68 C 58 %   74 C 68 %
 #   GDDR6X 80 C 55 %   86 C 72 %
@@ -19,7 +19,7 @@
 # Measured by hand on 2026-12-04 with the same curve on the core alone, under an
 # inference job drawing 190-240 W: fans 83 % -> 60-63 %, core 68-71 C, no
 # thermal slowdown. The GDDR6X term came the same day, when a 277-310 W stretch
-# of the same job took the junction from 82-84 C to 96 C (./vram-temp.nix's
+# of the same job took the junction from 82-84 C to 96 C (modules/nixos/fleet/vram-temp.nix's
 # "hot" line) with the fans at 63 %; even on the driver's 89 % it then held
 # 92-94 C at 310 W. That is why ./power-cap.nix is 250 W, not the 320 W first
 # picked: the quiet curve mostly holds below about 250-280 W, and above that

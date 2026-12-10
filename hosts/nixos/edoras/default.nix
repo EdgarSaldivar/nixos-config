@@ -23,7 +23,9 @@
     ./wifi.nix
     ./recovery.nix
     ./secrets.nix
-    ./vram-temp.nix
+    # Where ./vram-temp.nix sat before it graduated: import order is kernel
+    # parameter order, and moving it reorders the boot entry.
+    ../../../modules/nixos/fleet/vram-temp.nix
     ./gpu-unlock.nix
     ./power-cap.nix
     ./fan-curve.nix
@@ -36,6 +38,10 @@
 
   # Inference only, no games: the 32-bit graphics userspace stays off.
   fleet.nvidiaHeadless.enable = true;
+
+  # The RTX 3090's GDDR6X junction temperature, which NVML does not report;
+  # ./power-cap.nix and ./fan-curve.nix are set from it.
+  fleet.vramTemp.enable = true;
 
   # The Beszel agent for the hub on minas-tirith (tailscale0 only), plus btop
   # with NVML, nvtop and glances: the same diagnostics every fleet host has.

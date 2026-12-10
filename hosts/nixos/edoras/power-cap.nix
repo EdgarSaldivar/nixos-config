@@ -1,7 +1,7 @@
 # edoras — RTX 3090 power cap, 250 W (stock 420 W, max 450 W), held while running.
 #
 # The cap protects the card's GDDR6X, which the core temperature hides.
-# Measured 2026-11-15 with ./vram-temp.nix, under gpu-burn -tc (tensor cores,
+# Measured 2026-11-15 with modules/nixos/fleet/vram-temp.nix, under gpu-burn -tc (tensor cores,
 # unlocked by ./gpu-unlock.nix) with both cards loaded:
 #
 #   limit   GDDR6X junction                 core   3090 throughput
@@ -11,7 +11,7 @@
 # 300 W was the boot value from then until 2026-12-04. Runtime limits from
 # 250 to 350 W were set by hand from 2026-11-19, and on 2026-12-04 the owner
 # first picked 320 W as the default. Under inference that day, a stretch
-# drawing 277-310 W took the junction to 96 C (./vram-temp.nix's "hot" line)
+# drawing 277-310 W took the junction to 96 C (modules/nixos/fleet/vram-temp.nix's "hot" line)
 # while a hand-started core-only version of ./fan-curve.nix held the fans at
 # 63 %, and it stayed at 92-94 C at 310 W even on the driver's own 89 %:
 # warmer than the burn's 300 W plateau, only 8-12 C under the 104 C abort

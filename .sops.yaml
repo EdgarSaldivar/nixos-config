@@ -63,6 +63,11 @@ keys:
   # from first boot. Private half: ~/Development/secrets/edoras/ssh_host_ed25519_key.
   - &host_edoras age12n99ck2dcyxn3fsrdvf69x0akdpvstj69ga2cpzl7h7mr3r2haqskf9sws
 
+  # Host — erelas. Key PRE-GENERATED on the Mac 2026-12-09 and placed into
+  # /etc/ssh at install (docs/runbooks/erelas/install.md), so sops-nix decrypts
+  # from first boot. Private half: ~/Development/secrets/erelas/ssh_host_ed25519_key.
+  - &host_erelas age1yje0hs4z6xx3ncdulleg8wp5z9gt37srwn537a66qnte8wuvpdkqsm285a
+
 creation_rules:
   - path_regex: secrets/minas-tirith\.yaml$
     key_groups:
@@ -128,3 +133,8 @@ creation_rules:
       - age:
           - *admin_edgar
           - *host_edoras
+  - path_regex: secrets/erelas\.yaml$
+    key_groups:
+      - age:
+          - *admin_edgar
+          - *host_erelas

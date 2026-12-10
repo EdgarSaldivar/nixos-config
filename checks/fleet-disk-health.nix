@@ -17,6 +17,7 @@ let
     osgiliath = "osgiliath";
     pelargir = "pelargir";
     edoras = "edoras";
+    erelas = "erelas";
   };
   brokenCollectors = lib.filterAttrs (
     name: hostId:

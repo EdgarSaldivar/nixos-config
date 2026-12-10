@@ -2,8 +2,8 @@
 # access for a headless x86_64 host.
 #
 # Graduated from modules/nixos/roles/ when edoras became its second consumer
-# (modules/README.md). Consumers: nardol (RTX 4090, Ada) and edoras (RTX 3090 +
-# RTX A4000, both Ampere).
+# (modules/README.md). Consumers: nardol (RTX 4090, Ada), edoras (RTX 3090 +
+# RTX A4000, both Ampere) and erelas (RTX 3090 + RTX 3060, both Ampere).
 #
 # The one gaming-specific piece is an option rather than a default:
 # enable32Bit exists for Steam/Proton, so only a host that runs games sets it.
@@ -64,9 +64,10 @@ in
       # inapplicable to a headless desktop and in conflict with nvidiaPersistenced.
       powerManagement.enable = true;
 
-      # Every consumer is Turing or newer: nardol's RTX 4090 is Ada, edoras's
-      # RTX 3090 and RTX A4000 are Ampere. NVIDIA recommends the open kernel
-      # modules from Turing on, and they are the default flavor upstream.
+      # Every consumer is Turing or newer: nardol's RTX 4090 is Ada; edoras's
+      # RTX 3090 and RTX A4000 and erelas's RTX 3090 and RTX 3060 are Ampere.
+      # NVIDIA recommends the open kernel modules from Turing on, and they are
+      # the default flavor upstream.
       # Userspace remains NVIDIA's full CUDA/NVENC driver either way. A host
       # with a pre-Turing card cannot use this module as written.
       open = true;
