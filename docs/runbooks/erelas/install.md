@@ -157,10 +157,11 @@ which are which.
 1. Fit the NVMe in the M.2 slot.
 2. Fit the **3090 in an x16 slot** with an empty slot (or more) below it, and
    the **3060 in another x16 slot** where it does not sit in the 3090's intake.
-3. Power: up to 420 W for the 3090 (stock), 170 W for the 3060 and 200 W for
-   the CPU: about 900 W at peak with the board, so a 1000 W PSU or larger. Give
-   each GPU socket its own PSU cable where the PSU allows; never a cable or port
-   marked CPU/EPS. The burn-in (section 7) is what proves the PSU.
+3. Power: the PSU is 850 W. At the ceilings in `power-cap.nix` (3090 280 W,
+   3060 130 W) plus the 200 W CPU and the board, the host peaks near 700 W;
+   both cards at stock under load (about 880 W) would exceed it, which is why
+   the burn-in never runs them at stock. Give each GPU socket its own PSU cable
+   where the PSU allows; never a cable or port marked CPU/EPS.
 4. Connect ethernet, and the BMC's dedicated management port.
 5. BMC, from its web UI on the home LAN:
    - change the factory password; keep the new one at
@@ -177,7 +178,12 @@ which are which.
      primary and left a live console nobody could see;
    - Above 4G Decoding enabled, for two large-VRAM cards;
    - restore on AC power loss: Power On;
-   - the NVMe first in boot order.
+   - the NVMe first in boot order;
+   - idle power (a Rome I/O die draws a lot when it is not allowed to sleep):
+     Global C-state Control **Enabled**, Power Supply Idle Control **Low
+     Current Idle**, Determinism Slider **Power**, APBDIS left at **Auto** so
+     the fabric can clock down;
+   - in the BMC, a fan mode quieter than full speed if the chassis allows it.
 
 A gpu-unlock that hangs is cut off after 90 s and the boot continues with the
 cards stock, so a first boot that pauses there for a minute and a half is the

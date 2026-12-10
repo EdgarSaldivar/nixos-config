@@ -39,6 +39,12 @@
 # The burn-in's sweep (runbook section 7) checks it, and moves it if the knee
 # sits elsewhere.
 #
+# ⛔ THE CEILINGS ARE ALSO THE PSU BUDGET. The PSU is 850 W. At these limits the
+# host peaks near 700 W (280 + 130 + the 200 W EPYC + ~80 W board, RAM, fans,
+# disk); with both cards at stock (420 + 170) a full load is about 880 W,
+# past the PSU's rating, and Ampere's millisecond spikes sit on top of that.
+# Raising either `watts` is therefore a PSU question as well as a thermal one.
+#
 # ⛔ CEILINGS, NOT BOOT DEFAULTS, as on edoras: each service sets the cap at
 # start, then checks every 30 s and brings a higher limit back down, logging
 # what it found. A lower limit set while it runs is left alone; a (re)start of

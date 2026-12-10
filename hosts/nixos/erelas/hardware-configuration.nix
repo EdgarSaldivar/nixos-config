@@ -6,10 +6,15 @@
 # CPU   : AMD EPYC 7532 (Zen 2 "Rome", 32C/64T, 200 W TDP, SP3). Rome defaults
 #         to NPS1, one NUMA node, so containers need no CPU pinning per GPU.
 # Board : ASRock Rack EPYCD8 (SP3, PCIe 3.0, AST2500 BMC). Designed for EPYC
-#         7001; a 7002 needs a BIOS release with Rome support. Its slots mix
+#         7001; its BIOS already boots this 7532 (owner, 2026-12-09). Its slots mix
 #         x16 and x8 electrically: both GPUs belong in x16 ones (runbook
 #         section 6 checks the link width). ECC memory, so amd64_edac reports
 #         corrected errors and rasdaemon records them (./recovery.nix).
+# RAM   : 256 GiB ECC, 4 x 64 GiB: 4 of the CPU's 8 channels, so half its
+#         memory bandwidth. Irrelevant to GPU inference; it would matter for
+#         CPU-offloaded MoE experts.
+# PSU   : 850 W. At the ceilings in ./power-cap.nix the host peaks near 700 W;
+#         both cards at stock under load would not fit (see that file).
 # Root  : Toshiba XG5 NVMe, KXG50ZNV512G, serial Y75B53JQK5YS, 512 GB, TLC
 #         with DRAM. The only disko-managed device; see ./disko.nix.
 #         Pin workloads by UUID, never by index: PCI order can change.
