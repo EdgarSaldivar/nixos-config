@@ -208,6 +208,9 @@ ssh erelas 'sudo wdctl; ls -l /dev/watchdog*'   # sp5100_tco or ipmi_watchdog cl
 ssh erelas 'sudo ipmitool mc info; sudo ipmitool sel elist | tail'   # the BMC in-band, and its event log
 ssh erelas 'sudo ras-mc-ctl --status; ls /sys/devices/system/edac/mc'   # ECC reporting: amd64_edac bound
 ssh erelas 'lscpu | grep -E "Model name|NUMA node\(s\)"'                # EPYC 7532, 1 NUMA node (NPS1)
+ssh erelas 'sudo dmidecode -t memory | grep -E "Locator: |Size: |Speed: " | paste - - - - | grep -v "No Module"'   # 4 x 64 GiB in the manual's 4-DIMM slots
+ssh erelas 'cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'   # acpi-cpufreq or amd-pstate
+ssh erelas 'sudo ipmitool dcmi power reading'   # idle wall power, before and after the firmware idle settings
 ssh erelas 'nvidia-smi --query-gpu=name,pcie.link.gen.max,pcie.link.width.max,power.limit --format=csv'   # x16 both; 280 W and 130 W
 ssh erelas 'journalctl -b -u rtx3090-power-cap -u rtx3060-power-cap --no-pager | head'   # each found its card by name
 ssh erelas 'sudo vram-temp'             # a plausible GDDR6X reading for the 3090
@@ -226,19 +229,23 @@ a `console=` in the same follow-up.
 ## 7. Burn-in
 
 Both cards at full load together for at least 20 minutes is what proves the
-PSU and the seating after the move. Run it in two stages, as transient units so
-an SSH drop does not end it:
+PSU and the seating after the move. Run each stage as a transient unit so an
+SSH drop does not end it.
+
+⛔ Never stop the ceiling services for a run with both cards loaded: at stock
+(420 W + 170 W) the host would draw about 880 W, past the 850 W PSU.
 
 1. **20 minutes at the configured ceilings** (`power-cap.nix`: 3090 280 W,
    3060 130 W), the condition the host actually serves in. Its GDDR6X plateau
    decides whether 280 W stays: a junction at or above 96 C (the monitor's
    "hot" line) means 250 W, as on edoras.
-2. **5 minutes at stock**, for PSU margin only: `sudo systemctl stop
-   rtx3090-power-cap`, then `nvidia-smi -i <3090 UUID> -pl 420`. The ceiling
-   service would bring it back down within 30 s, which is why it is stopped.
-   Start it again afterwards and check the limit reads 280 W.
-3. **The 3060's knee.** Its 130 W is an estimate. With the 3090 idle, run
-   `gpu_burn -tc 120` on the 3060 alone at 170, 150, 130 and 115 W
+2. **The last 5 of those 20 minutes with the CPU loaded too** (`nix shell
+   nixpkgs#stress-ng -c stress-ng --cpu 64 --timeout 300`): the host's real
+   worst case, about 700 W, and the PSU's proof. Read the wall power from the
+   BMC if it reports it (`sudo ipmitool dcmi power reading`).
+3. **The 3060's knee.** Its 130 W is an estimate. With the 3090 and the CPU
+   idle (so this stays well inside the PSU), run `gpu_burn -tc 120` on the
+   3060 alone at 170, 150, 130 and 115 W
    (`systemctl stop rtx3060-power-cap` first, start it after) and record the
    reported Gflop/s at each. Keep the lowest limit before the loss per watt
    saved turns steep; if that is not 130 W, change `watts` in `power-cap.nix`.
