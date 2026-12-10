@@ -1,4 +1,9 @@
-# edoras — GDDR6X memory-junction temperature of the RTX 3090.
+# fleet.vramTemp — GDDR6X memory-junction temperature of an RTX 3090.
+#
+# Graduated from hosts/nixos/edoras/ when erelas became its second consumer
+# (modules/README.md), moved verbatim. Consumers: edoras and erelas, each with
+# one RTX 3090. The card is found by PCI device id, so nothing here names a
+# host, a slot or a UUID.
 #
 # NVML does not report it on GeForce cards, and it is the 3090's weak point:
 # the memory runs hottest while `nvidia-smi` shows only the core. GA102 exposes
@@ -16,10 +21,18 @@
 # The read is one 32-bit load through busybox `devmem` (an mmap and a single
 # volatile access), not `dd`, which may read MMIO in smaller pieces.
 #
-# Only GA102's GDDR6X is decoded. The A4000 is GA104 with plain GDDR6; its
-# register layout is not known here, so it is skipped rather than guessed.
-{ lib, pkgs, ... }:
+# Only GA102's GDDR6X is decoded. edoras's A4000 (GA104) and erelas's RTX 3060
+# (GA106) have plain GDDR6; their register layout is not known here, so they
+# are skipped rather than guessed.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
+  cfg = config.fleet.vramTemp;
+
   vramTemp = pkgs.writeShellApplication {
     name = "vram-temp";
     runtimeInputs = [ pkgs.coreutils ];
@@ -56,10 +69,11 @@ let
   # in /run/vram-temp/rtx3090 for anything that wants to read it.
   #
   # Monitoring only: nothing here changes a power limit or a fan. GDDR6X
-  # throttles itself; ./power-cap.nix keeps it clear of that, and
-  # ./fan-curve.nix reads /run/vram-temp/rtx3090 to steer the fans and to hand
-  # them back to the driver when it runs hot. A warning in this journal under a
-  # real workload is the signal to revisit the cap.
+  # throttles itself; a host's power cap keeps it clear of that, and a fan
+  # curve may read /run/vram-temp/rtx3090 to steer the fans and to hand
+  # them back to the driver when it runs hot (edoras's power-cap.nix and
+  # fan-curve.nix). A warning in this journal under a real workload is the
+  # signal to revisit the cap.
   monitor = pkgs.writeShellApplication {
     name = "vram-temp-monitor";
     runtimeInputs = [
@@ -89,29 +103,33 @@ let
   };
 in
 {
-  boot.kernelParams = [ "iomem=relaxed" ];
-  environment.systemPackages = [ vramTemp ];
+  options.fleet.vramTemp.enable = lib.mkEnableOption "the RTX 3090 GDDR6X junction temperature reader and its journal monitor";
 
-  systemd.services.vram-temp-monitor = {
-    description = "Log the RTX 3090 GDDR6X junction temperature";
-    wantedBy = [ "multi-user.target" ];
-    serviceConfig = {
-      ExecStart = lib.getExe monitor;
-      Restart = "always";
-      RestartSec = 30;
-      SyslogLevelPrefix = true;
-      RuntimeDirectory = "vram-temp";
-      RuntimeDirectoryMode = "0755";
-      # /dev/mem read-only and CAP_SYS_RAWIO, which /dev/mem demands; nothing else.
-      CapabilityBoundingSet = [ "CAP_SYS_RAWIO" ];
-      DevicePolicy = "closed";
-      DeviceAllow = [ "/dev/mem r" ];
-      NoNewPrivileges = true;
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      PrivateTmp = true;
-      PrivateNetwork = true;
-      RestrictAddressFamilies = [ "AF_UNIX" ];
+  config = lib.mkIf cfg.enable {
+    boot.kernelParams = [ "iomem=relaxed" ];
+    environment.systemPackages = [ vramTemp ];
+
+    systemd.services.vram-temp-monitor = {
+      description = "Log the RTX 3090 GDDR6X junction temperature";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        ExecStart = lib.getExe monitor;
+        Restart = "always";
+        RestartSec = 30;
+        SyslogLevelPrefix = true;
+        RuntimeDirectory = "vram-temp";
+        RuntimeDirectoryMode = "0755";
+        # /dev/mem read-only and CAP_SYS_RAWIO, which /dev/mem demands; nothing else.
+        CapabilityBoundingSet = [ "CAP_SYS_RAWIO" ];
+        DevicePolicy = "closed";
+        DeviceAllow = [ "/dev/mem r" ];
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateNetwork = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+      };
     };
   };
 }

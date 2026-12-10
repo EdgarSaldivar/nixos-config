@@ -181,7 +181,7 @@ selects doubles and is not a duration. Log every 10 s:
 
 ```sh
 nvidia-smi --query-gpu=timestamp,index,power.draw,power.limit,temperature.gpu,clocks.sm,fan.speed,clocks_event_reasons.active,pcie.link.gen.current,pcie.link.width.current --format=csv -l 10
-sudo vram-temp                          # the 3090's GDDR6X junction; see hosts/nixos/edoras/vram-temp.nix
+sudo vram-temp                          # the 3090's GDDR6X junction; see modules/nixos/fleet/vram-temp.nix
 ```
 
 Abort on each card's own limits, which `nvidia-smi -q -d TEMPERATURE` reports,

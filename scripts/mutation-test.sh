@@ -81,6 +81,11 @@ mutate "edoras disko target changes" edoras-disko-targets \
     modules = [ ({ lib, ... }: { disko.devices.disk = lib.mkForce {}; }) ];
   }; }'
 
+mutate "erelas disko target changes" erelas-disko-targets \
+ 'f.nixosConfigurations // { erelas = f.nixosConfigurations.erelas.extendModules {
+    modules = [ ({ lib, ... }: { disko.devices.disk = lib.mkForce {}; }) ];
+  }; }'
+
 mutate "a hostname stops matching its output" hostnames \
  'f.nixosConfigurations // { pelargir = f.nixosConfigurations.pelargir.extendModules {
     modules = [ ({ lib, ... }: { networking.hostName = lib.mkForce "not-pelargir"; }) ];

@@ -48,5 +48,6 @@ ctx: {
   osgiliath-disko-targets = import ./osgiliath-disko-targets.nix ctx;
   edoras-disko-targets = import ./edoras-disko-targets.nix ctx;
   edoras-fan-curve = import ./edoras-fan-curve.nix ctx;
+  erelas-disko-targets = import ./erelas-disko-targets.nix ctx;
   user-password-file-ordering = import ./user-password-file-ordering.nix ctx;
 }

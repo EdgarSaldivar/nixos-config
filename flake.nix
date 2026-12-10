@@ -126,6 +126,13 @@
           modules = [ ./hosts/nixos/edoras ];
         };
 
+        # Dungeon Scriber's GPU host on the home LAN (RTX 3090 + RTX 3060). Its
+        # one NVMe is the sole install target; see hosts/nixos/erelas/disko.nix.
+        erelas = mkNixos {
+          system = "x86_64-linux";
+          modules = [ ./hosts/nixos/erelas ];
+        };
+
         # Raspberry Pi 5. Built through nixos-raspberrypi's OWN `nixosSystem`
         # wrapper (see lib/mkHost.nix `builder`): its board modules only
         # evaluate with the overlays that wrapper injects, and it sets
