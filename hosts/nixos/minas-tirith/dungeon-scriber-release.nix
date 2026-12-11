@@ -10,24 +10,17 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 3f9ff9053dbebfed21db67653d61a7ae9c34b323: b71b5f46 plus the
-  # server side of night audio kept for training (shipped inert), the app's own crash reports and homebrew takedowns.
-  # Server changes: the training-audio routes, eligibility, transit and the operator's and puller's internal routes.
-  # With TRAINING_AUDIO_INTAKE=off and TRAINING_AUDIO_RETENTION=off (set below) the API wants no audio, refuses every
-  # training upload, keeps nothing and serves no due list; no transit directory and no puller or operator token is
-  # configured. The account question takes wording 4 (audio and text) and the table line wording 3. POST
-  # /v1/me/crash-reports takes a crash report from the app (call stack, versions, no night content), with an operator
-  # queue. Reports share one receipt shape. Migrations 0065-0067 add three tables (training_audio_chunks,
-  # training_audio_nights, crash_reports) and change nothing else. No SRD pack, secret or other setting changes.
-  # Rolling back to b71b5f46 runs on the migrated schema (tested offline): it ignores the new tables, refuses wording 4
-  # and crash reports (the app keeps them and sends them later), and leaves the crash reports of accounts deleted
-  # meanwhile, which this image's maintenance run deletes once it is back. Never drop training_audio_nights.
+  # Image published from reviewed Dungeon Scriber commit 31398d60e3711a6c6fe7651359c8c185657bbf24: 3f9ff905 plus the phone Guide's
+  # question sorter in the model registry. Server changes: none in code. The registry gains one
+  # on-device model, guide-sorter2-minilm-l6-coreml (Apache-2.0, 6 files, 23 MB), which the API
+  # lists and serves once its files are in the model dataset (they are). No migration, SRD pack,
+  # setting or secret changes. Rolling back to 3f9ff905 only stops listing that model.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is b71b5f46 (sha256:d993f7e5…). The
+  # on the API's node before the switch. The previous image is 3f9ff905 (sha256:65aa21f5…). The
   # earlier releases' rollback notes still apply below that. No production worker runs, and
   # nardol's worker pin is unchanged.
   staged = true;
@@ -39,9 +32,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "3f9ff9053dbebfed21db67653d61a7ae9c34b323";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:65aa21f5e4d7bc3463d01efec9d3b3ca65ace313248724b35f529b27f2f3723d";
-  apiImageRevision = "3f9ff9053dbebfed21db67653d61a7ae9c34b323";
+  gitRevision = "31398d60e3711a6c6fe7651359c8c185657bbf24";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:c6b0644c2cc8b6c4d93dcbf6534dd51479212968b5422de7d6cab4c60dfb9787";
+  apiImageRevision = "31398d60e3711a6c6fe7651359c8c185657bbf24";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
