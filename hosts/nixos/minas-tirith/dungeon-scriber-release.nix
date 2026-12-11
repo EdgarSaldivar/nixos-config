@@ -10,17 +10,18 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 31398d60e3711a6c6fe7651359c8c185657bbf24: 3f9ff905 plus the phone Guide's
-  # question sorter in the model registry. Server changes: none in code. The registry gains one
-  # on-device model, guide-sorter2-minilm-l6-coreml (Apache-2.0, 6 files, 23 MB), which the API
-  # lists and serves once its files are in the model dataset (they are). No migration, SRD pack,
-  # setting or secret changes. Rolling back to 3f9ff905 only stops listing that model.
+  # Image published from reviewed Dungeon Scriber commit 128db785b397deab9dcd6312588fa22d50bfbd5b: 31398d60 plus candidate 3 of
+  # the phone Guide's question sorter in the model registry. Server changes: none in code. The
+  # registry gains one on-device model, guide-sorter3-minilm-l6-coreml (Apache-2.0, 6 files, 24 MB),
+  # which the API lists and serves once its files are in the model dataset (they are); candidate 2
+  # stays listed for the app builds that pin it. No migration, SRD pack, setting or secret changes.
+  # Rolling back to 31398d60 only stops listing candidate 3.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 3f9ff905 (sha256:65aa21f5…). The
+  # on the API's node before the switch. The previous image is 31398d60 (sha256:c6b0644c…). The
   # earlier releases' rollback notes still apply below that. No production worker runs, and
   # nardol's worker pin is unchanged.
   staged = true;
@@ -32,9 +33,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "31398d60e3711a6c6fe7651359c8c185657bbf24";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:c6b0644c2cc8b6c4d93dcbf6534dd51479212968b5422de7d6cab4c60dfb9787";
-  apiImageRevision = "31398d60e3711a6c6fe7651359c8c185657bbf24";
+  gitRevision = "128db785b397deab9dcd6312588fa22d50bfbd5b";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:75a703624ba0b2e43234014c27a976d695a970f27d4e77f8f437732db5a664f1";
+  apiImageRevision = "128db785b397deab9dcd6312588fa22d50bfbd5b";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
