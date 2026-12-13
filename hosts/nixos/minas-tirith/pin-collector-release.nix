@@ -6,6 +6,30 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release 30b4ab94 (release 9, 2026-12-12; the owner's "go ahead and do 1-3"): PinCollector #451 to #465 on top of
+  # 4960370f: the photos plan (#455 to #465) and the Mac's search-fill tools (#451, #452, #453; not in the image).
+  # Thumbnails (#462, #463, #464): every picture gets a 384 px WebP thumbnail beside it, a ThumbHash preview and its
+  # size in pixels; the API makes them for new pictures by itself (a background loop, first run 60 s after start, then
+  # every 15 s, pictures made in the last hour; settings picture_thumbs_interval_seconds 15 and
+  # picture_thumbs_recent_seconds 3600, code defaults, nothing set here), and responses send them by reference
+  # (catalog-media/<id>/thumb, release-art/<id>/thumb), served exactly when the picture is. Existing pictures (about
+  # 2,540) get theirs only from the operator-run fill job (`python -m app.maintenance.fill_picture_thumbs`, a dry run
+  # unless --write), a production write that needs its own go after this deploy. Community photos (#460): Prefer votes
+  # and taking one back, Add yours, Remove my photo and asking a reviewer to remove a pin's only photo; a removed
+  # photo's files are deleted, at once or by a second background loop every people_reports_sweep_interval_seconds (300,
+  # the default), unless a report or flag still holds it (no row is removed that way before this deploy). Your photos
+  # offered to the catalog (#459) and backs (#457) while "Share my pin photos" is on; the privacy and terms pages dated
+  # 12 December 2026; no disabled reason sent to collectors (#461). No ConfigMap change; giftLists stays unset. THREE
+  # PRODUCTION MIGRATIONS, one transaction: 20261211_mediacut01 (from 20261130_gift01;
+  # collection_item_media.cutout_image_uri), 20261212_thumbs01 (sixteen thumbnail columns on catalog_media and
+  # collection_item_media) and 20261212_thumbs02 (four on pin_releases), all nullable with no default (no row
+  # rewritten), each under a 5 s lock_timeout. Rollback is not image-only: the API's init check (alembic current
+  # --check-heads) refuses 4960370f's image on a thumbs02 database, so `alembic downgrade 20261130_gift01` (with this
+  # image) comes first; nothing refuses it, and it drops the 21 columns with what they hold (thumbnail addresses,
+  # previews and sizes, and Your photos' cutout references; the files stay in storage). The model image is the live base
+  # relabelled (model-service/, seed-data/ and .dockerignore unchanged since 4960370f; RootFS matches). Published by
+  # hand on nardol; both revision labels and the API's .build-sha verified.
+  #
   # Release 4960370f (release 8, 2026-12-01; the owner's "go ahead and do both fix and deploy"): PinCollector #450 only,
   # on top of bfa849f9. Sheet-panel links: an operator, by kubectl exec in the API Pod (`python -m
   # app.maintenance.sheet_panel_links lend|give-back`), can lend one pin's panel crop of a stored release sheet through
@@ -381,9 +405,9 @@
   photoScreeningKey = true;
   photoChecks = true;
   peopleReportsAlert = false;
-  gitRevision = "4960370f628036e5fbd702d464cbcfca572eb486";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:226315967bb6c14551d1b447d0bf5e15204d7fdc461df26254c06bc319c09b85";
-  apiImageRevision = "4960370f628036e5fbd702d464cbcfca572eb486";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:9f1794c1ca9419cc2bdcb35e03de019dc6e5ef4ef16984b4461055a41a468acf";
-  modelImageRevision = "4960370f628036e5fbd702d464cbcfca572eb486";
+  gitRevision = "30b4ab9452b7cb9144e1f3d3e968f4695e163a4c";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:bb1a0880c1a088e39cd74b470c5640efc054a5de9837f84c97e0ee04657220ee";
+  apiImageRevision = "30b4ab9452b7cb9144e1f3d3e968f4695e163a4c";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:6a2bb99f394f03abbd51481f197058c5571ed1a4ce81b3397edb6d0f163e46f3";
+  modelImageRevision = "30b4ab9452b7cb9144e1f3d3e968f4695e163a4c";
 }
