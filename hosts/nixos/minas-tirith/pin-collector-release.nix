@@ -425,6 +425,46 @@
   photoScreeningKey = true;
   photoChecks = true;
   peopleReportsAlert = false;
+  # Parks trading (PinCollector #467 to #480, in images from 67d8c342 on): each feature's resorts, set as
+  # PIN_COLLECTOR_<FEATURE>_RESORTS in the API ConfigMap; the API Pod's pin-collector.saldivar.io/parks-trading
+  # annotation names them, so a change rolls the API. Absent or empty, a feature is off everywhere (the app's
+  # default). Every feature but shops is on only where shops is on too; Tokyo (tdr) never takes part, so the
+  # contract refuses it. On 2026-12-14 the owner turned all six on for Walt Disney World and Disneyland at once,
+  # for the internal testers ("I would like all those straight away"); Paris, Hong Kong and Shanghai stay off.
+  # Every limit keeps its default. Rollback: remove parksTrading (or empty a list) and deploy; reports already
+  # stored stay, unshown while off.
+  parksTrading = {
+    shops = [
+      "wdw"
+      "dlr"
+    ];
+    hotels = [
+      "wdw"
+      "dlr"
+    ];
+    boardPictures = [
+      "wdw"
+      "dlr"
+    ];
+    spots = [
+      "wdw"
+      "dlr"
+    ];
+    peopleFlags = [
+      "wdw"
+      "dlr"
+    ];
+    usualTimes = [
+      "wdw"
+      "dlr"
+    ];
+  };
+  # TEMPORARY, for the internal test only (the owner, 2026-12-14: "yeah do that"): people flags show in a park once
+  # ONE account has sent a sighting, an answer, a trade report or a board picture there in the last 14 days (the
+  # count is cached about 10 minutes per API process). The app's default is 20. Restore it (delete this line; 20 is
+  # the default) before outside testers join. While people flags are gated off in a park, usual times' lands stay
+  # empty there too.
+  peopleFlagsMinCollectors = 1;
   gitRevision = "67d8c342249c86e8de0e4bb1477357cfb2b58dcc";
   apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:722168d2a7af2069dc3ad3a799303ed4aa0892c17c20ed055c2c54d671208563";
   apiImageRevision = "67d8c342249c86e8de0e4bb1477357cfb2b58dcc";

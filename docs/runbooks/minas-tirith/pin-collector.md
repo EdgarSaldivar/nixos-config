@@ -105,6 +105,20 @@ image.
   (the default) every gift list route answers 404. Turn it on in a release whose image carries
   the gift list (its migration adds two tables) and after the app that shows Share wish list has
   shipped. It does not rename the migration Job (`checks/pin-collector-gift-lists-gate.nix`).
+- `parksTrading = { shops = [ ... ]; hotels = [ ... ]; boardPictures = [ ... ]; spots = [ ... ];
+  peopleFlags = [ ... ]; usualTimes = [ ... ]; }` (PinCollector #467 to #480, the parks trading map;
+  images from 67d8c342 on) sets each listed feature's `PIN_COLLECTOR_<FEATURE>_RESORTS` (for
+  example `PIN_COLLECTOR_TRADING_IN_SHOPS_RESORTS: "wdw,dlr"`) in the API ConfigMap, and the API
+  Pod's own `pin-collector.saldivar.io/parks-trading` annotation names them, so any change rolls
+  the API. Absent or empty, a feature is off everywhere (the app's default): its reads answer off
+  and reports are discarded. The contract takes only `wdw`, `dlr`, `dlp`, `hkdl` and `shdr`
+  (Tokyo never takes part), and every feature's resorts must be in `shops`.
+  `peopleFlagsMinCollectors = N` sets `PIN_COLLECTOR_PEOPLE_FLAGS_MIN_COLLECTORS`: people flags
+  show in a park once N accounts have sent something there in 14 days (the app's default, 20,
+  applies when unset; 0 turns that gate off) and needs `peopleFlags`. While people flags are gated
+  off in a park, usual times' lands stay empty there. It adds no secret, reaches no other workload's ConfigMap and does not rename the
+  migration Job (`checks/pin-collector-parks-trading-gate.nix`). Rollback: drop the list and
+  deploy; stored reports stay, unshown while off.
 
 - `suggestDetailsKeys = true` (PinCollector Step 3 of Suggest details, PR #251, and later) declares
   `serpapi_api_key`, `searchapi_api_key` (PinCollector #279 and later) and `detail_reader_api_key`

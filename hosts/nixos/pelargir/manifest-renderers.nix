@@ -30,6 +30,18 @@ let
   # Gift lists: the switch alone (see collectorPagesApiConfig and apiFeatureGatesAnnotation). Its
   # key is the collector pages' link key, which collectorPages mounts.
   pinCollectorGiftLists = pinCollectorRelease.giftLists or false;
+  # Parks trading: the six per-resort settings that are set, and the people flags' collectors gate
+  # (see collectorPagesApiConfig and apiFeatureGatesAnnotation).
+  pinCollectorParksTrading = lib.filter (setting: setting.resorts != [ ]) (
+    map (
+      setting:
+      setting
+      // {
+        resorts = pinCollectorReleaseContract.parksTradingList pinCollectorRelease setting.name;
+      }
+    ) pinCollectorReleaseContract.parksTradingSettings
+  );
+  pinCollectorPeopleFlagsMinCollectors = pinCollectorRelease.peopleFlagsMinCollectors or null;
   # The one-time stardust conversion: null, "dry-run", "apply" or "refresh".
   pinCollectorStardustConversion = pinCollectorRelease.stardustConversion or null;
 
@@ -252,6 +264,17 @@ let
         "# Set only when the release sets giftLists (manifest-renderers.nix)."
         "PIN_COLLECTOR_GIFT_LISTS_ENABLED: \"true\""
       ]
+      # Parks trading is the API's alone, and off everywhere by the app's defaults, so each feature's
+      # resort list is set only when the release lists a resort for it.
+      ++ lib.optional (
+        pinCollectorParksTrading != [ ] || pinCollectorPeopleFlagsMinCollectors != null
+      ) "# Set only when the release sets parksTrading (manifest-renderers.nix)."
+      ++ map (
+        setting: "${setting.var}: \"${lib.concatStringsSep "," setting.resorts}\""
+      ) pinCollectorParksTrading
+      ++ lib.optional (
+        pinCollectorPeopleFlagsMinCollectors != null
+      ) "PIN_COLLECTOR_PEOPLE_FLAGS_MIN_COLLECTORS: \"${toString pinCollectorPeopleFlagsMinCollectors}\""
     );
     collectorLinkKeyItem = pinCollectorRuntimeSecretItems;
     # A ConfigMap edit does not restart the Pods reading it, and unlike collectorPages the
@@ -270,7 +293,23 @@ let
       # feature-gates value above stays what it is; off, it adds nothing.
       + lib.optionalString pinCollectorPhotoChecks "\n        pin-collector.saldivar.io/photo-checks: \"on\""
       # So is the gift lists' switch, with an annotation of its own for the same reason.
-      + lib.optionalString pinCollectorGiftLists "\n        pin-collector.saldivar.io/gift-lists: \"on\"";
+      + lib.optionalString pinCollectorGiftLists "\n        pin-collector.saldivar.io/gift-lists: \"on\""
+      # So are the parks trading settings: their own annotation names what is on, so any change
+      # to them rolls the API.
+      +
+        lib.optionalString (pinCollectorParksTrading != [ ] || pinCollectorPeopleFlagsMinCollectors != null)
+          (
+            "\n        pin-collector.saldivar.io/parks-trading: \""
+            + lib.concatStringsSep " " (
+              map (
+                setting: "${setting.name}=${lib.concatStringsSep "," setting.resorts}"
+              ) pinCollectorParksTrading
+              ++ lib.optional (
+                pinCollectorPeopleFlagsMinCollectors != null
+              ) "peopleFlagsMinCollectors=${toString pinCollectorPeopleFlagsMinCollectors}"
+            )
+            + "\""
+          );
   };
   # The API's optional runtime-secret items, rendered into the template's one
   # @collectorLinkKeyItem@ line (14 spaces in, in both templates that carry it). With every

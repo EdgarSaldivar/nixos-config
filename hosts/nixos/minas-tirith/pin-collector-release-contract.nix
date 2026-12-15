@@ -26,9 +26,61 @@ let
     )
   );
   hasPinCollectorSecret = name: builtins.elem name pinCollectorSecretNames;
+
+  # Parks trading (PinCollector #467 to #480): each feature's per-resort setting, in render order.
+  # Each is a comma-separated resort list in the app (empty: off everywhere); every feature but
+  # trading in shops is on only where trading in shops is on too. Tokyo (tdr) never takes part,
+  # whatever is listed, so the contract refuses it rather than render a setting that does nothing.
+  parksTradingSettings = [
+    {
+      name = "shops";
+      var = "PIN_COLLECTOR_TRADING_IN_SHOPS_RESORTS";
+    }
+    {
+      name = "hotels";
+      var = "PIN_COLLECTOR_TRADING_HOTELS_RESORTS";
+    }
+    {
+      name = "boardPictures";
+      var = "PIN_COLLECTOR_BOARD_PICTURES_RESORTS";
+    }
+    {
+      name = "spots";
+      var = "PIN_COLLECTOR_SPOTS_RESORTS";
+    }
+    {
+      name = "peopleFlags";
+      var = "PIN_COLLECTOR_PEOPLE_FLAGS_RESORTS";
+    }
+    {
+      name = "usualTimes";
+      var = "PIN_COLLECTOR_USUAL_TIMES_RESORTS";
+    }
+  ];
+  parksTradingResorts = [
+    "wdw"
+    "dlr"
+    "dlp"
+    "hkdl"
+    "shdr"
+  ];
+  parksTradingNames = map (setting: setting.name) parksTradingSettings;
+  parksTradingOf = release: release.parksTrading or { };
+  parksTradingList = release: name: (parksTradingOf release).${name} or [ ];
+  isResortList =
+    value:
+    builtins.isList value
+    && lib.all (resort: builtins.isString resort && builtins.elem resort parksTradingResorts) value
+    && lib.length (lib.unique value) == lib.length value;
 in
 {
-  inherit isFullGitRevision revisionContractSatisfied hasPinCollectorSecret;
+  inherit
+    isFullGitRevision
+    revisionContractSatisfied
+    hasPinCollectorSecret
+    parksTradingSettings
+    parksTradingList
+    ;
 
   # The pinned release only (pelargir's secrets/sops.nix, which declares these secrets): a gate whose
   # secret isn't in secrets/pin-collector.yaml yet fails evaluation, and so nix flake check, naming
@@ -147,5 +199,34 @@ in
         "refresh"
       ])
     ) "PinCollector stardustConversion apply or refresh must run before stardust is on";
+    # Parks trading (docs/runbooks/minas-tirith/pin-collector.md): an attribute set of the six
+    # features, each a list of resort ids; absent or empty, every feature keeps the app's default
+    # (off everywhere).
+    assert lib.assertMsg (builtins.isAttrs (
+      parksTradingOf release
+    )) "PinCollector parksTrading must be an attribute set";
+    assert lib.assertMsg (lib.all (name: builtins.elem name parksTradingNames) (
+      builtins.attrNames (parksTradingOf release)
+    )) "PinCollector parksTrading takes only ${lib.concatStringsSep ", " parksTradingNames}";
+    assert lib.assertMsg
+      (lib.all (name: isResortList (parksTradingList release name)) parksTradingNames)
+      "PinCollector parksTrading lists must hold distinct resort ids from ${lib.concatStringsSep ", " parksTradingResorts} (Tokyo, tdr, never takes part)";
+    assert lib.assertMsg (lib.all
+      (
+        name:
+        lib.all (resort: builtins.elem resort (parksTradingList release "shops")) (
+          parksTradingList release name
+        )
+      )
+      parksTradingNames
+    ) "PinCollector parksTrading features are on only where shops (trading in shops) is on too";
+    # The people flags' collectors gate (the app's default is 20 accounts in a park in 14 days).
+    assert lib.assertMsg (
+      (release.peopleFlagsMinCollectors or null) == null
+      || (builtins.isInt release.peopleFlagsMinCollectors && release.peopleFlagsMinCollectors >= 0)
+    ) "PinCollector peopleFlagsMinCollectors must be a whole number, 0 or more, when set";
+    assert lib.assertMsg (
+      (release.peopleFlagsMinCollectors or null) == null || parksTradingList release "peopleFlags" != [ ]
+    ) "PinCollector peopleFlagsMinCollectors needs parksTrading.peopleFlags";
     release;
 }
