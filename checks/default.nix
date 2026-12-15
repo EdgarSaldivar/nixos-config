@@ -22,6 +22,7 @@ ctx: {
   pin-collector-suggest-details-keys = import ./pin-collector-suggest-details-keys.nix ctx;
   pin-collector-account-keys = import ./pin-collector-account-keys.nix ctx;
   pin-collector-gift-lists-gate = import ./pin-collector-gift-lists-gate.nix ctx;
+  pin-collector-parks-trading-gate = import ./pin-collector-parks-trading-gate.nix ctx;
   pin-collector-photo-screening-keys = import ./pin-collector-photo-screening-keys.nix ctx;
   pin-collector-postgres-data-contract = import ./pin-collector-postgres-data-contract.nix ctx;
   dungeon-scriber-release-contract = import ./dungeon-scriber-release-contract.nix ctx;
