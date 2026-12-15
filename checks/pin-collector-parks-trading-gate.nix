@@ -45,6 +45,14 @@ let
       peopleFlagsMinCollectors = 0;
     }
   );
+  # The release's shape: all six on and the collectors gate at 1.
+  onMinOne = render (
+    pinned
+    // {
+      parksTrading = allOn;
+      peopleFlagsMinCollectors = 1;
+    }
+  );
   shopsOnly = render (
     pinned
     // {
@@ -112,6 +120,7 @@ else
         emptyLists
         on
         onMin
+        onMinOne
         shopsOnly
         ;
     }
@@ -121,7 +130,7 @@ else
       q() { yq -N "$1" "$2"; }
       j() { yq -N -o=json -I=0 "$1" "$2"; }
 
-      for f in "$absent" "$empty" "$emptyLists" "$on" "$onMin" "$shopsOnly"; do
+      for f in "$absent" "$empty" "$emptyLists" "$on" "$onMin" "$onMinOne" "$shopsOnly"; do
         yq -N 'true' "$f" > /dev/null || fail "$f does not parse as YAML"
       done
 
@@ -160,21 +169,40 @@ else
       [ "$(q "$config | .$min | tag" "$onMin")" = '!!str' ] || fail "$min is not a string"
       [ "$(q "$annotations | .[\"$note\"]" "$onMin")" != "$(q "$annotations | .[\"$note\"]" "$on")" ] \
         || fail "peopleFlagsMinCollectors doesn't change the annotation (the API wouldn't restart)"
+      # The release's 1: the string "1", named in the annotation after the six.
+      [ "$(q "$config | .$min" "$onMinOne")" = 1 ] || fail "$min is not 1 with peopleFlagsMinCollectors = 1"
+      [ "$(q "$config | .$min | tag" "$onMinOne")" = '!!str' ] || fail "$min is not a string with 1"
+      [ "$(q "$annotations | .[\"$note\"]" "$onMinOne")" = "$six peopleFlagsMinCollectors=1" ] \
+        || fail "the parks-trading annotation is not the six and the minimum 1: $(q "$annotations | .[\"$note\"]" "$onMinOne")"
       # Only the listed features: shops alone sets one setting.
       [ "$(q "$config | .PIN_COLLECTOR_TRADING_IN_SHOPS_RESORTS" "$shopsOnly")" = wdw ] || fail "shops alone isn't wdw"
       [ "$(q "$config | has(\"PIN_COLLECTOR_SPOTS_RESORTS\")" "$shopsOnly")" = false ] || fail "shops alone sets spots"
 
       # The other annotations stay as they were.
-      for other in feature-gates photo-checks gift-lists expected-image-revision; do
-        [ "$(q "$annotations | .[\"pin-collector.saldivar.io/$other\"]" "$on")" = "$(q "$annotations | .[\"pin-collector.saldivar.io/$other\"]" "$absent")" ] \
-          || fail "parksTrading changes the $other annotation"
+      for render in "$on" "$onMin" "$onMinOne"; do
+        for other in feature-gates photo-checks gift-lists expected-image-revision; do
+          [ "$(q "$annotations | .[\"pin-collector.saldivar.io/$other\"]" "$render")" = "$(q "$annotations | .[\"pin-collector.saldivar.io/$other\"]" "$absent")" ] \
+            || fail "parksTrading changes the $other annotation ($render)"
+        done
+        # Every annotation but parks-trading, as a whole: none added or removed.
+        [ "$(j "$annotations | del(.[\"$note\"])" "$render")" = "$(j "$annotations" "$absent")" ] \
+          || fail "parksTrading adds or changes another annotation ($render)"
       done
 
-      # No secret and no other setting.
-      [ "$(j "$items" "$on")" = "$(j "$items" "$absent")" ] || fail "parksTrading changes the API's secret items"
+      # No secret and no other setting. The secret items are really there (a selector that matched nothing would
+      # compare "" with "").
+      [ "$(q "$items | length" "$absent")" -gt 0 ] 2>/dev/null || fail "the API's runtime-secret items are empty or missing"
       others="$config"
-      for var in $vars; do others="$others | del(.$var)"; done
-      [ "$(j "$others" "$on")" = "$(j "$config" "$absent")" ] || fail "parksTrading changes another setting"
+      for var in $vars $min; do others="$others | del(.$var)"; done
+      for render in "$on" "$onMin" "$onMinOne"; do
+        [ "$(j "$items" "$render")" = "$(j "$items" "$absent")" ] || fail "parksTrading changes the API's secret items ($render)"
+        [ "$(j "$others" "$render")" = "$(j "$config" "$absent")" ] || fail "parksTrading changes another setting ($render)"
+        # The API Deployment, but for the parks-trading annotation, is as it was: env, volumes, containers, all of it.
+        deploy="select(.kind == \"Deployment\" and .metadata.name == \"api\") | del(.spec.template.metadata.annotations[\"$note\"])"
+        [ "$(j "$deploy" "$render")" = "$(j "$deploy" "$absent")" ] || fail "parksTrading changes the API Deployment beyond its annotation ($render)"
+      done
+      [ -n "$(j "select(.kind == \"Deployment\" and .metadata.name == \"api\") | .spec.template.spec.containers" "$absent")" ] \
+        || fail "the API Deployment is missing from the render"
 
       # The API's alone: no other ConfigMap gets any of them.
       for name in $(yq -N 'select(.kind == "ConfigMap") | .metadata.name' "$on"); do
@@ -187,9 +215,13 @@ else
 
       # Every object but the API ConfigMap and the API Deployment renders as it did.
       rest='select(.kind != "ConfigMap" or .metadata.name != "pin-collector-api-config") | select(.kind != "Deployment" or .metadata.name != "api")'
-      [ "$(j "$rest" "$onMin")" = "$(j "$rest" "$absent")" ] || fail "parksTrading changes another object"
+      for render in "$onMin" "$onMinOne"; do
+        [ "$(j "$rest" "$render")" = "$(j "$rest" "$absent")" ] || fail "parksTrading changes another object ($render)"
+      done
       # The migration Job keeps its name, so turning trading on reruns no migration.
+      [ -n "$(q "$job" "$absent")" ] || fail "the migration Job is missing from the render"
       [ "$(q "$job" "$on")" = "$(q "$job" "$absent")" ] || fail "parksTrading renames the migration Job"
+      [ "$(q "$job" "$onMinOne")" = "$(q "$job" "$absent")" ] || fail "the minimum renames the migration Job"
 
       touch "$out"
     ''

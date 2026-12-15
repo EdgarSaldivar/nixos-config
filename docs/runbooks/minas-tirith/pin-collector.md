@@ -113,9 +113,10 @@ image.
   the API. Absent or empty, a feature is off everywhere (the app's default): its reads answer off
   and reports are discarded. The contract takes only `wdw`, `dlr`, `dlp`, `hkdl` and `shdr`
   (Tokyo never takes part), and every feature's resorts must be in `shops`.
-  `peopleFlagsMinCollectors = N` sets `PIN_COLLECTOR_PEOPLE_FLAGS_MIN_COLLECTORS` (the app's
-  default, 20 accounts in a park in 14 days, applies when unset; 0 turns that gate off) and needs
-  `peopleFlags`. It adds no secret, reaches no other workload's ConfigMap and does not rename the
+  `peopleFlagsMinCollectors = N` sets `PIN_COLLECTOR_PEOPLE_FLAGS_MIN_COLLECTORS`: people flags
+  show in a park once N accounts have sent something there in 14 days (the app's default, 20,
+  applies when unset; 0 turns that gate off) and needs `peopleFlags`. While people flags are gated
+  off in a park, usual times' lands stay empty there. It adds no secret, reaches no other workload's ConfigMap and does not rename the
   migration Job (`checks/pin-collector-parks-trading-gate.nix`). Rollback: drop the list and
   deploy; stored reports stay, unshown while off.
 
