@@ -6,6 +6,26 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release 67d8c342 (release 10, 2026-12-14; the owner's "lets do the release"): PinCollector #466 to #481 on top of
+  # 30b4ab94: the parks trading map (#467 to #481; #481 is app only, #466 tests only). Six new trading features (trade
+  # reports in shops and hotels, board pictures, trading spots, people flags by land, the usual hours), each OFF by the
+  # app's defaults: their per-resort settings are empty and none is set here, so the new reads answer "off" and reports
+  # sent while off are discarded, not stored. Live whatever the settings: the privacy page's new trading paragraphs and
+  # both legal pages dated 13 December 2026; Still here/Gone keeps the word others were shown until a change's delay
+  # passes (#474); Undo takes undoes_at; the sightings reads take window=month; three more passes on the existing prune
+  # loop (trades with spots, board pictures, the usual hours: marks over 35 days are deleted); new SHOP_TRADE rate
+  # limits; the admin's Trading spots page; 23 Walt Disney World hotels in places.json. No ConfigMap change, no secret
+  # change, no new CronJob; giftLists stays unset. SEVEN PRODUCTION MIGRATIONS, one transaction (20261212_thumbs02 to
+  # 20261213_usual01): shoptrade01, hoteltrade01, boardpic01, spots01, shownword01, people01, usual01. Four new tables
+  # (shop_trade_reports, board_pictures, trade_spots, usual_marks), three nullable columns and a check on the existing
+  # sighting_answers (shownword01), widened checks; no backfill, and no lock_timeout set (unlike release 9's), so
+  # shownword01's ALTER waits behind any open transaction on sighting_answers. Rollback is not image-only: the API's
+  # init check (alembic current --check-heads) refuses 30b4ab94's image on a usual01 database, so `alembic
+  # downgrade 20261212_thumbs02` (with this image) comes first; nothing refuses it, and it drops the four tables and
+  # the kept shown words, deleting hotel, spot and trivia/lanyard rows on the way. The model image is the live base
+  # relabelled (model-service/, seed-data/ and .dockerignore unchanged since 30b4ab94; RootFS matches). Published by
+  # hand on nardol; both revision labels and the API's .build-sha verified.
+  #
   # Release 30b4ab94 (release 9, 2026-12-12; the owner's "go ahead and do 1-3"): PinCollector #451 to #465 on top of
   # 4960370f: the photos plan (#455 to #465) and the Mac's search-fill tools (#451, #452, #453; not in the image).
   # Thumbnails (#462, #463, #464): every picture gets a 384 px WebP thumbnail beside it, a ThumbHash preview and its
@@ -405,9 +425,9 @@
   photoScreeningKey = true;
   photoChecks = true;
   peopleReportsAlert = false;
-  gitRevision = "30b4ab9452b7cb9144e1f3d3e968f4695e163a4c";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:bb1a0880c1a088e39cd74b470c5640efc054a5de9837f84c97e0ee04657220ee";
-  apiImageRevision = "30b4ab9452b7cb9144e1f3d3e968f4695e163a4c";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:6a2bb99f394f03abbd51481f197058c5571ed1a4ce81b3397edb6d0f163e46f3";
-  modelImageRevision = "30b4ab9452b7cb9144e1f3d3e968f4695e163a4c";
+  gitRevision = "67d8c342249c86e8de0e4bb1477357cfb2b58dcc";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:722168d2a7af2069dc3ad3a799303ed4aa0892c17c20ed055c2c54d671208563";
+  apiImageRevision = "67d8c342249c86e8de0e4bb1477357cfb2b58dcc";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:fd7bc1127e6a8586429d1e08fdf94ac62a15235445b2c6e5a65781aa92e47b2c";
+  modelImageRevision = "67d8c342249c86e8de0e4bb1477357cfb2b58dcc";
 }
