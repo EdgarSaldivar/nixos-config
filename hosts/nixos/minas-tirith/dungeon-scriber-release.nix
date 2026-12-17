@@ -10,24 +10,22 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 9c4561407060c227a075eb4fd96bdfc60d7f8e48: 128db785 plus the
-  # rules-versions server work. The API serves a second character catalog (the SRD 5.1 rules,
-  # CC-BY-4.0) beside SRD 5.2.1, judges homebrew under each rules version a table plays, and
-  # keeps each table's rulebook. An app that doesn't announce the new capability is told to
-  # update for a character of the new catalog instead of being sent one. One migration, 0068:
-  # campaigns.rules_version, text, default '2024', with a check constraint; it rewrites no row
-  # and no character's pin, and 128db785 runs on the migrated schema (it ignores the column).
-  # The SRD 5.2.1 pack, the model registry, settings and secrets are unchanged. The image also
-  # carries the deterministic production prune in the Dockerfile (83 packages, as before).
+  # Image published from reviewed Dungeon Scriber commit d0766b9c754884b9b6afebd924ea01c4fdf1c805: 9c456140 plus wave B of the
+  # rules-versions work. The API now serves SRD 5.1's magic items (CC-BY-4.0) for the 2014 rules,
+  # gives the magic item versions of both SRD packs their own rarity, and accepts the rage, Wild
+  # Shape and spell-effect events apps send. A 2014 character that holds such events needs a new
+  # app capability; an older app is told to update instead of being sent it. 2024 characters
+  # need no new capability. Weapon attacks on a sheet gain an optional inventory id. No
+  # migration (still 65). The character catalogs' pinned hashes are unchanged: magic items stay
+  # outside them. The model registry, settings and secrets are unchanged.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 128db785 (sha256:75a70362…); a
-  # rollback to it needs no down migration, but it can't open characters of the new catalog. The
-  # earlier releases' rollback notes still apply below that. No production worker runs, and
-  # nardol's worker pin is unchanged.
+  # on the API's node before the switch. The previous image is 9c456140 (sha256:5cf6eae8…); a
+  # rollback to it needs no down migration. The earlier releases' rollback notes still apply
+  # below that. No production worker runs, and nardol's worker pin is unchanged.
   staged = true;
   enabled = true;
   # Set only after secrets/dungeon-scriber.yaml exists with every key the runbook
@@ -37,9 +35,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "9c4561407060c227a075eb4fd96bdfc60d7f8e48";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:5cf6eae84277376f17fc5e3c1150c1fad017b2d856fc49abbabde682f81df9e4";
-  apiImageRevision = "9c4561407060c227a075eb4fd96bdfc60d7f8e48";
+  gitRevision = "d0766b9c754884b9b6afebd924ea01c4fdf1c805";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:b9280f02f78398c602df1956a807cce763f036b0c92d60e7d98d8b7a9572d242";
+  apiImageRevision = "d0766b9c754884b9b6afebd924ea01c4fdf1c805";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
