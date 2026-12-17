@@ -29,6 +29,7 @@
     ./gpu-unlock.nix
     ./power-cap.nix
     ./cpu-power-cap.nix
+    ./cooler-watch.nix
     ./fan-curve.nix
     ./rgb-off.nix
     ./inference.nix

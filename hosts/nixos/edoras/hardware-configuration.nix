@@ -6,6 +6,8 @@
 #         M2A_CPU socket is dead and its CPU slots run PCIe 3.0.
 #         The firmware leaves both package power limits off; see
 #         ./cpu-power-cap.nix.
+# Cooler: the all-in-one liquid cooler the machine was built with. Its two
+#         tachometers are on the IT8689E; see ./cooler-watch.nix.
 # Board : Gigabyte Z590 AORUS ULTRA, BIOS F2 (2021-01-26, the launch release)
 # RAM   : 2 x 16 GiB G.Skill F4-3200C16-16GTZR at 3200 MT/s
 # GPU 0 : RTX 3090 (Gigabyte, subsystem 1458:4041), GA102, 24 GiB GDDR6X,

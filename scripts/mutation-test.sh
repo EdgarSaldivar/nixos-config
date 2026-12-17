@@ -200,6 +200,11 @@ mutate "edoras CPU limit is not started at boot" edoras-cpu-power-cap \
     modules = [ ({ lib, ... }: { systemd.services.cpu-power-cap.wantedBy = lib.mkForce [ ]; }) ];
   }; }'
 
+mutate "edoras reads its fans with the kernel's own it87" edoras-cooler-watch \
+ 'f.nixosConfigurations // { edoras = f.nixosConfigurations.edoras.extendModules {
+    modules = [ ({ lib, ... }: { boot.extraModulePackages = lib.mkForce [ ]; }) ];
+  }; }'
+
 echo
 echo "mutations rejected: $pass    contracts dead: $fail    harness errors: $harness_err"
 if [ "$harness_err" -ne 0 ]; then
