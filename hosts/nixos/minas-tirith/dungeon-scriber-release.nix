@@ -10,18 +10,22 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 128db785b397deab9dcd6312588fa22d50bfbd5b: 31398d60 plus candidate 3 of
-  # the phone Guide's question sorter in the model registry. Server changes: none in code. The
-  # registry gains one on-device model, guide-sorter3-minilm-l6-coreml (Apache-2.0, 6 files, 24 MB),
-  # which the API lists and serves once its files are in the model dataset (they are); candidate 2
-  # stays listed for the app builds that pin it. No migration, SRD pack, setting or secret changes.
-  # Rolling back to 31398d60 only stops listing candidate 3.
+  # Image published from reviewed Dungeon Scriber commit 9c4561407060c227a075eb4fd96bdfc60d7f8e48: 128db785 plus the
+  # rules-versions server work. The API serves a second character catalog (the SRD 5.1 rules,
+  # CC-BY-4.0) beside SRD 5.2.1, judges homebrew under each rules version a table plays, and
+  # keeps each table's rulebook. An app that doesn't announce the new capability is told to
+  # update for a character of the new catalog instead of being sent one. One migration, 0068:
+  # campaigns.rules_version, text, default '2024', with a check constraint; it rewrites no row
+  # and no character's pin, and 128db785 runs on the migrated schema (it ignores the column).
+  # The SRD 5.2.1 pack, the model registry, settings and secrets are unchanged. The image also
+  # carries the deterministic production prune in the Dockerfile (83 packages, as before).
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 31398d60 (sha256:c6b0644c…). The
+  # on the API's node before the switch. The previous image is 128db785 (sha256:75a70362…); a
+  # rollback to it needs no down migration, but it can't open characters of the new catalog. The
   # earlier releases' rollback notes still apply below that. No production worker runs, and
   # nardol's worker pin is unchanged.
   staged = true;
@@ -33,9 +37,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "128db785b397deab9dcd6312588fa22d50bfbd5b";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:75a703624ba0b2e43234014c27a976d695a970f27d4e77f8f437732db5a664f1";
-  apiImageRevision = "128db785b397deab9dcd6312588fa22d50bfbd5b";
+  gitRevision = "9c4561407060c227a075eb4fd96bdfc60d7f8e48";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:5cf6eae84277376f17fc5e3c1150c1fad017b2d856fc49abbabde682f81df9e4";
+  apiImageRevision = "9c4561407060c227a075eb4fd96bdfc60d7f8e48";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
