@@ -244,8 +244,8 @@ ssh edoras 'sudo bootctl set-default nixos-generation-<old>.conf && sudo bootctl
 ```
 
 When it is back and healthy (`systemctl is-system-running`, the gpu-unlock
-line, the 250 W cap, the 125 W CPU limit, `rtx3090-fan-curve` active,
-`docker-vllm` answering), drop
+line, the 250 W cap, the 125 W CPU limit, `rtx3090-fan-curve` and
+`cpu-cooler-watch` active, `docker-vllm` answering), drop
 the override so the new generation is the default:
 
 ```sh
@@ -335,3 +335,47 @@ ssh edoras 'e=/sys/class/powercap/intel-rapl:0/energy_uj; for c in 0 1 2 3 4 5 6
 The limit bounds the heat the CPU makes. It does nothing for a cooler that has
 stopped moving it: all ten cores near 100 C at a load of one or two threads is
 that, and it shows on the Beszel hub's per-core temperatures.
+
+## 13. CPU cooling
+
+[`cooler-watch.nix`](../../../hosts/nixos/edoras/cooler-watch.nix) loads the
+out-of-tree `it87` driver, which reads the cooler's two tachometers, and runs
+`cpu-cooler-watch`, which writes one line a minute to the journal. Read them,
+read-only:
+
+```sh
+ssh edoras 'journalctl -u cpu-cooler-watch -n 5 --no-pager'           # the record
+ssh edoras 'journalctl -u cpu-cooler-watch -p warning --no-pager'     # the alarms only
+ssh edoras 'grep . /sys/class/hwmon/hwmon*/name | grep it8'           # the driver bound to both chips
+```
+
+A record line reads `100 W, cores 55-88 C, dimm 33 C, fan1 3409 rpm, fan5
+1415 rpm`. Both tachometers are on the `it8689` chip. `fan1` is taken to be
+the pump and `fan5` the radiator fan; that comes from their speeds, not from
+anyone looking at the cables. A value the sensor would not give is `?` or
+`unreadable`, and the rest of the line is still written.
+
+The driver loads at boot, not at a switch: `modprobe` reads the booted
+system's modules. Until the first reboot after it is deployed the third
+command shows `it87952` alone, the record ends `no fan or pump speed`, and the
+journal carries one warning saying so each time the service starts. After a
+reboot it shows `it8689` and `it87952`.
+
+Which core temperature to read:
+
+- The **hottest** core says how hard one core is working. Four busy threads
+  hold it near 88 C with the cooler working as it should.
+- The **coolest** core says how hot the cooler is. Under that same load it is
+  in the 50s.
+
+So the alarm is the coolest core at 90 C or more for five minutes: the cooler
+has stopped moving heat, whatever the load. The other alarm is either
+tachometer not turning, including one that is already stopped when the service
+starts. Neither is delivered anywhere; they are lines in this host's journal.
+
+When one fires, the record around it says which part failed: a speed that fell
+or stopped, or both speeds normal with the heat still not leaving (flow or
+coolant, not a motor). At the machine, the firmware's hardware monitor shows
+the same two speeds, and the two tubes tell flow by touch: one warmer than the
+other is coolant moving, both cool under a hot CPU is not.
+

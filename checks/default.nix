@@ -50,6 +50,7 @@ ctx: {
   edoras-disko-targets = import ./edoras-disko-targets.nix ctx;
   edoras-fan-curve = import ./edoras-fan-curve.nix ctx;
   edoras-cpu-power-cap = import ./edoras-cpu-power-cap.nix ctx;
+  edoras-cooler-watch = import ./edoras-cooler-watch.nix ctx;
   erelas-disko-targets = import ./erelas-disko-targets.nix ctx;
   user-password-file-ordering = import ./user-password-file-ordering.nix ctx;
 }

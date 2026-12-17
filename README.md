@@ -98,7 +98,7 @@ for what is expected and `scripts/ha-drift.py` for checking that it still holds.
 
 ```sh
 nix fmt                          # nixfmt-rfc-style
-nix flake check                  # the 53 invariants — see below
+nix flake check                  # the 54 invariants — see below
 nh os switch                     # on a NixOS host
 nh darwin switch                 # on dol-amroth
 ```
@@ -111,7 +111,7 @@ work on this fleet at all.
 
 ## Checks
 
-`nix flake check` enforces 53 invariants, most encoding a mistake actually
+`nix flake check` enforces 54 invariants, most encoding a mistake actually
 made here. They live one per file in [`checks/`](checks/), and run natively on
 both `x86_64-linux` and `aarch64-darwin`.
 
@@ -121,9 +121,10 @@ both `x86_64-linux` and `aarch64-darwin`.
 `backup-restore-objects` runs the PinCollector restore tool's 41 tests,
 `log-retention` runs the container-log age cap's 15 tests,
 `edoras-fan-curve` runs the RTX 3090 fan curve's 26 tests,
-`edoras-cpu-power-cap` runs the CPU power limit's script against a stand-in
-for sysfs, and `minas-shell-fixtures` runs the backup and heartbeat bats
-suites — `--no-build` skips all seven.
+`edoras-cpu-power-cap` and `edoras-cooler-watch` run the CPU power limit's and
+the cooler record's scripts against a stand-in for sysfs, and
+`minas-shell-fixtures` runs the backup and heartbeat bats suites — `--no-build`
+skips all eight.
 
 The most important is `minas-tirith-disko-targets`. disko destroys exactly the
 disks it is handed, and nine of that host's ten drives are live ZFS pool members
@@ -136,7 +137,7 @@ Two safety nets back structural changes here:
   `system.configurationRevision` so a host-closure hash difference means a **real**
   difference rather than just a new commit. A refactor claimed to be a no-op must
   leave all six hashes unchanged.
-- [`scripts/mutation-test.sh`](scripts/mutation-test.sh) deliberately violates twenty-four
+- [`scripts/mutation-test.sh`](scripts/mutation-test.sh) deliberately violates twenty-five
   invariants and asserts each check **throws**. A check reduced to a tautology
   keeps its name and passes `nix flake check`; only a negative test catches that.
 
