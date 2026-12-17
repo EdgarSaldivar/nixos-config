@@ -195,6 +195,11 @@ mutate "pod logs are pruned at the promise, not under it" log-retention \
     modules = [ ({ lib, ... }: { systemd.services.pod-log-retention.environment.POD_LOG_MAX_AGE_SECONDS = lib.mkForce "2592000"; }) ];
   }; }'
 
+mutate "edoras CPU limit is not started at boot" edoras-cpu-power-cap \
+ 'f.nixosConfigurations // { edoras = f.nixosConfigurations.edoras.extendModules {
+    modules = [ ({ lib, ... }: { systemd.services.cpu-power-cap.wantedBy = lib.mkForce [ ]; }) ];
+  }; }'
+
 echo
 echo "mutations rejected: $pass    contracts dead: $fail    harness errors: $harness_err"
 if [ "$harness_err" -ne 0 ]; then
