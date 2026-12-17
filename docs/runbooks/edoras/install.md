@@ -244,7 +244,8 @@ ssh edoras 'sudo bootctl set-default nixos-generation-<old>.conf && sudo bootctl
 ```
 
 When it is back and healthy (`systemctl is-system-running`, the gpu-unlock
-line, the 250 W cap, `rtx3090-fan-curve` active, `docker-vllm` answering), drop
+line, the 250 W cap, the 125 W CPU limit, `rtx3090-fan-curve` active,
+`docker-vllm` answering), drop
 the override so the new generation is the default:
 
 ```sh
@@ -311,3 +312,26 @@ Two kinds of error it cannot show:
 ```sh
 ssh edoras 'journalctl -k -b --no-pager | grep -i "hardware error"'
 ```
+
+## 12. CPU power limit
+
+[`cpu-power-cap.nix`](../../../hosts/nixos/edoras/cpu-power-cap.nix) limits the
+CPU package to 125 W at boot; the firmware's own setting is no limit at all.
+Read what is set, read-only:
+
+```sh
+ssh edoras 'systemctl is-active cpu-power-cap; journalctl -b -u cpu-power-cap --no-pager'
+ssh edoras 'grep . /sys/class/powercap/intel-rapl:0/constraint_[01]_power_limit_uw'   # 125000000 twice
+```
+
+The number in sysfs is what was asked for, not what the CPU does. To see that
+it holds, load ten cores for 20 s and read the package's energy counter across
+it. The result is about 115-120 W; without the limit it is over 200 W:
+
+```sh
+ssh edoras 'e=/sys/class/powercap/intel-rapl:0/energy_uj; for c in 0 1 2 3 4 5 6 7 8 9; do timeout 20 nice -n 19 taskset -c $c sha256sum /dev/zero >/dev/null & done; sleep 5; a=$(sudo cat $e); sleep 10; b=$(sudo cat $e); wait; echo "$(( (b - a) / 10000000 )) W"'
+```
+
+The limit bounds the heat the CPU makes. It does nothing for a cooler that has
+stopped moving it: all ten cores near 100 C at a load of one or two threads is
+that, and it shows on the Beszel hub's per-core temperatures.
