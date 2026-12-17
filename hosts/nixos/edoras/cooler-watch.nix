@@ -33,10 +33,10 @@
 #    /run/booted-system, so until a reboot `it87` is still the kernel's own
 #    and the record says so once, as a warning.
 #
-#    The two drivers have the same name and sit in the same directory of the
-#    merged module tree; nothing in NixOS says which depmod takes. The build of
-#    2026-12-17 took the out-of-tree one. If a later build takes the other,
-#    the same warning is how it shows.
+#    ⛔ The two drivers have the same name. nixpkgs installs the out-of-tree
+#    one beside the kernel's own, in kernel/drivers/hwmon, where nothing says
+#    which of the two depmod indexes. Here it is installed into updates/
+#    instead, which depmod gives priority by default (depmod.d(5)).
 #
 #    ⛔ `ignore_resource_conflict=1` is required and is a real trade. The
 #    firmware's ACPI code declares the chip's I/O ports as its own, so without
@@ -50,14 +50,16 @@
 #
 # 2. The record. cpu-cooler-watch logs one line a minute: package power, the
 #    coolest and hottest core, a DIMM's temperature (the case air beside the
-#    socket), and every tachometer that has turned since the service started.
-#    It warns on the two things that mean a failure rather than a load:
+#    socket), and the two tachometers above. They are named here, not
+#    discovered: a pump that is already stopped when the service starts reads
+#    the same as a header with nothing on it. It warns on the two things that
+#    mean a failure rather than a load:
 #
 #    - the COOLEST core at 90 C or more for five minutes. The hottest core
 #      says how hard one core is working; the coolest says how hot the cooler
 #      is. A healthy four-thread load on 2026-12-17 held 88-89 C on its busy
 #      cores for half an hour with the idle ones at 57 C.
-#    - a tachometer that was turning and now reads 0.
+#    - either tachometer not turning.
 #
 # Monitoring only. It changes no fan, limit or workload, and it tells nobody:
 # the lines are in this host's journal until something delivers them.
@@ -68,14 +70,31 @@
 # checks/edoras-cooler-watch.nix, which runs this script one sample at a time
 # against a directory of ordinary files. All state between samples is in the
 # runtime directory for the same reason.
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   hotC = 90;
   hotSamples = 5;
   intervalSeconds = 60;
+  # On the IT8689E. See the measurement above.
+  tachometers = [
+    "fan1"
+    "fan5"
+  ];
+
+  inherit (config.boot) kernelPackages;
+  it87 = kernelPackages.it87.overrideAttrs (old: {
+    makeFlags = builtins.filter (flag: !(lib.hasPrefix "MODDESTDIR=" flag)) old.makeFlags ++ [
+      "MODDESTDIR=$(out)/lib/modules/${kernelPackages.kernel.modDirVersion}/updates"
+    ];
+  });
 in
 {
-  boot.extraModulePackages = [ config.boot.kernelPackages.it87 ];
+  boot.extraModulePackages = [ it87 ];
   boot.kernelModules = [ "it87" ];
   boot.extraModprobeConfig = ''
     options it87 ignore_resource_conflict=1
@@ -110,15 +129,32 @@ in
       hot_c=${toString hotC}
       hot_samples=${toString hotSamples}
       interval=${toString intervalSeconds}
+      val=""
+
+      # num FILE: the integer in a sysfs file, left in $val. Fails when the
+      # file is missing, the read errors (a sensor on a bus does that) or it
+      # holds anything else. Every reading goes through here, because under
+      # `set -e` a bare failed read would end the sample with nothing
+      # recorded: one bad reading must cost one value.
+      num() {
+        local raw digits
+        val=""
+        [ -r "$1" ] || return 1
+        read -r raw 2> /dev/null < "$1" || return 1
+        digits="''${raw#-}"
+        case "$digits" in
+          "" | *[!0-9]*) return 1 ;;
+        esac
+        val="$raw"
+      }
 
       # The first hwmon directory with this driver name. hwmon numbers move
       # between boots; names do not.
       hwmon_named() {
-        local h n
+        local h name
         for h in "$root"/sys/class/hwmon/hwmon*; do
-          [ -r "$h/name" ] || continue
-          read -r n < "$h/name"
-          if [ "$n" = "$1" ]; then
+          read -r name 2> /dev/null < "$h/name" || continue
+          if [ "$name" = "$1" ]; then
             echo "$h"
             return 0
           fi
@@ -127,8 +163,7 @@ in
       }
 
       sample() {
-        local core f v lo hi dimm dimm_c now rapl e pt pe dt de max w
-        local h chip id key seen fans hot no_speed
+        local core dimm ite f id c lo hi dimm_c now rapl e pt dt de w fans hot no_driver
         local -a stopped=()
 
         if ! core="$(hwmon_named coretemp)"; then
@@ -137,21 +172,23 @@ in
         fi
         # temp1 is the package, which restates the hottest core; the cores
         # are the rest.
-        lo=999
-        hi=0
+        lo=""
+        hi=""
         for f in "$core"/temp*_input; do
-          [ -r "$f" ] || continue
           if [ "$f" = "$core/temp1_input" ]; then continue; fi
-          read -r v < "$f"
-          v=$((v / 1000))
-          if [ "$v" -lt "$lo" ]; then lo=$v; fi
-          if [ "$v" -gt "$hi" ]; then hi=$v; fi
+          num "$f" || continue
+          c=$((val / 1000))
+          if [ -z "$lo" ] || [ "$c" -lt "$lo" ]; then lo=$c; fi
+          if [ -z "$hi" ] || [ "$c" -gt "$hi" ]; then hi=$c; fi
         done
+        if [ -z "$lo" ]; then
+          echo "<3>no core temperature is readable; nothing to record"
+          return 0
+        fi
 
         dimm_c="?"
-        if dimm="$(hwmon_named jc42)"; then
-          read -r v < "$dimm/temp1_input"
-          dimm_c=$((v / 1000))
+        if dimm="$(hwmon_named jc42)" && num "$dimm/temp1_input"; then
+          dimm_c=$((val / 1000))
         fi
 
         # Package power, from the energy counter since the previous sample.
@@ -162,72 +199,54 @@ in
         else
           printf -v now '%(%s)T' -1
         fi
-        if [ -r "$rapl/energy_uj" ]; then
-          read -r e < "$rapl/energy_uj"
-          if [ -r "$state/energy" ]; then
-            read -r pt pe < "$state/energy"
+        if num "$rapl/energy_uj"; then
+          e="$val"
+          if num "$state/energy-at" && pt="$val" && num "$state/energy-uj"; then
             dt=$((now - pt))
-            de=$((e - pe))
-            if [ "$de" -lt 0 ]; then
-              # The counter wrapped.
-              read -r max < "$rapl/max_energy_range_uj"
-              de=$((de + max))
+            de=$((e - val))
+            # The counter wrapped.
+            if [ "$de" -lt 0 ] && num "$rapl/max_energy_range_uj"; then
+              de=$((de + val))
             fi
-            if [ "$dt" -gt 0 ]; then w=$((de / dt / 1000000)); fi
+            if [ "$dt" -gt 0 ] && [ "$de" -ge 0 ]; then w=$((de / dt / 1000000)); fi
           fi
-          echo "$now $e" > "$state/energy"
+          echo "$now" > "$state/energy-at"
+          echo "$e" > "$state/energy-uj"
         fi
 
-        # Every tachometer on the ITE chips that has turned since the service
-        # started. A header with nothing on it reads 0 for ever and is left
-        # out; one that turned and now reads 0 has stopped.
         fans=""
-        for h in "$root"/sys/class/hwmon/hwmon*; do
-          [ -r "$h/name" ] || continue
-          read -r chip < "$h/name"
-          case "$chip" in
-            it8*) ;;
-            *) continue ;;
-          esac
-          for f in "$h"/fan*_input; do
-            [ -r "$f" ] || continue
-            id="''${f##*/}"
-            id="''${id%_input}"
-            key="$chip-$id"
-            read -r v < "$f"
-            seen=0
-            if [ -e "$state/turned-$key" ]; then seen=1; fi
-            if [ "$v" -gt 0 ] && [ "$seen" -eq 0 ]; then
-              : > "$state/turned-$key"
-              seen=1
-            fi
-            if [ "$seen" -eq 1 ]; then
-              fans="$fans, $chip $id $v rpm"
-              if [ "$v" -eq 0 ]; then stopped+=("$chip $id"); fi
+        no_driver=0
+        if ite="$(hwmon_named it8689)"; then
+          for id in ${lib.concatStringsSep " " tachometers}; do
+            if num "$ite/''${id}_input"; then
+              fans="$fans, $id $val rpm"
+              # The driver gives 0 for a stopped fan and -1 for a count it
+              # cannot use.
+              if [ "$val" -le 0 ]; then stopped+=("$id"); fi
+            else
+              fans="$fans, $id unreadable"
             fi
           done
-        done
-        no_speed=0
-        if [ -z "$fans" ]; then
-          fans=", no fan or pump speed readable"
-          no_speed=1
+        else
+          fans=", no fan or pump speed"
+          no_driver=1
         fi
 
         echo "<6>$w W, cores $lo-$hi C, dimm $dimm_c C$fans"
 
-        # Said once: it is the state between a switch and the next boot, and
-        # otherwise a driver that did not bind.
-        if [ "$no_speed" -eq 1 ] && [ ! -e "$state/said-no-speed" ]; then
-          : > "$state/said-no-speed"
-          echo "<4>no tachometer is readable: the it87 driver that knows the IT8689E is not the one loaded"
-        fi
-
-        for key in ''${stopped[@]+"''${stopped[@]}"}; do
-          echo "<3>$key reads 0 rpm and was turning earlier: a fan or the pump has stopped"
+        for id in ''${stopped[@]+"''${stopped[@]}"}; do
+          echo "<3>$id is not turning: a fan or the pump has stopped"
         done
 
+        # Said once a start: it is the state between a switch and the next
+        # boot, and otherwise a driver that did not bind.
+        if [ "$no_driver" -eq 1 ] && [ ! -e "$state/said-no-driver" ]; then
+          : > "$state/said-no-driver"
+          echo "<4>no it8689 sensor: the it87 driver that knows the IT8689E is not the one loaded"
+        fi
+
         hot=0
-        if [ -r "$state/hot" ]; then read -r hot < "$state/hot"; fi
+        if num "$state/hot"; then hot="$val"; fi
         if [ "$lo" -ge "$hot_c" ]; then hot=$((hot + 1)); else hot=0; fi
         echo "$hot" > "$state/hot"
         if [ "$hot" -ge "$hot_samples" ]; then

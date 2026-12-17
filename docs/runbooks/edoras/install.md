@@ -349,17 +349,17 @@ ssh edoras 'journalctl -u cpu-cooler-watch -p warning --no-pager'     # the alar
 ssh edoras 'grep . /sys/class/hwmon/hwmon*/name | grep it8'           # the driver bound to both chips
 ```
 
-A record line reads `100 W, cores 55-88 C, dimm 33 C, it8689 fan1 3409 rpm,
-it8689 fan5 1415 rpm`. `fan1` is taken to be the pump and `fan5` the radiator
-fan; that comes from their speeds, not from anyone looking at the cables.
+A record line reads `100 W, cores 55-88 C, dimm 33 C, fan1 3409 rpm, fan5
+1415 rpm`. Both tachometers are on the `it8689` chip. `fan1` is taken to be
+the pump and `fan5` the radiator fan; that comes from their speeds, not from
+anyone looking at the cables. A value the sensor would not give is `?` or
+`unreadable`, and the rest of the line is still written.
 
 The driver loads at boot, not at a switch: `modprobe` reads the booted
 system's modules. Until the first reboot after it is deployed the third
-command shows `it87952` alone, the record ends `no fan or pump speed
-readable`, and the journal carries one warning saying so. After a reboot it
-shows `it8689` and `it87952`. If it still shows one, the kernel's own `it87`
-won over the out-of-tree one in the module tree; `cooler-watch.nix` says why
-that can happen.
+command shows `it87952` alone, the record ends `no fan or pump speed`, and the
+journal carries one warning saying so each time the service starts. After a
+reboot it shows `it8689` and `it87952`.
 
 Which core temperature to read:
 
@@ -369,9 +369,9 @@ Which core temperature to read:
   in the 50s.
 
 So the alarm is the coolest core at 90 C or more for five minutes: the cooler
-has stopped moving heat, whatever the load. The other alarm is a tachometer
-that was turning and reads 0. Neither is delivered anywhere; they are lines in
-this host's journal.
+has stopped moving heat, whatever the load. The other alarm is either
+tachometer not turning, including one that is already stopped when the service
+starts. Neither is delivered anywhere; they are lines in this host's journal.
 
 When one fires, the record around it says which part failed: a speed that fell
 or stopped, or both speeds normal with the heat still not leaving (flow or
