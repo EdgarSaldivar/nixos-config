@@ -10,20 +10,22 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit d0766b9c754884b9b6afebd924ea01c4fdf1c805: 9c456140 plus wave B of the
-  # rules-versions work. The API now serves SRD 5.1's magic items (CC-BY-4.0) for the 2014 rules,
-  # gives the magic item versions of both SRD packs their own rarity, and accepts the rage, Wild
-  # Shape and spell-effect events apps send. A 2014 character that holds such events needs a new
-  # app capability; an older app is told to update instead of being sent it. 2024 characters
-  # need no new capability. Weapon attacks on a sheet gain an optional inventory id. No
-  # migration (still 65). The character catalogs' pinned hashes are unchanged: magic items stay
-  # outside them. The model registry, settings and secrets are unchanged.
+  # Image published from reviewed Dungeon Scriber commit 8cf1805cdec9f07a1ecd1a11a4da8a8a35ed48a7: d0766b9c plus rules
+  # engine items E14 and E15. Weapon attacks resolve by the inventory entry they come from; the
+  # 2024 rules give a magic light weapon its extra attack; attunement holds across a level-down.
+  # Relentless Rage and Relentless Endurance at 0 hit points are a new event (with a failed
+  # Relentless Rage save able to fall back on Relentless Endurance), shown on the sheet; a
+  # character holding Relentless Rage uses needs a new app capability until a rest clears them,
+  # and an older app is told to update instead of being sent it. SRD 5.1's Ioun Stone of Greater
+  # Absorption is its own item with its own rarity (CC-BY-4.0). No migration (still 65). The
+  # character catalogs' pinned hashes are unchanged: magic items stay outside them. The model
+  # registry, settings and secrets are unchanged.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 9c456140 (sha256:5cf6eae8…); a
+  # on the API's node before the switch. The previous image is d0766b9c (sha256:b9280f02…); a
   # rollback to it needs no down migration. The earlier releases' rollback notes still apply
   # below that. No production worker runs, and nardol's worker pin is unchanged.
   staged = true;
@@ -35,9 +37,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "d0766b9c754884b9b6afebd924ea01c4fdf1c805";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:b9280f02f78398c602df1956a807cce763f036b0c92d60e7d98d8b7a9572d242";
-  apiImageRevision = "d0766b9c754884b9b6afebd924ea01c4fdf1c805";
+  gitRevision = "8cf1805cdec9f07a1ecd1a11a4da8a8a35ed48a7";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:d91ae628c73c48a7856d7818af843de06d03244672a7ac4548a25c7f8987f519";
+  apiImageRevision = "8cf1805cdec9f07a1ecd1a11a4da8a8a35ed48a7";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
