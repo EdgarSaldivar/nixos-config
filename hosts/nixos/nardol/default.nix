@@ -36,6 +36,8 @@
     # wake-on-LAN below stay.
     ./inference.nix
     ./fan-curve.nix
+    # CPU package watts and die temperature held through scaling_max_freq.
+    ./cpu-power-cap.nix
     ./inference-lease.nix
     ./palantir.nix
     ./gaming-arbitration.nix
@@ -91,6 +93,11 @@
   # the case fans for two degrees. See ./fan-curve.nix for why the stock curve
   # was loud — it chased a 50 C target on a CPU that idles at 51 C.
   nardol.fanCurve.enable = true;
+
+  # Keeps the CPU fan off its loud stretch: 110 W and 75 C on the hotter die.
+  # Measured 2026-12-24 with 22 busy threads: 129 W, 80 C and full fan speed
+  # without it; 110 W, 71 C and about 1400 rpm with it. See ./cpu-power-cap.nix.
+  nardol.cpuPowerCap.enable = true;
 
   # Disabled by the owner until explicitly re-enabled (2026-10-12). Keeping
   # this in the host config removes the worker and its resume timer on deploy,
