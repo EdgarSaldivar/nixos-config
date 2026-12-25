@@ -6,6 +6,16 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release d39de436 (release 12, 2026-12-24; the owner's "yes do it all"): PinCollector #489 to #589 on top of
+  # d40abb98. Server side it is a cleanup with no change meant for anyone using it: the stores' in-memory twins are
+  # retired (they served tests and local runs only; production is PostgreSQL), and app/storage/postgres.py and
+  # app/domain/schemas.py are split into modules, their old names re-exported. The rest is the iPhone app, tests,
+  # tools and docs. /openapi.json is identical to d40abb98's. No migration (the head stays 20261213_usual01), no
+  # setting, no ConfigMap change (parksTrading and peopleFlagsMinCollectors below are untouched), no secret change.
+  # Rollback is image-only: the previous generation, then revert this pin. The model image is the live base relabelled
+  # (model-service/, seed-data/ and .dockerignore unchanged since d40abb98; RootFS matches). Published by hand on
+  # nardol; both revision labels and the API's .build-sha verified.
+  #
   # Release d40abb98 (release 11, 2026-12-20; the owner's "go for it all"): PinCollector #482 to #488 on top of
   # 67d8c342. The only server change is #485: the privacy page's trading-spot paragraph adds that a spot placed on the
   # map by hand sends the chosen point, rounded to about 10 metres, not where the phone is; both legal pages are dated
@@ -474,9 +484,9 @@
   # the default) before outside testers join. While people flags are gated off in a park, usual times' lands stay
   # empty there too.
   peopleFlagsMinCollectors = 1;
-  gitRevision = "d40abb9817973b84019e71169aab61507eef2014";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:c38da1b050cf4b46e01da486852306847c1d9a45c2dae524f30c68bb7161ace4";
-  apiImageRevision = "d40abb9817973b84019e71169aab61507eef2014";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:88b9b914e3b5b54a3fccb00ced2ceac4aba71c3d9d9dc5dde024c11daea75c13";
-  modelImageRevision = "d40abb9817973b84019e71169aab61507eef2014";
+  gitRevision = "d39de43603468d6d3b3c40998300b5a16bfc5bfb";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:0c4931ae07c35e1011b495a34c485a98110275d642b0b7e3f6acbd5cf3233aed";
+  apiImageRevision = "d39de43603468d6d3b3c40998300b5a16bfc5bfb";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:9b6e473222a6cba66b620e7a5fabf4ec63f6aa88d3af8c5ad1818e32e7f03126";
+  modelImageRevision = "d39de43603468d6d3b3c40998300b5a16bfc5bfb";
 }
