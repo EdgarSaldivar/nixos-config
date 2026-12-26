@@ -29,6 +29,7 @@
     ./dungeon-scriber.nix
     ./monitoring.nix
     ./traefik-routes.nix
+    ./websites.nix
     ./secrets.nix
     ./backup-receiver.nix
     ../../../modules/nixos/fleet/disk-health.nix

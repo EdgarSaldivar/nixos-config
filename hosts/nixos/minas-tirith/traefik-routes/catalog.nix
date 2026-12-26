@@ -1,5 +1,24 @@
 { pinCollectorRelease, dungeonScriberRelease }:
 let
+  # What the PinStellation front page (manifests/websites.yaml) takes over on the app's own
+  # origin: `/` and the page's files, nothing else. One list, used by both routes below:
+  # the page's route allows exactly these and the app's route excludes exactly these, so
+  # the two rules can never both match a request (every router has priority 1, and a tie
+  # would be settled arbitrarily).
+  pinWebsite = {
+    paths = [
+      "/"
+      "/style.css"
+      "/film.js"
+      "/get.js"
+      "/sky.js"
+    ];
+    prefixes = [
+      "/f/"
+      "/img/"
+    ];
+  };
+
   # Authentik has deliberately separate publication and protection switches.
   # Publishing its login route does not protect an application; attaching
   # ForwardAuth does. Each accepted protection wave stays explicit so rollback
@@ -269,8 +288,19 @@ in
       port = 8000;
       # Readiness performs dependency I/O for kubelet; keep it off the public
       # router even though in-process checks are separately bounded.
-      excludedPaths = [ "/ready" ];
+      # The front page and its files belong to `pin-collector-website`.
+      excludedPaths = [ "/ready" ] ++ pinWebsite.paths;
+      excludedPathPrefixes = pinWebsite.prefixes;
       enabled = pinCollectorRelease.enabled;
+    };
+    pin-collector-website = {
+      hosts = [ "pin.saldivar.io" ];
+      namespace = "websites";
+      serviceName = "websites";
+      port = 8080;
+      allowedPaths = pinWebsite.paths;
+      allowedPathPrefixes = pinWebsite.prefixes;
+      rejectedPathPatterns = [ "(\\.\\.|//|%)" ];
     };
     # ADR 0010 §4. The app authenticates its own users, so no Authentik gate.
     #
@@ -326,6 +356,29 @@ in
           idleConnTimeout = "90s";
         };
       };
+      enabled = dungeonScriberRelease.public.enable;
+    };
+    # The front page (manifests/websites.yaml) on the API's name. Disjoint from the route
+    # above, which matches only /v1/ and /health.
+    dungeon-scriber-website = {
+      hosts = [ dungeonScriberRelease.public.hostname ];
+      namespace = "websites";
+      serviceName = "websites";
+      port = 8080;
+      allowedPaths = [
+        "/"
+        "/style.css"
+        "/app.js"
+        "/films.js"
+        "/light.js"
+      ];
+      allowedPathPrefixes = [
+        "/fonts/"
+        "/img/"
+        "/l/"
+      ];
+      rejectedPathPatterns = [ "(\\.\\.|//|%)" ];
+      middlewares = [ "k8s-dungeon-scriber-headers@file" ];
       enabled = dungeonScriberRelease.public.enable;
     };
     # Bigcapital at accounting.saldivar.io (manifests/bigcapital.yaml). Three routes on

@@ -565,7 +565,11 @@ allowlist is ever widened:
 - `!Path(/ready)` and `!PathPrefix(/internal)` are part of the rule as well.
 - Everything else on the host matches no router and gets Traefik's 404.
 
-That includes `/`, `/ready` (dependency I/O for kubelet, which probes the Pod IP directly
+`/` and the front page's own files are a second route on the same name, to a static
+server ([websites.md](websites.md)). The two rules are disjoint, so nothing of the API is
+reachable through it.
+
+Unrouted are `/ready` (dependency I/O for kubelet, which probes the Pod IP directly
 and so is unaffected) and `/internal/v1` (the worker protocol; workers use the tailnet
 Serve origin only). The dot-segment rule is not decorative. Traefik forwards dot
 segments unresolved. nixpkgs' Traefik 3.7.8 (the flake's pin, used by the edge check)
@@ -649,7 +653,7 @@ API does not roll, because its settings and Pod template are unchanged.
 
    ```sh
    dig +short dungeon.saldivar.io                                # minas' public address
-   curl -sS -o /dev/null -w '%{http_code}\n' https://dungeon.saldivar.io/         # 404 (no router)
+   curl -sS -o /dev/null -w '%{http_code}\n' https://dungeon.saldivar.io/         # 200, the front page (websites.md)
    curl -fsSI https://dungeon.saldivar.io/health     # 200, Strict-Transport-Security and nosniff present
    for p in /ready /internal/v1/ /v1/..%2finternal/v1/ /v1/%2e%2e/internal/v1/; do
      curl -sS --path-as-is -o /dev/null -w "%{http_code} $p\n" "https://dungeon.saldivar.io$p"

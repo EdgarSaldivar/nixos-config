@@ -12,6 +12,8 @@
 # opencode.saldivar.io was added 2026-10-11 with its route (dol-amroth's opencode over
 # the tailnet, docs/runbooks/dol-amroth/opencode-remote.md); its 302 to auth.saldivar.io
 # is declared, not captured, and was verified from outside minas' network at deploy.
+# dungeon.saldivar.io moved from 404 to 200 on 2026-12-25: `/` is now the app's front page
+# (docs/runbooks/minas-tirith/websites.md). Declared, not captured; verify at deploy.
 anime.saldivar.io            302  auth.saldivar.io
 auth.saldivar.io             302
 bookrequests.saldivar.io     200
@@ -20,7 +22,7 @@ books.saldivar.io            200
 btbooks.saldivar.io          302  auth.saldivar.io
 bt.saldivar.io               302  auth.saldivar.io
 drive.saldivar.io            302
-dungeon.saldivar.io          404
+dungeon.saldivar.io          200
 immich.saldivar.io           200
 jellyfin.saldivar.io         302
 komga.saldivar.io            200
