@@ -75,11 +75,13 @@ data:
   # The browser asks again for a page or script each time (a cheap 304 when unchanged) and
   # keeps pictures and fonts for an hour, so a new release shows up at once.
   default.conf: |
-    map $sent_http_content_type $site_cache {
-      default       "no-cache";
-      ~^image/      "public, max-age=3600";
-      ~^font/       "public, max-age=3600";
+    # By name, not by content type: nginx has no content type left on a 304.
+    map $uri $site_cache {
+      default                             "no-cache";
+      ~*\.(webp|jpg|png|svg|woff2)$       "public, max-age=3600";
     }
+    # A folder named without its slash must not send anybody to http://…:8080.
+    absolute_redirect off;
     server_tokens off;
     charset utf-8;
     gzip on;

@@ -14,6 +14,8 @@
 # is declared, not captured, and was verified from outside minas' network at deploy.
 # dungeon.saldivar.io moved from 404 to 200 on 2026-12-25: `/` is now the app's front page
 # (docs/runbooks/minas-tirith/websites.md). Declared, not captured; verify at deploy.
+# pin.saldivar.io was added the same day: its front page is now a static page too, and the
+# server's own probe stays green when the page's files are missing.
 anime.saldivar.io            302  auth.saldivar.io
 auth.saldivar.io             302
 bookrequests.saldivar.io     200
@@ -30,6 +32,7 @@ lidarr.saldivar.io           302  auth.saldivar.io
 listen.saldivar.io           200
 maintainerr.saldivar.io      302  auth.saldivar.io
 opencode.saldivar.io         302  auth.saldivar.io
+pin.saldivar.io              200
 overseer.saldivar.io         307
 plex.saldivar.io             401
 prowlarr.saldivar.io         302  auth.saldivar.io

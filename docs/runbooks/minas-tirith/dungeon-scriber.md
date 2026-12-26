@@ -563,7 +563,8 @@ allowlist is ever widened:
 - `Host(dungeon.saldivar.io) && (PathPrefix(/v1/) || Path(/health))` is routed.
 - Any decoded path containing `..`, `//` or `%` is refused.
 - `!Path(/ready)` and `!PathPrefix(/internal)` are part of the rule as well.
-- Everything else on the host matches no router and gets Traefik's 404.
+- The front page has its own route (below). Everything else on the host matches no router
+  and gets Traefik's 404.
 
 `/` and the front page's own files are a second route on the same name, to a static
 server ([websites.md](websites.md)). The two rules are disjoint, so nothing of the API is
@@ -664,7 +665,7 @@ API does not roll, because its settings and Pod template are unchanged.
    logs (`kubectl -n dungeon-scriber logs deploy/api`), check that the request's client
    address is the phone's public address, not Traefik's Pod IP.
 4. Merge the baseline commit and rebuild **pelargir**. The external ingress monitor
-   (`minas-ingress-external`) now expects `404` for `GET /`, and `GET /health` to answer
+   (`minas-ingress-external`) now expects `200` for `GET /` (the front page), and `GET /health` to answer
    `{"status":"ok"}` while `public.enable` is set. It pages after three
    consecutive failures, about 15 minutes. If the baseline lands before DNS and the route
    are live, it pages, so keep this step last. If it lands in the same merge, finish steps

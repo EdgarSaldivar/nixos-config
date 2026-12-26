@@ -34,13 +34,33 @@ give a changed picture a new name.
 A new file at the top of a page (not in its folders) also needs a line in the page's route
 in `catalog.nix`, or it answers 404.
 
-## Take a page down
+## Deploy a change to the routes or the server
 
-Remove its route from `catalog.nix` and rebuild minas, then delete
-`/usr/local/etc/traefik/k8s-<route>.yml` by hand: activation reports undeclared route files
-and does not remove them. For PinStellation, dropping `pinWebsite` from the app's route in
-the same change gives `/` back to the page the app itself serves. Set
-`dungeon.saldivar.io` back to `404` in the ingress baseline.
+The usual order, with two things to watch. Build minas' system first, because the ingress
+monitor on pelargir expects the new answers as soon as pelargir is switched and pages after
+about 15 minutes. Then:
+
+1. switch pelargir;
+2. `sudo k3s kubectl -n websites rollout status deploy/websites` must succeed. Do not go on
+   without it: `pin.saldivar.io/` answers today and would become a 502;
+3. switch minas.
+
+## Go back
+
+- **A bad page:** point `current` at the earlier release (above).
+- **A bad deploy:** switch minas to its previous generation, then delete
+  `/usr/local/etc/traefik/k8s-pin-collector-website.yml` and
+  `/usr/local/etc/traefik/k8s-dungeon-scriber-website.yml`. Activation never removes a
+  route file it no longer declares, and until they are gone they compete with the app's own
+  route for `/`.
+
+## Take a page down for good
+
+Set `enabled = false` on its route in `catalog.nix`: that renders an empty route file, so
+nothing has to be deleted by hand. In the same change, for PinStellation take `pinWebsite`
+out of the app's route, which gives `/` back to the page the app itself serves. For Dungeon
+Scriber set `dungeon.saldivar.io` back to `404` in the ingress baseline. The baseline is
+built into pelargir's monitor, so rebuild **pelargir and minas**.
 
 ## Check
 
