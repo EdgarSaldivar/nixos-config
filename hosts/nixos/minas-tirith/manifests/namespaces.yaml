@@ -153,3 +153,13 @@ metadata:
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
+---
+# The two apps' public front pages, static files behind one nginx (websites.yaml).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: websites
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

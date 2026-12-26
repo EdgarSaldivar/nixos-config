@@ -29,7 +29,8 @@ one API replica and one model replica.
   `pin-collector-news-import-config` ConfigMap and mounts only the database URL and the reader's key (no
   Garage keys: the Pod parses outside XML), and requests 256Mi with a 512Mi limit.
 - ClusterIP Services only. The minas Traefik file provider owns `pin.saldivar.io`; admin is
-  `/admin` on the same origin.
+  `/admin` on the same origin. The front page at `/` is a static page from another workload
+  ([websites.md](websites.md)); every other path is the app.
 
 The device plugin advertises three time-slices for Plex, Jellyfin, and PinCollector. This
 only lets the scheduler account for all three; it does not increase VRAM, throughput, or

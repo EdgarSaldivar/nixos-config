@@ -262,6 +262,12 @@
     name = "minas-bigcapital.yaml";
     path = ../../minas-tirith/manifests/bigcapital.yaml;
   }
+  # The apps' public front pages. Frozen basename; sorts after minas-namespaces.yaml, which
+  # creates the `websites` namespace. It owns the cluster-scoped `websites` PersistentVolume.
+  {
+    name = "minas-websites.yaml";
+    path = ../../minas-tirith/manifests/websites.yaml;
+  }
   # This basename must remain distinct from k3s's packaged `traefik.yaml`. The
   # pinned ingress singleton declares one replica; any replacement or rollback is
   # gated because Recreate causes a full public-ingress outage.

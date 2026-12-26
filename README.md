@@ -98,7 +98,7 @@ for what is expected and `scripts/ha-drift.py` for checking that it still holds.
 
 ```sh
 nix fmt                          # nixfmt-rfc-style
-nix flake check                  # the 54 invariants — see below
+nix flake check                  # the 55 invariants — see below
 nh os switch                     # on a NixOS host
 nh darwin switch                 # on dol-amroth
 ```
@@ -111,7 +111,7 @@ work on this fleet at all.
 
 ## Checks
 
-`nix flake check` enforces 54 invariants, most encoding a mistake actually
+`nix flake check` enforces 55 invariants, most encoding a mistake actually
 made here. They live one per file in [`checks/`](checks/), and run natively on
 both `x86_64-linux` and `aarch64-darwin`.
 

@@ -1,0 +1,198 @@
+# The two apps' public front pages: PinStellation at https://pin.saldivar.io/ and
+# Dungeon Scriber at https://dungeon.saldivar.io/. One small nginx serves both, chosen by
+# the Host header; the routes (traefik-routes/catalog.nix) send it only `/` and the pages'
+# own files, so the apps' APIs on the same names are untouched.
+#
+# The files are NOT in this repository. They live on minas under /srv/websites/<site>/,
+# one folder per release and a `current` link, copied there from the `website/site`
+# folder of each app's own (private) repository. Updating a page is copying a folder and
+# moving the link: docs/runbooks/minas-tirith/websites.md. The volume is a `local`
+# PersistentVolume, so the namespace can stay at Pod Security "restricted", and it is
+# mounted read-only.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: websites
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  volumeMode: Filesystem
+  claimRef:
+    namespace: websites
+    name: files
+  local:
+    path: /srv/websites
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [minas-tirith]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: files
+  namespace: websites
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: websites
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Only Traefik may reach the server, and the server may reach nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: websites
+  namespace: websites
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app: traefik
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx
+  namespace: websites
+data:
+  # The browser asks again for a page or script each time (a cheap 304 when unchanged) and
+  # keeps pictures and fonts for an hour, so a new release shows up at once.
+  default.conf: |
+    # By name, not by content type: nginx has no content type left on a 304.
+    map $uri $site_cache {
+      default                             "no-cache";
+      ~*\.(webp|jpg|png|svg|woff2)$       "public, max-age=3600";
+    }
+    # A folder named without its slash must not send anybody to http://…:8080.
+    absolute_redirect off;
+    server_tokens off;
+    charset utf-8;
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript text/javascript application/json image/svg+xml;
+
+    # Everything the pages use is their own; inline styles place the drawn screens.
+    add_header Cache-Control $site_cache;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    add_header X-Content-Type-Options "nosniff";
+    add_header Referrer-Policy "strict-origin-when-cross-origin";
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()";
+
+    server {
+      listen 8080;
+      server_name pin.saldivar.io;
+      root /srv/websites/pinstellation/current;
+    }
+    server {
+      listen 8080;
+      server_name dungeon.saldivar.io;
+      root /srv/websites/dungeon-scriber/current;
+    }
+    # kubelet's probe, and no site at all for any other name.
+    server {
+      listen 8080 default_server;
+      server_name _;
+      access_log off;
+      location = /healthz { default_type text/plain; return 200 "ok\n"; }
+      location / { return 404; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: websites
+  namespace: websites
+  labels:
+    app: websites
+spec:
+  replicas: 1
+  # nginx reads its configuration once: change this number with the ConfigMap above.
+  selector:
+    matchLabels:
+      app: websites
+  template:
+    metadata:
+      labels:
+        app: websites
+      annotations:
+        saldivar.io/nginx-config: "1"
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: minas-tirith
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          # docker.io/nginxinc/nginx-unprivileged:stable-alpine, 2026-12-25
+          image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          imagePullPolicy: IfNotPresent
+          # Straight to nginx: the image's start-up scripts want to edit the configuration.
+          command: [nginx, -g, "daemon off;"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: http, containerPort: 8080 }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 3
+          volumeMounts:
+            - { name: files, mountPath: /srv/websites, readOnly: true }
+            - { name: nginx, mountPath: /etc/nginx/conf.d, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: files
+          persistentVolumeClaim: { claimName: files, readOnly: true }
+        - name: nginx
+          configMap: { name: nginx }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: websites
+  namespace: websites
+  labels:
+    app: websites
+spec:
+  selector:
+    app: websites
+  ports:
+    - { name: http, port: 8080, targetPort: http }

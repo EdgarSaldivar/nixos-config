@@ -230,7 +230,7 @@ in
         fi
       done
 
-      # Dungeon Scriber's baseline is a 404 for `/`, which Traefik answers by itself, so the
+      # Dungeon Scriber's `/` is a static page from another workload (websites), so the
       # probe below can match while the app's own route is broken. Ask the API one real
       # question too, over public DNS like every other observation here.
       ${lib.optionalString dungeonScriberRelease.public.enable ''
