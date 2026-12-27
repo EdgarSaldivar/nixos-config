@@ -60,6 +60,8 @@ pkgs.runCommand "minas-shell-fixtures"
     # snapshot rotation + the awk/sqlite parsers are extracted, so presence is enough
     grep -q '^prune() {' "$BACKUP_SCRIPT" \
       || { echo "prune() not found in the rendered backup program" >&2; exit 1; }
+    # the age rule is a promise in the app's privacy policy: pin the call, not only the function
+    require "$BACKUP_SCRIPT" 'prune_older_than pre-ds $((55 * 86400)) || retfail='
     require "$HEARTBEAT_SCRIPT" 'inmce'
     require "$HEARTBEAT_SCRIPT" '0x2000000000000000'
     require "$HEARTBEAT_SCRIPT" '0x100000000000'

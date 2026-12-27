@@ -1189,13 +1189,46 @@ prune() {
   done
   return $rc
 }
+# Snapshots taken by hand before a Dungeon Scriber release (`pre-ds-<commit>`) go
+# by AGE, not count: a week can bring several and a month none, and the app's
+# privacy policy says deleted data leaves the backups within 8 weeks. 55 days, so
+# the nightly run removes each one before its 56th day.
+#
+# Same shape as prune(): no pipeline into `zfs destroy`, and rc survives the loop.
+# `-p` prints the creation time as epoch seconds. Compared in the shell: this unit
+# has no awk on its PATH. An age that can't be read is a failure, not a skip, or a
+# snapshot could outlive the promise with nobody told.
+prune_older_than() {
+  prefix="$1"; max_age="$2"; now="${3:-$(date -u +%s)}"; rc=0
+  snaps=$(zfs list -H -p -o name,creation -t snapshot -s creation -r storage2/backup 2>/dev/null \
+          | grep "^storage2/backup@$prefix-" || true)
+  [ -z "$snaps" ] && return 0
+  while IFS=$'\t' read -r s made; do
+    case "$made" in
+      "" | *[!0-9]*)
+        echo "WARNING: no readable creation time for $s" >&2
+        rc=1
+        continue
+        ;;
+    esac
+    [ $((made + max_age)) -lt "$now" ] || continue
+    if zfs destroy "$s"; then
+      echo "pruned $s"
+    else
+      echo "WARNING: failed to destroy $s" >&2
+      rc=1
+    fi
+  done <<< "$snaps"
+  return $rc
+}
 # Retention failure must leave a trace the heartbeat can see. Printing to
 # the journal only means snapshots quietly accumulate until the pool fills —
 # local logs nobody reads are exactly the blind spot this file exists to
-# remove. The marker clears only when BOTH passes succeed.
+# remove. The marker clears only when EVERY pass succeeds.
 retfail=""
 prune daily 14 || retfail="daily"
 prune weekly 8 || retfail="$retfail weekly"
+prune_older_than pre-ds $((55 * 86400)) || retfail="$retfail pre-ds"
 if [ -n "$retfail" ]; then
   echo "snapshot retention failing:$retfail at $(date -u -Is)" \
     > /var/lib/backup-root-data.retention-failed
