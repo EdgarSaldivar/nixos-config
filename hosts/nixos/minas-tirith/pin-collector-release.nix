@@ -6,6 +6,24 @@
   # single bucket with zero objects, so the Job's bootstrap creates it. The stopped
   # Compose containers and their volumes are retained, not deleted.
   #
+  # Release 3bc054c2 (release 13, 2026-12-27; the owner's "yes do it all"): PinCollector #590 to #601 on top of
+  # d39de436. Using scan photos for training, adding photos to the catalog and sharing where pins were found each need a
+  # yes from the collector now; no answer counts as no, whatever the old switches said. Only the next iPhone build asks,
+  # so until it is out nobody can say yes and all three stop. Deleting an account also clears its ID and typed words
+  # from votes, reports and checks, and a photo removed from My Pins is deleted at once (retried every five minutes).
+  # Two audits' security and data fixes; whole boards need Plus, which everybody has while plus_beta_open is on. The
+  # privacy and terms pages are dated 27 December 2026. trainingPull = true: the export leaves out scans from people who
+  # weren't asked, so the training pull runs every night. No other setting, no ConfigMap or secret change. FOUR
+  # PRODUCTION MIGRATIONS: 20261226_photoask01 (from 20261213_usual01), 20261227_kept01, 20261227_sightask01,
+  # 20261227_removed01; no row lost, rehearsed on a copy of production. ⛔ Rollback is not image-only: the API's init
+  # check refuses d39de436's image on the new database, so `alembic downgrade 20261213_usual01` (with this image) comes
+  # first. It refuses once anybody has answered one of the questions; from then on, fix forward. It also deletes for good
+  # what only this release keeps: the nameless votes, reports and checks of accounts deleted since. Never let d39de436
+  # run on the new layout: once an account that reported something is deleted, its catalog pages answer 500. Revert
+  # trainingPull with the pins: d39de436's export doesn't leave anybody out. The model image is the live one plus one
+  # layer with the one changed file (art_verify/1/verify.py opens only JPEG, PNG and WebP); requirements unchanged, so
+  # nothing was rebuilt. Published by hand on nardol; both revision labels and the API's .build-sha verified.
+  #
   # Release d39de436 (release 12, 2026-12-24; the owner's "yes do it all"): PinCollector #489 to #589 on top of
   # d40abb98. Server side it is a cleanup with no change meant for anyone using it: the stores' in-memory twins are
   # retired (they served tests and local runs only; production is PostgreSQL), and app/storage/postgres.py and
@@ -419,6 +437,8 @@
   # switched on before its robots and terms check is written down (docs/runbooks/minas-tirith/pin-collector.md).
   # Rollback: the master switch, or set this back to false.
   newsImport = true;
+  # The nightly training pull: only with an image that leaves out scans nobody agreed to (20249fac on).
+  trainingPull = true;
   # Account mail (password reset codes): mounts Resend's key into the API and sends from
   # PinStellation <no-reply@pinstellation.com>, the domain verified in Resend. The key has Sending
   # access to pinstellation.com only. Needs resend_api_key in secrets/pin-collector.yaml first
@@ -484,9 +504,9 @@
   # the default) before outside testers join. While people flags are gated off in a park, usual times' lands stay
   # empty there too.
   peopleFlagsMinCollectors = 1;
-  gitRevision = "d39de43603468d6d3b3c40998300b5a16bfc5bfb";
-  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:0c4931ae07c35e1011b495a34c485a98110275d642b0b7e3f6acbd5cf3233aed";
-  apiImageRevision = "d39de43603468d6d3b3c40998300b5a16bfc5bfb";
-  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:9b6e473222a6cba66b620e7a5fabf4ec63f6aa88d3af8c5ad1818e32e7f03126";
-  modelImageRevision = "d39de43603468d6d3b3c40998300b5a16bfc5bfb";
+  gitRevision = "3bc054c2f2026183ac9df5734f26bc660d5fb0b9";
+  apiImage = "ghcr.io/edgarsaldivar/pin-collector-api@sha256:ee9ea4a53f928722bee3c31ecc8d7227a5c20c0b85a1ab043fbd87c8332a47a4";
+  apiImageRevision = "3bc054c2f2026183ac9df5734f26bc660d5fb0b9";
+  modelImage = "ghcr.io/edgarsaldivar/pin-collector-model-service@sha256:e4c9323f5c1161cceae4d56192d5178277849e95a7df41d871c989f770f8f0e8";
+  modelImageRevision = "3bc054c2f2026183ac9df5734f26bc660d5fb0b9";
 }
