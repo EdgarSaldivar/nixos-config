@@ -84,6 +84,9 @@ Feature gates, each optional and off when absent. Set one in the release that fi
 an image carrying the feature, never earlier: the config is useless or harmful to an older
 image.
 
+- `trainingPull = true` (PinCollector 20249fac and later) unsuspends the `training-pull` CronJob, every
+  night. ⛔ An older image must never run it: its export doesn't leave out the scans of people who were
+  never asked. So it belongs to the release that pins such an image, and leaves with it on a rollback.
 - `notificationSender = true` (PinCollector 9e894cd and later, Wave 3) unsuspends the
   `send-notifications` CronJob.
 - `collectorPages = true` (Wave 4, PinCollector PR #132) mounts `collector-link-key` into
@@ -274,6 +277,19 @@ image.
 
   A run killed mid-read leaves its sheet `reading`. The next run puts it back to wait, and if that
   read dies too the sheet is marked failed, which fails that run, and an admin can read it again.
+
+### The nightly training pull
+
+CronJob `training-pull` runs every night at 10:17 UTC once a release sets `trainingPull = true`. It also takes deleted
+accounts' scans out of the training archive on minas, so it must not stop quietly: pelargir asks once a day
+whether a pull has succeeded in the last 48 hours (`pincollector-training-watch.nix`) and otherwise sends one
+message a day through the ingress monitor's Healthchecks check, which turns itself up again within minutes.
+That message is not an outage. What each of the pull's own messages means: PinCollector
+`docs/runbooks/training-feedback-loop.md`. The watch waits while the ingress monitor is counting failures,
+so it never covers up an outage, and it also reports when it can't tell.
+
+- By hand: `sudo k3s kubectl -n pin-collector create job --from=cronjob/training-pull training-pull-<stamp>`
+- What the watch thinks: `journalctl -u pincollector-training-watch` on pelargir
 
 ### The stardust conversion
 

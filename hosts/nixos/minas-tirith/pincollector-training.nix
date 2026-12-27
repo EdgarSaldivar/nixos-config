@@ -1,7 +1,7 @@
 # minas-tirith — the PinCollector training archive, prepared for its pull.
 #
-# The pull itself is containerized: a hand-started Job in the pin-collector namespace
-# (manifests/pin-collector.yaml.in, CronJob `training-pull`) running
+# The pull itself is containerized: CronJob `training-pull` in the pin-collector namespace
+# (manifests/pin-collector.yaml.in), every night, running
 # `python -m app.maintenance.training_pull` in the API image. It reaches
 # /storage2/pincollector/training/feedback through a static local PersistentVolume.
 #

@@ -93,6 +93,9 @@ if
       suggestDetailsKeys = false;
     }
   )
+  # The nightly training pull: a boolean.
+  || !accepts (valid // { trainingPull = true; })
+  || accepts (valid // { trainingPull = "yes"; })
   # The news import: a boolean, and only with the release that declares the reader's key.
   || !accepts (
     valid
