@@ -1157,7 +1157,8 @@ if [ "$(date -u +%u)" = "7" ]; then
   zfs snapshot "storage2/backup@weekly-$ts"
 fi
 
-# Rotate: keep 14 daily + 8 weekly. Written without `head -n -N` and
+# Rotate: keep 14 daily + 7 weekly (not 8: the eighth would be 56 days old by the next
+# Sunday, and the 8-week promise below covers it too). Written without `head -n -N` and
 # without a pipeline into `zfs destroy`, because under `set -o pipefail` a
 # short read closing the pipe would fail the whole unit and mark a
 # successful backup as failed.
@@ -1172,8 +1173,10 @@ fi
 # housekeeping problem. Old snapshots simply accumulate until it is fixed.
 prune() {
   prefix="$1"; keep="$2"; rc=0
-  snaps=$(zfs list -H -o name -t snapshot -s creation -r storage2/backup 2>/dev/null \
-          | grep "@$prefix-" || true)
+  # A list that fails is a failure: read as "no snapshots" it would delete nothing and
+  # clear the marker that says so.
+  listed=$(zfs list -H -o name -t snapshot -s creation -r storage2/backup) || return 1
+  snaps=$(printf '%s\n' "$listed" | grep "@$prefix-" || true)
   [ -z "$snaps" ] && return 0
   total=$(printf '%s\n' "$snaps" | grep -c . || true)
   [ "$total" -gt "$keep" ] || return 0
@@ -1189,13 +1192,46 @@ prune() {
   done
   return $rc
 }
+# Snapshots taken by hand before a Dungeon Scriber release (`pre-ds-<commit>`) go
+# by AGE, not count: a week can bring several and a month none, and the app's
+# privacy policy says deleted data leaves the backups within 8 weeks (56 days). 50
+# days, so a few nights that fail or start late can't take one past that.
+#
+# Same shape as prune(): no pipeline into `zfs destroy`, and rc survives the loop.
+# `-p` prints the creation time as epoch seconds. Compared in the shell: this unit
+# has no awk on its PATH. An age that can't be read is a failure, not a skip, or a
+# snapshot could outlive the promise with nobody told.
+prune_older_than() {
+  prefix="$1"; max_age="$2"; now="${3:-$(date -u +%s)}"; rc=0
+  listed=$(zfs list -H -p -o name,creation -t snapshot -s creation -r storage2/backup) || return 1
+  snaps=$(printf '%s\n' "$listed" | grep "^storage2/backup@$prefix-" || true)
+  [ -z "$snaps" ] && return 0
+  while IFS=$'\t' read -r s made; do
+    case "$made" in
+      "" | *[!0-9]*)
+        echo "WARNING: no readable creation time for $s" >&2
+        rc=1
+        continue
+        ;;
+    esac
+    [ $((made + max_age)) -lt "$now" ] || continue
+    if zfs destroy "$s"; then
+      echo "pruned $s"
+    else
+      echo "WARNING: failed to destroy $s" >&2
+      rc=1
+    fi
+  done <<< "$snaps"
+  return $rc
+}
 # Retention failure must leave a trace the heartbeat can see. Printing to
 # the journal only means snapshots quietly accumulate until the pool fills —
 # local logs nobody reads are exactly the blind spot this file exists to
-# remove. The marker clears only when BOTH passes succeed.
+# remove. The marker clears only when EVERY pass succeeds.
 retfail=""
 prune daily 14 || retfail="daily"
-prune weekly 8 || retfail="$retfail weekly"
+prune weekly 7 || retfail="$retfail weekly"
+prune_older_than pre-ds $((50 * 86400)) || retfail="$retfail pre-ds"
 if [ -n "$retfail" ]; then
   echo "snapshot retention failing:$retfail at $(date -u -Is)" \
     > /var/lib/backup-root-data.retention-failed

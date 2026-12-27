@@ -457,8 +457,10 @@ The run keeps the database and the blobs at one consistent point. Order matters:
 
 So every blob a night's dump references is in that night's snapshot, provided the
 application's GC grace period is longer than the backup unit runs (6 hours at most). The
-nightly `storage2/backup` snapshots (14 daily, 8 weekly) hold each pair. Purged content
-therefore leaves the backups only when those snapshots age out.
+nightly `storage2/backup` snapshots (14 daily, 7 weekly) hold each pair, and so does each
+snapshot taken by hand before a release (`pre-ds-<commit>`), which the nightly run removes
+once it is 50 days old. Purged content therefore leaves the backups only when those
+snapshots age out. The app's privacy policy says 8 weeks.
 
 Once `dungeon-scriber.expected` exists, any of these marks the backup degraded:
 

@@ -121,6 +121,112 @@ EOF
   [ "$(wc -l < "$TESTDIR/destroyed" | tr -d ' ')" -eq 6 ]
 }
 
+# Fixture: "a pre-release snapshot goes when it is older than 50 days, whatever the count".
+#
+# Lines are what `zfs list -H -p -o name,creation` prints: name, tab, epoch seconds.
+# `now` is passed in, so a boundary case can't depend on the second the test runs.
+NOW=1800000000
+DAY=86400
+# Answers only the exact question the program should ask: another dataset, a readable date
+# instead of seconds, or anything but snapshots gets nothing, and the test fails.
+fake_zfs_ages() {
+  cat > "$TESTDIR/bin/zfs" <<EOF
+#!/bin/sh
+if [ "\$*" = "list -H -p -o name,creation -t snapshot -s creation -r storage2/backup" ]; then
+  cat "$TESTDIR/snapshots"; exit 0
+fi
+if [ "\$1" = "destroy" ] && [ "\$#" -eq 2 ]; then echo "\$2" >> "$TESTDIR/destroyed"; exit 0; fi
+exit 2
+EOF
+  chmod +x "$TESTDIR/bin/zfs"
+}
+snapshot_aged() { printf 'storage2/backup@%s\t%s\n' "$1" "$((NOW - $2))"; }
+
+@test "prune_older_than destroys exactly the pre-release snapshots past the age, and keeps the rest" {
+  {
+    snapshot_aged pre-ds-aaaa1111 $((60 * DAY))
+    snapshot_aged pre-ds-bbbb2222-retry $((50 * DAY + 1))
+    snapshot_aged pre-ds-cccc3333 $((50 * DAY))
+    snapshot_aged pre-ds-dddd4444 $((3 * DAY))
+  } > "$TESTDIR/snapshots"
+  fake_zfs_ages
+  load_function prune_older_than
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -eq 0 ]
+  printf 'storage2/backup@%s\n' pre-ds-aaaa1111 pre-ds-bbbb2222-retry > "$TESTDIR/want"
+  diff "$TESTDIR/want" "$TESTDIR/destroyed"
+}
+
+@test "prune_older_than never touches daily, weekly or other datasets" {
+  {
+    snapshot_aged daily-20260101-080000 $((300 * DAY))
+    snapshot_aged weekly-20260101-080000 $((300 * DAY))
+    snapshot_aged by-hand-pre-ds-aaaa1111 $((300 * DAY))
+    snapshot_aged pre-dsaaaa1111 $((300 * DAY))
+    printf 'storage2/backup/child@pre-ds-aaaa1111\t%s\n' "$((NOW - 300 * DAY))"
+  } > "$TESTDIR/snapshots"
+  fake_zfs_ages
+  load_function prune_older_than
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -eq 0 ]
+  [ ! -f "$TESTDIR/destroyed" ]
+}
+
+@test "prune_older_than reports an unreadable age, keeps that snapshot and still prunes the others" {
+  {
+    printf 'storage2/backup@pre-ds-aaaa1111\t-\n'
+    snapshot_aged pre-ds-bbbb2222 $((60 * DAY))
+  } > "$TESTDIR/snapshots"
+  fake_zfs_ages
+  load_function prune_older_than
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$TESTDIR/destroyed")" = "storage2/backup@pre-ds-bbbb2222" ]
+}
+
+@test "prune_older_than destroys nothing when none is old enough or there are none" {
+  snapshot_aged pre-ds-aaaa1111 $((49 * DAY)) > "$TESTDIR/snapshots"
+  fake_zfs_ages
+  load_function prune_older_than
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -eq 0 ]
+  : > "$TESTDIR/snapshots"
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -eq 0 ]
+  [ ! -f "$TESTDIR/destroyed" ]
+}
+
+@test "prune_older_than returns non-zero when an EARLY destroy fails, and still prunes the rest" {
+  for i in 70 69 68; do snapshot_aged "pre-ds-$i" $((i * DAY)); done > "$TESTDIR/snapshots"
+  cat > "$TESTDIR/bin/zfs" <<EOF
+#!/bin/sh
+if [ "\$1" = "list" ]; then cat "$TESTDIR/snapshots"; exit 0; fi
+if [ "\$1" = "destroy" ]; then
+  echo "\$2" >> "$TESTDIR/destroyed"
+  [ "\$(wc -l < "$TESTDIR/destroyed" | tr -d ' ')" -eq 1 ] && exit 1
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$TESTDIR/bin/zfs"
+  load_function prune_older_than
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -ne 0 ]
+  [ "$(wc -l < "$TESTDIR/destroyed" | tr -d ' ')" -eq 3 ]
+}
+
+@test "a snapshot list that fails is a retention failure for both rules, not an empty list" {
+  printf '#!/bin/sh\n[ "$1" = "list" ] && exit 1\necho "$2" >> "%s"\n' "$TESTDIR/destroyed" > "$TESTDIR/bin/zfs"
+  chmod +x "$TESTDIR/bin/zfs"
+  load_function prune
+  load_function prune_older_than
+  run prune daily 14
+  [ "$status" -ne 0 ]
+  run prune_older_than pre-ds $((50 * DAY)) "$NOW"
+  [ "$status" -ne 0 ]
+  [ ! -f "$TESTDIR/destroyed" ]
+}
+
 # ── dump promotion ───────────────────────────────────────────────────────────
 # Fixture: "empty-but-exit-0 dump must NOT overwrite a good one".
 #
