@@ -1157,7 +1157,8 @@ if [ "$(date -u +%u)" = "7" ]; then
   zfs snapshot "storage2/backup@weekly-$ts"
 fi
 
-# Rotate: keep 14 daily + 8 weekly. Written without `head -n -N` and
+# Rotate: keep 14 daily + 7 weekly (not 8: the eighth would be 56 days old by the next
+# Sunday, and the 8-week promise below covers it too). Written without `head -n -N` and
 # without a pipeline into `zfs destroy`, because under `set -o pipefail` a
 # short read closing the pipe would fail the whole unit and mark a
 # successful backup as failed.
@@ -1229,7 +1230,7 @@ prune_older_than() {
 # remove. The marker clears only when EVERY pass succeeds.
 retfail=""
 prune daily 14 || retfail="daily"
-prune weekly 8 || retfail="$retfail weekly"
+prune weekly 7 || retfail="$retfail weekly"
 prune_older_than pre-ds $((50 * 86400)) || retfail="$retfail pre-ds"
 if [ -n "$retfail" ]; then
   echo "snapshot retention failing:$retfail at $(date -u -Is)" \

@@ -61,6 +61,9 @@ pkgs.runCommand "minas-shell-fixtures"
     grep -q '^prune() {' "$BACKUP_SCRIPT" \
       || { echo "prune() not found in the rendered backup program" >&2; exit 1; }
     # the age rule is a promise in the app's privacy policy: pin the call, not only the function
+    # (the weekly count is part of it: an eighth would reach 56 days)
+    grep -qE '^prune weekly 7 ' "$BACKUP_SCRIPT" \
+      || { echo "more or fewer than 7 weekly snapshots are kept" >&2; exit 1; }
     # (at the start of a line, so not commented out) and its place, before the marker is written
     call=$(grep -nF -e 'prune_older_than pre-ds $((50 * 86400)) || retfail="$retfail pre-ds"' "$BACKUP_SCRIPT" \
       | grep -E '^[0-9]+:prune_older_than ' | cut -d: -f1)
