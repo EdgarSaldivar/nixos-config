@@ -275,6 +275,18 @@ image.
   A run killed mid-read leaves its sheet `reading`. The next run puts it back to wait, and if that
   read dies too the sheet is marked failed, which fails that run, and an admin can read it again.
 
+### The nightly training pull
+
+CronJob `training-pull` runs every night at 10:17 UTC while the release is enabled. It also takes deleted
+accounts' scans out of the training archive on minas, so it must not stop quietly: pelargir asks once a day
+whether a pull has succeeded in the last 48 hours (`pincollector-training-watch.nix`) and otherwise sends one
+message a day through the ingress monitor's Healthchecks check, which turns itself up again within minutes.
+That message is not an outage. What each of the pull's own messages means: PinCollector
+`docs/runbooks/training-feedback-loop.md`.
+
+- By hand: `sudo k3s kubectl -n pin-collector create job --from=cronjob/training-pull training-pull-<stamp>`
+- What the watch thinks: `journalctl -u pincollector-training-watch` on pelargir
+
 ### The stardust conversion
 
 `stardustConversion = "dry-run"`, `"apply"` or `"refresh"` appends a one-shot Job,
