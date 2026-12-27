@@ -70,7 +70,7 @@ in
         for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
           failures="$(cat "$INGRESS_FAILURES_FILE" 2>/dev/null || echo 0)"
           if [ "$failures" = 0 ]; then
-            curl -fsS -m 20 --data-raw "$1 This is not an outage." "$url/fail" >/dev/null \
+            curl -fsS -m 20 --data-raw "$1" "$url/fail" >/dev/null \
               || say err "the message did not reach Healthchecks; nobody was told"
             exit 1
           fi
@@ -128,7 +128,7 @@ in
         say info "ok: last success $succeeded, ''${hours}h counted"
         exit 0
       fi
-      report "PinCollector's nightly training pull has not succeeded for ''${hours}h (last success: $succeeded). Look at the Jobs of CronJob training-pull in namespace pin-collector."
+      report "PinCollector's nightly training pull has not succeeded for ''${hours}h (last success: $succeeded). This is not an outage. Look at the Jobs of CronJob training-pull in namespace pin-collector."
     '';
   };
 
