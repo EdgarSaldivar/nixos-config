@@ -2,7 +2,10 @@
 
 `https://pin.saldivar.io/` (PinStellation) and `https://dungeon.saldivar.io/` (Dungeon
 Scriber) are static pages served by one nginx on minas: `manifests/websites.yaml`,
-namespace `websites`. The routes are `pin-collector-website` and
+namespace `websites`. The public addresses are `https://pinstellation.com/` and
+`https://dungeonscriber.app/`, which Cloudflare Pages serves (projects `pinstellation` and
+`dungeonscriber`, uploaded by hand; the steps are in each app's `website/README.md`). The
+pages here name those as the real ones, so change both together. The routes are `pin-collector-website` and
 `dungeon-scriber-website` in `traefik-routes/catalog.nix`.
 
 - Only `/` and the pages' own files are routed to it. Everything else on those names goes
@@ -30,6 +33,10 @@ COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -C website/site -czf - . |
 To go back, point `current` at the earlier folder with the same `ln -sfn`. Browsers ask
 again for the page and its scripts every time and keep pictures and fonts for an hour, so
 give a changed picture a new name.
+
+`pinstellation.com` also has two Cloudflare redirect rules: `www` goes to the bare name, and
+every path that is not one of the page's own files goes to the same path on
+`pin.saldivar.io`. A new top-level file or folder must be added to that second rule.
 
 A new file at the top of a page (not in its folders) also needs a line in the page's route
 in `catalog.nix`, or it answers 404.
