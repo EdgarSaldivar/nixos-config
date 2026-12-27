@@ -180,6 +180,10 @@ in
     assert lib.assertMsg (
       !(release.newsImport or false) || (release.suggestDetailsKeys or false)
     ) "PinCollector newsImport needs suggestDetailsKeys, which provides the reader's key";
+    # The nightly training pull (the runbook's trainingPull: only for an image that leaves out unasked scans).
+    assert lib.assertMsg (builtins.isBool (
+      release.trainingPull or false
+    )) "PinCollector trainingPull must be a boolean";
     # The one-time stardust conversion Job (docs/runbooks/minas-tirith/pin-collector.md).
     assert lib.assertMsg (builtins.elem (release.stardustConversion or null) [
       null

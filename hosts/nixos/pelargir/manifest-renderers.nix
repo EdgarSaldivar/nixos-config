@@ -174,8 +174,13 @@ let
     # Nothing to back up until the release is enabled (PostgreSQL and Garage run then).
     backupSuspended = if pinCollectorRelease.enabled then "false" else "true";
 
-    # The nightly training pull reads the database and Garage, so it runs only while the release does.
-    trainingPullSuspended = if pinCollectorRelease.enabled then "false" else "true";
+    # The nightly training pull: only an image from PinCollector 20249fac on leaves out scans whose
+    # collector was never asked, so a release says so (trainingPull), and reverting its pin stops the pull.
+    trainingPullSuspended =
+      if pinCollectorRelease.enabled && (pinCollectorRelease.trainingPull or false) then
+        "false"
+      else
+        "true";
     # Wave 3's push sender (`python -m app.maintenance.send_notifications`) exists only in
     # images from PinCollector 9e894cd on; an older image would fail every run. The
     # release that first pins such an image sets notificationSender = true.

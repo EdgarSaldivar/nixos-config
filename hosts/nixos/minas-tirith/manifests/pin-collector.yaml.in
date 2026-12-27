@@ -494,8 +494,8 @@ spec:
               - { key: garage-app-secret, path: garage-app-secret, mode: 0440 }
               @collectorLinkKeyItem@
 ---
-# Training-data pull, every night (owner, 2026-12-27: what somebody deletes or takes back leaves the
-# training archive within a day or two, without anybody having to remember it). By hand:
+# Training-data pull, every night (owner, 2026-12-27: a deleted account's scans leave the training
+# archive within a day or two, without anybody having to remember it). By hand:
 #   kubectl -n pin-collector create job --from=cronjob/training-pull training-pull-<stamp>
 # A failed night catches up by itself: the next pull starts from the same checkpoint. pelargir reports it
 # once no pull has succeeded for 48 hours (hosts/nixos/pelargir/pincollector-training-watch.nix).
@@ -565,6 +565,7 @@ metadata:
   annotations:
     pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
 spec:
+  # Suspended until the release pins an image whose export leaves out scans nobody agreed to (trainingPull).
   suspend: @trainingPullSuspended@
   schedule: "17 10 * * *"
   timeZone: Etc/UTC
