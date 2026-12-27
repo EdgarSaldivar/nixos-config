@@ -61,7 +61,12 @@ pkgs.runCommand "minas-shell-fixtures"
     grep -q '^prune() {' "$BACKUP_SCRIPT" \
       || { echo "prune() not found in the rendered backup program" >&2; exit 1; }
     # the age rule is a promise in the app's privacy policy: pin the call, not only the function
-    require "$BACKUP_SCRIPT" 'prune_older_than pre-ds $((55 * 86400)) || retfail='
+    # (at the start of a line, so not commented out) and its place, before the marker is written
+    call=$(grep -nF -e 'prune_older_than pre-ds $((50 * 86400)) || retfail="$retfail pre-ds"' "$BACKUP_SCRIPT" \
+      | grep -E '^[0-9]+:prune_older_than ' | cut -d: -f1)
+    marker=$(grep -nF -e 'if [ -n "$retfail" ]; then' "$BACKUP_SCRIPT" | cut -d: -f1)
+    [ -n "$call" ] && [ -n "$marker" ] && [ "$call" -lt "$marker" ] \
+      || { echo "the pre-release snapshots are not pruned by age before the retention marker" >&2; exit 1; }
     require "$HEARTBEAT_SCRIPT" 'inmce'
     require "$HEARTBEAT_SCRIPT" '0x2000000000000000'
     require "$HEARTBEAT_SCRIPT" '0x100000000000'

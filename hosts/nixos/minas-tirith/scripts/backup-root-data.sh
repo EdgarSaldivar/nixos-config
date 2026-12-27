@@ -1172,8 +1172,10 @@ fi
 # housekeeping problem. Old snapshots simply accumulate until it is fixed.
 prune() {
   prefix="$1"; keep="$2"; rc=0
-  snaps=$(zfs list -H -o name -t snapshot -s creation -r storage2/backup 2>/dev/null \
-          | grep "@$prefix-" || true)
+  # A list that fails is a failure: read as "no snapshots" it would delete nothing and
+  # clear the marker that says so.
+  listed=$(zfs list -H -o name -t snapshot -s creation -r storage2/backup) || return 1
+  snaps=$(printf '%s\n' "$listed" | grep "@$prefix-" || true)
   [ -z "$snaps" ] && return 0
   total=$(printf '%s\n' "$snaps" | grep -c . || true)
   [ "$total" -gt "$keep" ] || return 0
@@ -1191,8 +1193,8 @@ prune() {
 }
 # Snapshots taken by hand before a Dungeon Scriber release (`pre-ds-<commit>`) go
 # by AGE, not count: a week can bring several and a month none, and the app's
-# privacy policy says deleted data leaves the backups within 8 weeks. 55 days, so
-# the nightly run removes each one before its 56th day.
+# privacy policy says deleted data leaves the backups within 8 weeks (56 days). 50
+# days, so a few nights that fail or start late can't take one past that.
 #
 # Same shape as prune(): no pipeline into `zfs destroy`, and rc survives the loop.
 # `-p` prints the creation time as epoch seconds. Compared in the shell: this unit
@@ -1200,8 +1202,8 @@ prune() {
 # snapshot could outlive the promise with nobody told.
 prune_older_than() {
   prefix="$1"; max_age="$2"; now="${3:-$(date -u +%s)}"; rc=0
-  snaps=$(zfs list -H -p -o name,creation -t snapshot -s creation -r storage2/backup 2>/dev/null \
-          | grep "^storage2/backup@$prefix-" || true)
+  listed=$(zfs list -H -p -o name,creation -t snapshot -s creation -r storage2/backup) || return 1
+  snaps=$(printf '%s\n' "$listed" | grep "^storage2/backup@$prefix-" || true)
   [ -z "$snaps" ] && return 0
   while IFS=$'\t' read -r s made; do
     case "$made" in
@@ -1228,7 +1230,7 @@ prune_older_than() {
 retfail=""
 prune daily 14 || retfail="daily"
 prune weekly 8 || retfail="$retfail weekly"
-prune_older_than pre-ds $((55 * 86400)) || retfail="$retfail pre-ds"
+prune_older_than pre-ds $((50 * 86400)) || retfail="$retfail pre-ds"
 if [ -n "$retfail" ]; then
   echo "snapshot retention failing:$retfail at $(date -u -Is)" \
     > /var/lib/backup-root-data.retention-failed
