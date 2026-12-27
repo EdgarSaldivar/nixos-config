@@ -7,20 +7,22 @@
   # Compose containers and their volumes are retained, not deleted.
   #
   # Release 3bc054c2 (release 13, 2026-12-27; the owner's "yes do it all"): PinCollector #590 to #601 on top of
-  # d39de436. The app now asks before it uses scan photos for training, adds photos to the catalog or shares where pins
-  # were found; until somebody answers, the server counts it as no, whatever the old switches said. Deleting an account
-  # also clears its ID and typed words from votes, reports and checks, and a photo removed from My Pins is deleted at
-  # once (retried every five minutes). Two audits' security and data fixes; whole boards need Plus, which everybody has
-  # while plus_beta_open is on. The privacy and terms pages are dated 27 December 2026. trainingPull = true: the export
-  # leaves out scans from people who weren't asked, so the training pull runs every night. No other setting, no
-  # ConfigMap or secret change. FOUR PRODUCTION MIGRATIONS: 20261226_photoask01 (from 20261213_usual01), 20261227_kept01,
-  # 20261227_sightask01, 20261227_removed01; two new tables, no row lost, rehearsed on a copy of production, and
-  # d39de436 answers the same on the new layout. ⛔ Rollback is not image-only: the API's init check refuses d39de436's
-  # image on the new database, so `alembic downgrade 20261213_usual01` (with this image) comes first. It refuses once
-  # anybody has answered one of the questions; from then on, fix forward. Revert trainingPull with the pins: d39de436's
-  # export doesn't leave anybody out. The model image is the live one plus one layer with the one changed file
-  # (art_verify/1/verify.py opens only JPEG, PNG and WebP); requirements unchanged, so nothing was rebuilt. Published by
-  # hand on nardol; both revision labels and the API's .build-sha verified.
+  # d39de436. Using scan photos for training, adding photos to the catalog and sharing where pins were found each need a
+  # yes from the collector now; no answer counts as no, whatever the old switches said. Only the next iPhone build asks,
+  # so until it is out nobody can say yes and all three stop. Deleting an account also clears its ID and typed words
+  # from votes, reports and checks, and a photo removed from My Pins is deleted at once (retried every five minutes).
+  # Two audits' security and data fixes; whole boards need Plus, which everybody has while plus_beta_open is on. The
+  # privacy and terms pages are dated 27 December 2026. trainingPull = true: the export leaves out scans from people who
+  # weren't asked, so the training pull runs every night. No other setting, no ConfigMap or secret change. FOUR
+  # PRODUCTION MIGRATIONS: 20261226_photoask01 (from 20261213_usual01), 20261227_kept01, 20261227_sightask01,
+  # 20261227_removed01; no row lost, rehearsed on a copy of production. ⛔ Rollback is not image-only: the API's init
+  # check refuses d39de436's image on the new database, so `alembic downgrade 20261213_usual01` (with this image) comes
+  # first. It refuses once anybody has answered one of the questions; from then on, fix forward. It also deletes for good
+  # what only this release keeps: the nameless votes, reports and checks of accounts deleted since. Never let d39de436
+  # run on the new layout: once an account that reported something is deleted, its catalog pages answer 500. Revert
+  # trainingPull with the pins: d39de436's export doesn't leave anybody out. The model image is the live one plus one
+  # layer with the one changed file (art_verify/1/verify.py opens only JPEG, PNG and WebP); requirements unchanged, so
+  # nothing was rebuilt. Published by hand on nardol; both revision labels and the API's .build-sha verified.
   #
   # Release d39de436 (release 12, 2026-12-24; the owner's "yes do it all"): PinCollector #489 to #589 on top of
   # d40abb98. Server side it is a cleanup with no change meant for anyone using it: the stores' in-memory twins are
