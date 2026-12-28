@@ -122,15 +122,117 @@ data:
             try: client.disconnect()
             except Exception: pass
             reactor.stop()
-    reactor.callWhenRunning(main)
-    reactor.run()
-    raise SystemExit(rc)
+    if __name__ == '__main__':
+        reactor.callWhenRunning(main)
+        reactor.run()
+        raise SystemExit(rc)
+  containment.py: |
+    import logging
+    from setport import auth, client, reactor, inlineCallbacks
+
+    # Exact public endpoints, published at https://opentrackr.org/ and
+    # https://torrent.eu.org/. Unknown URLs (including passkeys) fail closed.
+    PUBLIC_TRACKERS = frozenset({
+        'udp://tracker.opentrackr.org:1337/announce',
+        'udp://tracker.torrent.eu.org:451',
+        'udp://tracker.torrent.eu.org:451/announce',
+    })
+    KEYS = ['label', 'state', 'is_finished', 'is_seed', 'progress',
+            'total_remaining', 'num_files', 'private', 'trackers']
+
+    def eligible(status):
+        if not isinstance(status, dict):
+            return False
+        trackers = status.get('trackers')
+        progress = status.get('progress')
+        remaining = status.get('total_remaining')
+        count = status.get('num_files')
+        # Deluge 2.2 has no has_metadata status key. num_files is zero until
+        # metadata arrives; private=False alone also describes unknown magnets.
+        return (
+            status.get('label') in ('tv-sonarr', 'radarr')
+            and status.get('state') in ('Downloading', 'Queued')
+            and status.get('is_finished') is False
+            and status.get('is_seed') is False
+            and type(progress) in (int, float) and 0 <= progress < 100
+            and type(remaining) is int and remaining > 0
+            and type(count) is int and count > 0
+            and status.get('private') is False
+            and isinstance(trackers, (list, tuple)) and bool(trackers)
+            and all(isinstance(t, dict) and isinstance(t.get('url'), str)
+                    and t['url'] in PUBLIC_TRACKERS for t in trackers)
+        )
+
+    def executable_only(status):
+        files = status.get('files')
+        return (
+            isinstance(files, (list, tuple)) and bool(files)
+            and len(files) == status['num_files']
+            and all(isinstance(f, dict) and isinstance(f.get('path'), str)
+                    and len(f['path'].rsplit('/', 1)[-1]) > 4
+                    and f['path'].lower().endswith('.exe') for f in files)
+        )
+
+    @inlineCallbacks
+    def contain(core):
+        # No file lists for completed torrents, nor for other ineligible rows.
+        statuses = yield core.get_torrents_status({}, KEYS)
+        for torrent_id, status in statuses.items():
+            if not eligible(status):
+                continue
+            status = yield core.get_torrent_status(torrent_id, KEYS + ['files'])
+            if not eligible(status) or not executable_only(status):
+                continue
+            # Recheck completion, label and privacy immediately before mutation.
+            current = yield core.get_torrent_status(torrent_id, KEYS)
+            if eligible(current) and current['num_files'] == status['num_files']:
+                yield core.pause_torrent(torrent_id)
+
+    rc = 1
+    @inlineCallbacks
+    def main():
+        global rc
+        try:
+            u, pw = auth()
+            yield client.connect('127.0.0.1', 58846, u, pw)
+            yield contain(client.core)
+            rc = 0
+        except Exception:
+            pass  # The shell reports a static failure; never log RPC data/URLs.
+        finally:
+            try: client.disconnect()
+            except Exception: pass
+            reactor.stop()
+
+    if __name__ == '__main__':
+        # Deluge's RPC error logger can include remote exception text.
+        logging.disable(logging.CRITICAL)
+        reactor.callWhenRunning(main)
+        reactor.run()
+        raise SystemExit(rc)
   portsync.sh: |
     #!/bin/sh
     set -u
     PORTFILE=/shared/forwarded_port
     MARKER=/shared/.deluge-listen-endpoint
     log() { echo "[portsync] $*"; }
+
+    # Independent cadence: unchanged/missing VPN endpoints never gate containment.
+    # Bound each pass and retry failures without delaying port synchronization.
+    (
+      child=
+      trap '[ -z "$child" ] || kill "$child" 2>/dev/null; exit' TERM INT
+      while :; do
+        timeout -k 5s 60s python3 /scripts/containment.py >/dev/null 2>&1 &
+        child=$!
+        wait "$child" || log "containment pass failed; retrying (details redacted)"
+        sleep 120 &
+        child=$!
+        wait "$child"
+      done
+    ) &
+    containment_pid=$!
+    trap 'kill "$containment_pid" 2>/dev/null; wait "$containment_pid"; exit' TERM INT EXIT
 
     while :; do
       port=$(cat "$PORTFILE" 2>/dev/null | tr -d ' \n\r')
