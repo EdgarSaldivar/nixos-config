@@ -49,6 +49,7 @@ let
     toolCallParser = null; # null: the module's toolCallParser
     # NInfer-all uses the CUDA 13.4 image and a checkpoint relative to ggufRoot.
     ninferFile = null;
+    modelId = null; # nInfer's API model ID
     # All engines.
     maxModelLen = null;
     extraArgs = [ ];
@@ -143,18 +144,43 @@ in
     "muse-glimmer-1.5-30b-uncensored" = {
       engine = "ninfer";
       label = "Muse-Glimmer 1.5 30B (uncensored)";
-      summary = "NVFP4 vision, one request, 131k context.";
+      summary = "NVFP4 vision, four requests, 262k context.";
       ninferFile = "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer";
       image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
-      maxModelLen = 131072;
+      modelId = "muse-glimmer-1.5";
+      maxModelLen = 262144;
       kvType = "sk4v4";
       extraArgs = [
         "--nvfp4-w4a8-int"
         "--vision"
         "--vision-residency"
         "overlay"
-        "--default-max-tokens"
-        "16384"
+        "--kv-capacity"
+        "auto"
+        "--max-concurrency"
+        "4"
+      ];
+    };
+
+    "qwen4-35b-a3b" = {
+      engine = "ninfer";
+      label = "Qwen4 35B A3B";
+      summary = "Text-only Qwen4 35B A3B with MTP speculative decoding and 262k context.";
+      ninferFile = "Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer";
+      image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
+      modelId = "qwen4-35b-a3b";
+      maxModelLen = 262144;
+      kvType = "int8";
+      extraArgs = [
+        "--ngram-table"
+        "/models/Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer"
+        "--ngram-residency"
+        "ram"
+        "--spec"
+        "mtp"
+        "--draft-tokens"
+        "3"
+        "--lm-head-draft"
         "--max-concurrency"
         "1"
       ];

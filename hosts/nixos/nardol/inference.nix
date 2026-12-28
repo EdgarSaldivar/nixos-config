@@ -236,7 +236,7 @@ let
         "serve"
         "/models/${p.ninferFile}"
         "--model-id"
-        "default"
+        p.modelId
         "--max-context"
         (toString p.maxModelLen)
         "--kv-dtype"
@@ -245,6 +245,8 @@ let
         "0.0.0.0"
         "--port"
         "8080"
+        "--default-max-tokens"
+        "16384"
       ]
       ++ p.extraArgs;
 

@@ -12,12 +12,13 @@
 let
   amonDinText = builtins.readFile ../pkgs/amon-din.nix;
 
-  # Records every URL it is asked for; answers /v1/models with FAKE_CTX.
+  # Records every URL it is asked for; answers /v1/models with FAKE_CTX and
+  # FAKE_ID, allowing the contract to distinguish model-only from context edits.
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
     url="''${!#}"
     printf '%s\n' "$url" >> "$FAKE_LOG"
     case "$url" in
-      */v1/models) printf '{"data":[{"id":"default","max_model_len":%s}]}\n' "''${FAKE_CTX:-null}" ;;
+      */v1/models) printf '{"data":[{"id":%s,"max_model_len":%s,"modalities":{"vision":%s}}]}\n' "''${FAKE_ID:-\"default\"}" "''${FAKE_CTX:-null}" "''${FAKE_VISION:-true}" ;;
       *) echo "unexpected request $url" >&2; exit 7 ;;
     esac
   '';
@@ -80,9 +81,10 @@ else
       cat > $OC <<'EOF'
       {
         // a comment that must survive
-        "a": { "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context
-        "b": { "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context
-        "mac": { "limit": { "context": 112000, "output": 16000 } }
+        "thinking": { "modelID": "old-thinking", "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context amon-din:nardol-model
+        "fast": { "modelID": "old-fast", "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context amon-din:nardol-model
+        "capabilities": { "input": ["text", "image"] }, // amon-din:nardol-input
+        "mac": { "modelID": "local", "limit": { "context": 112000, "output": 16000 } }
       }
       EOF
       count() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
@@ -90,59 +92,106 @@ else
       expect() { [ "$(count "$FAKE_LOG")" = "$1" ] && [ "$(count "$FAKE_RELOADS")" = "$2" ] \
         || fail "$3: expected $1 requests and $2 reloads, got $(count "$FAKE_LOG") and $(count "$FAKE_RELOADS")"; }
 
-      # A new profile: one request, both marked lines rewritten, opencode reloaded.
-      FAKE_CTX=147456 amon-din-opencode-sync heretic
+      # A new profile: one request, both thinking and fast entries are rewritten,
+      # and the unmarked Mac entry is preserved.
+      FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
       [ "$(grep -c '"context": 147456' $OC)" = 2 ] || fail "marked lines not rewritten"
+      [ "$(grep -c '"modelID": "default"' $OC)" = 2 ] || fail "marked model IDs not rewritten"
       grep -q '"context": 112000' $OC || fail "an unmarked line changed"
       grep -q 'a comment that must survive' $OC || fail "a comment was lost"
       expect 1 1 "first sync"
 
       # The same profile again: nardol is not asked and nothing reloads.
-      FAKE_CTX=147456 amon-din-opencode-sync heretic
+      FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
       expect 1 1 "unchanged profile"
 
-      # A switch is followed.
-      FAKE_CTX=32768 amon-din-opencode-sync glm-4.6v-flash
+      # A new model ID with the same context still changes the config and reloads.
+      FAKE_CTX=147456 FAKE_ID='"muse-glimmer-1.5"' amon-din-opencode-sync muse-glimmer-1.5-30b-uncensored
+      [ "$(grep -c '"modelID": "muse-glimmer-1.5"' $OC)" = 2 ] || fail "same-context model switch was not followed"
+      expect 2 2 "same-context model switch"
+
+      # A switch is followed when both settings change.
+      export FAKE_VISION=false
+      FAKE_CTX=32768 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
       [ "$(grep -c '"context": 32768' $OC)" = 2 ] || fail "a switch was not followed"
-      expect 2 2 "switch"
+      [ "$(grep -c '"modelID": "qwen4-35b-a3b"' $OC)" = 2 ] || fail "model switch was not followed"
+      grep -Fq '"input": ["text"]' $OC || fail "text-only profile advertised images"
+      expect 3 3 "switch"
 
       # A name-only stamp from an older package must be queried once, even
       # when the served limit has not changed, then replaced with the new stamp.
-      printf 'glm-4.6v-flash\n' > "$STAMP"
-      FAKE_CTX=32768 amon-din-opencode-sync glm-4.6v-flash
-      expect 3 2 "legacy stamp"
-      case "$(cat "$STAMP")" in glm-4.6v-flash:*) ;; *) fail "legacy stamp was not replaced" ;; esac
-      FAKE_CTX=32768 amon-din-opencode-sync glm-4.6v-flash
-      expect 3 2 "unchanged current stamp"
+      printf 'qwen4-35b-a3b\n' > "$STAMP"
+      FAKE_CTX=32768 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      expect 4 3 "legacy stamp"
+      case "$(cat "$STAMP")" in qwen4-35b-a3b:*) ;; *) fail "legacy stamp was not replaced" ;; esac
+      FAKE_CTX=32768 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      expect 4 3 "unchanged current stamp"
 
       # The same serving name with changed shared profile data is queried once.
       cp "$STAMP" old-stamp
-      FAKE_CTX=140000 "$CHANGED_SYNC" glm-4.6v-flash
+      FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b
       [ "$(grep -c '"context": 140000' $OC)" = 2 ] || fail "changed profile data was not followed"
       cmp -s "$STAMP" old-stamp && fail "profile data did not change the stamp"
-      expect 4 3 "changed profile data"
-      FAKE_CTX=140000 "$CHANGED_SYNC" glm-4.6v-flash
-      expect 4 3 "unchanged changed-profile stamp"
+      expect 5 4 "changed profile data"
+      FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b
+      expect 5 4 "unchanged changed-profile stamp"
 
       # Nothing usable from nardol: an error, the file untouched, and the stamp
       # not advanced, so the next poll retries the same profile.
       cp $OC before
-      if FAKE_CTX=null amon-din-opencode-sync qwen3.8-27b; then fail "no context must be an error"; fi
+      if FAKE_CTX=null FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.8-27b; then fail "no context must be an error"; fi
       cmp -s $OC before || fail "the file changed without a context"
-      FAKE_CTX=155648 amon-din-opencode-sync qwen3.8-27b
+      FAKE_CTX=155648 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.8-27b
       [ "$(grep -c '"context": 155648' $OC)" = 2 ] || fail "did not retry after a failure"
-      expect 6 4 "retry"
+      expect 7 5 "retry"
+
+      # A model marker rejects missing or unsafe model IDs without changing the
+      # file or advancing its stamp.
+      cp $OC before-model-id
+      if FAKE_CTX=65536 FAKE_ID=null amon-din-opencode-sync bad-model-id; then fail "missing model ID must be an error"; fi
+      cmp -s $OC before-model-id || fail "the file changed without a model ID"
+      if FAKE_CTX=65536 FAKE_ID='"bad/model"' amon-din-opencode-sync bad-model-id; then fail "unsafe model ID must be an error"; fi
+      cmp -s $OC before-model-id || fail "the file changed with an unsafe model ID"
+      expect 9 5 "bad model IDs"
 
       # No opencode service running: rewrite, but never start one to reload it.
-      FAKE_NO_SERVICE=1 FAKE_CTX=147456 amon-din-opencode-sync heretic
+      export FAKE_VISION=true
+      FAKE_NO_SERVICE=1 FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
       [ "$(grep -c '"context": 147456' $OC)" = 2 ] || fail "not rewritten without a service"
-      expect 7 4 "no service"
+      grep -Fq '"input": ["text", "image"]' $OC || fail "image capability was not restored"
+      expect 10 5 "no service"
+
+      # Context-only configs from before model sync remain supported and do not
+      # reject a missing ID.
+      cat > legacy.jsonc <<'EOF'
+      { "legacy": { "limit": { "context": 37888 } } // amon-din:nardol-context
+      }
+      EOF
+      OPENCODE_CONFIG_FILE=$PWD/legacy.jsonc FAKE_CTX=32768 FAKE_ID=null amon-din-opencode-sync legacy
+      grep -q '"context": 32768' legacy.jsonc || fail "legacy context-only config was not rewritten"
+      expect 11 6 "legacy context-only config"
 
       # A config without the marker is neither read from nardol nor modified.
       printf '{ "limit": { "context": 1000 } }\n' > other.jsonc
       OPENCODE_CONFIG_FILE=$PWD/other.jsonc FAKE_CTX=147456 amon-din-opencode-sync other
       grep -q '"context": 1000' other.jsonc || fail "an unmarked config was modified"
-      expect 7 4 "unmarked config"
+      expect 11 6 "unmarked config"
 
+      # The input marker alone also opts in to synchronization.
+      printf '%s\n' '{ "input": ["text", "image"] } // amon-din:nardol-input' > input.jsonc
+      OPENCODE_CONFIG_FILE=$PWD/input.jsonc FAKE_VISION=false amon-din-opencode-sync input-only
+      grep -Fq '"input": ["text"]' input.jsonc || fail "input-only config was skipped"
+      expect 12 7 "input-only config"
+
+      printf '%s\n' '"modelID": "default" // amon-din:nardol-model' >> input.jsonc
+      OPENCODE_CONFIG_FILE=$PWD/input.jsonc FAKE_VISION=false FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync input-only
+      grep -Fq '"modelID": "qwen4-35b-a3b"' input.jsonc || fail "new marker ignored for unchanged profile"
+      expect 13 8 "new marker"
+      cp "$STAMP" valid-stamp
+      printf '%s\n' '{ "limit": { // amon-din:nardol-context' '"context": 8192 } }' > misplaced.jsonc
+      if OPENCODE_CONFIG_FILE=$PWD/misplaced.jsonc FAKE_CTX=32768 amon-din-opencode-sync misplaced; then
+        fail "accepted context marker on the wrong line"
+      fi
+      cmp -s "$STAMP" valid-stamp || fail "advanced stamp for misplaced marker"
       touch $out
     ''
