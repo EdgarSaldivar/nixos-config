@@ -979,6 +979,24 @@ class OptimizerTests(unittest.TestCase):
                                         'state': 'Downloading', 'total_done': 10}
         return job
 
+    def test_progressive_stall_history(self):
+        job = self.stalled_job()
+        delay = lambda: self.journal.stall_retry_days(job['hash']) * 24
+        self.journal.save(dict(job, id='other', hash='other'), 'stalled')
+        self.journal.save(dict(job, id='old'), 'stalled')
+        self.journal.db.execute("UPDATE jobs SET updated=0 WHERE id='old'")
+        self.assertEqual(delay(), 6)
+        for i, expected in enumerate([12, 24, 24]):
+            self.journal.save(dict(job, id=str(i)), 'stalled')
+            self.assertEqual(delay(), expected)
+        self.journal.save(dict(job, id='success'), 'seeding')
+        self.assertEqual(delay(), 6)
+        self.journal.save(dict(job, id='again'), 'stalled')
+        self.runner.yield_stalled(job, self.deluge.data)
+        for key in ['stuck-release', 'torrent:' + job['hash']]:
+            until, = self.journal.db.execute('SELECT until FROM rejected WHERE key=?', (key,)).fetchone()
+            self.assertAlmostEqual(until - time.time(), 12 * 3600, delta=2)
+
     def test_stalled_payload_is_removed_only_after_valid_alternative_metadata(self):
         job = self.stalled_job()
         bad = {'hash': 'a' * 40, 'size': 20, 'files': []}

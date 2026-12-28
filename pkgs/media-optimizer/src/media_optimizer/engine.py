@@ -585,6 +585,7 @@ class Runner:
         if not torrent or not stall_observation(job, torrent, time.time(), self.config.get('stall_grace_seconds', 1800)):
             raise Failure('stalled job resumed progress')
         self.deluge.owned(job, torrent)
+        retry_days = self.journal.stall_retry_days(job['hash'])
         reason = 'stalled download yielded its slot to an available candidate'
         job['error'] = reason
         self.journal.save(job, 'cleaning_failed')
@@ -592,7 +593,7 @@ class Runner:
         # Unavailable today does not mean permanently unsuitable. Do not spend
         # the QA retry allowance on a temporary availability problem.
         for key in (job['release_key'], 'torrent:' + job['hash']):
-            self.journal.reject(key, reason, days=6 / 24)
+            self.journal.reject(key, reason, days=retry_days)
         self.journal.cool(job['source_key'], 1 / 24)
         self.journal.set_setting('retry:' + job['source_key'], 0)
         self.journal.save(job, 'stalled')
