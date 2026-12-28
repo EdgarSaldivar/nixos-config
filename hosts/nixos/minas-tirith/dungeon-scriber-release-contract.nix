@@ -109,9 +109,8 @@ in
     # directory outside the blob store, the nightly mirror's exclusion and its sentinel, none of
     # which this release declares, so "off" is the only value until a later commit adds them.
     # A missing key would silently take the API's default, so it is refused too.
-    assert lib.assertMsg (
-      (release.api.trainingAudioIntake or null) == "off"
-    ) "Dungeon Scriber api.trainingAudioIntake must be \"off\" (nothing declares a transit directory yet)";
+    assert lib.assertMsg ((release.api.trainingAudioIntake or null) == "off")
+      "Dungeon Scriber api.trainingAudioIntake must be \"off\" (nothing declares a transit directory yet)";
     # Retention runs the deletions the policy promises for kept audio: "off" serves no due
     # list, "count" only logs, "on" serves deletions and empties transit.
     assert lib.assertMsg (lib.elem (release.api.trainingAudioRetention or null) [
