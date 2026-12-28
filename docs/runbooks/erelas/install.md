@@ -217,7 +217,7 @@ ssh erelas 'sudo dmidecode -t memory | grep -E "Locator: |Size: |Speed: " | past
 ssh erelas 'cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'   # acpi-cpufreq or amd-pstate
 ssh erelas 'sudo ipmitool dcmi power reading'   # idle wall power, before and after the firmware idle settings
 ssh erelas 'nvidia-smi --query-gpu=name,pcie.link.gen.max,pcie.link.width.max,power.limit --format=csv'   # x16 both; 280 W and 130 W
-ssh erelas 'journalctl -b -u rtx3090-power-cap -u rtx3060-power-cap --no-pager | head'   # each found its card by name
+ssh erelas 'journalctl -b -u rtx3090-power-cap -u rtx3060-power-cap --no-pager | head'   # each found its card by name (no 3060 fitted: its service is skipped)
 ssh erelas 'sudo vram-temp'             # a plausible GDDR6X reading for the 3090
 ssh erelas 'sudo nixos-generate-config --no-filesystems --show-hardware-config'
 ssh erelas 'sudo dmidecode -t baseboard -t processor | grep -E "Manufacturer|Product|Version"; lspci -nn | grep -iE "vga|3d|ethernet|nvme"'

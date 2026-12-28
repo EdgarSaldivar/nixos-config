@@ -58,6 +58,12 @@
 # retries every 30 s rather than capping the wrong card. "NVIDIA GeForce RTX
 # 3060" does not match a 3060 Ti, whose name carries the suffix.
 #
+# THE 3060 IS OPTIONAL: it is not in the machine (2026-12-28), and may return.
+# Without it its service is skipped, not failed; before this it retried every
+# 30 s for good and made each switch exit 4. The entry stays because of the PSU
+# budget above: a 3060 that is put back is capped from its first boot. The 3090
+# is not optional, so one that falls off the bus still shows as a failure.
+#
 # Not graduated with ../edoras/power-cap.nix into a fleet module: that one
 # selects by UUID and must stay byte-identical. Revisit when this host's
 # UUIDs are recorded.
@@ -81,8 +87,24 @@ let
     rtx3060 = {
       model = "NVIDIA GeForce RTX 3060";
       watts = 130;
+      optional = true;
     };
   };
+
+  # Exit 1, "skip this service", only when the driver answers and lists no such
+  # card. A driver that does not answer lets the service start, fail and retry.
+  isPresent =
+    name: card:
+    pkgs.writeShellApplication {
+      name = "${name}-is-present";
+      runtimeInputs = [ pkgs.gnugrep ];
+      text = ''
+        names="$(${nvidiaSmi} --query-gpu=name --format=csv,noheader)" || exit 0
+        grep -qxF ${lib.escapeShellArg card.model} <<<"$names" && exit 0
+        echo "<6>no ${card.model} in this machine; nothing to cap"
+        exit 1
+      '';
+    };
 
   holdCap =
     name: card:
@@ -134,6 +156,9 @@ in
         Restart = "always";
         RestartSec = 30;
         SyslogLevelPrefix = true;
+      }
+      // lib.optionalAttrs (card.optional or false) {
+        ExecCondition = lib.getExe (isPresent name card);
       };
     }
   ) cards;
