@@ -137,8 +137,18 @@ data:
         'udp://tracker.torrent.eu.org:451',
         'udp://tracker.torrent.eu.org:451/announce',
     })
-    KEYS = ['label', 'state', 'is_finished', 'is_seed', 'progress',
-            'total_remaining', 'num_files', 'private', 'trackers']
+    # The fleet-wide RPC must never serialize tracker lists (or file lists).
+    SUMMARY_KEYS = ['label', 'state']
+    KEYS = SUMMARY_KEYS + ['is_finished', 'is_seed', 'progress',
+                           'total_remaining', 'num_files', 'private', 'trackers']
+    # Refuse large file lists before requesting them. A partial/oversized reply
+    # also fails closed in executable_only; no truncation can authorize a pause.
+    MAX_FILES = 512
+
+    def candidate(status):
+        return (isinstance(status, dict)
+                and status.get('label') in ('tv-sonarr', 'radarr')
+                and status.get('state') in ('Downloading', 'Queued'))
 
     def eligible(status):
         if not isinstance(status, dict):
@@ -150,8 +160,7 @@ data:
         # Deluge 2.2 has no has_metadata status key. num_files is zero until
         # metadata arrives; private=False alone also describes unknown magnets.
         return (
-            status.get('label') in ('tv-sonarr', 'radarr')
-            and status.get('state') in ('Downloading', 'Queued')
+            candidate(status)
             and status.get('is_finished') is False
             and status.get('is_seed') is False
             and type(progress) in (int, float) and 0 <= progress < 100
@@ -167,6 +176,7 @@ data:
         files = status.get('files')
         return (
             isinstance(files, (list, tuple)) and bool(files)
+            and len(files) <= MAX_FILES
             and len(files) == status['num_files']
             and all(isinstance(f, dict) and isinstance(f.get('path'), str)
                     and len(f['path'].rsplit('/', 1)[-1]) > 4
@@ -175,13 +185,19 @@ data:
 
     @inlineCallbacks
     def contain(core):
-        # No file lists for completed torrents, nor for other ineligible rows.
-        statuses = yield core.get_torrents_status({}, KEYS)
-        for torrent_id, status in statuses.items():
-            if not eligible(status):
+        # Only label/state are serialized for the whole fleet. Fetch trackers
+        # and the other safeguards individually for plausible candidates.
+        statuses = yield core.get_torrents_status({}, SUMMARY_KEYS)
+        for torrent_id, summary in statuses.items():
+            if not candidate(summary):
                 continue
+            status = yield core.get_torrent_status(torrent_id, KEYS)
+            if not eligible(status) or status['num_files'] > MAX_FILES:
+                continue
+            expected_count = status['num_files']
             status = yield core.get_torrent_status(torrent_id, KEYS + ['files'])
-            if not eligible(status) or not executable_only(status):
+            if (not eligible(status) or status['num_files'] != expected_count
+                    or not executable_only(status)):
                 continue
             # Recheck completion, label and privacy immediately before mutation.
             current = yield core.get_torrent_status(torrent_id, KEYS)
