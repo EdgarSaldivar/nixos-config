@@ -177,5 +177,11 @@ else
       grep -q '"context": 1000' other.jsonc || fail "an unmarked config was modified"
       expect 11 6 "unmarked config"
 
+      # The input marker alone also opts in to synchronization.
+      printf '%s\n' '{ "input": ["text", "image"] } // amon-din:nardol-input' > input.jsonc
+      OPENCODE_CONFIG_FILE=$PWD/input.jsonc FAKE_VISION=false amon-din-opencode-sync input-only
+      grep -Fq '"input": ["text"]' input.jsonc || fail "input-only config was skipped"
+      expect 12 7 "input-only config"
+
       touch $out
     ''

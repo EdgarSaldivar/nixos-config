@@ -107,8 +107,8 @@ let
   # system prompt and the 16k output reserve.
   #
   # So this rewrites the number and served model ID in opencode's config and
-  # reloads opencode. Only lines carrying `amon-din:nardol-context` or
-  # `amon-din:nardol-model` are touched, so the rest of a hand-edited JSONC
+  # reloads opencode. Only lines carrying `amon-din:nardol-context`,
+  # `amon-din:nardol-model` or `amon-din:nardol-input` are touched, so the rest of a hand-edited JSONC
   # file is left alone. The model marker is independent: older context-only
   # configs continue to work without requiring a modelID entry.
   #
@@ -137,17 +137,19 @@ let
       STAMP="$HOME/.config/amon-din/opencode-synced"
       CONTEXT_MARK='amon-din:nardol-context'
       MODEL_MARK='amon-din:nardol-model'
+      INPUT_MARK='amon-din:nardol-input'
       # The profile nardol reports serving. Without one, sync unconditionally.
       profile=''${1:-}
       syncIdentity="$profile:${profilesHash}"
 
       [ -f "$OC" ] || exit 0
-      grep -q -e "$CONTEXT_MARK" -e "$MODEL_MARK" "$OC" || exit 0
+      grep -q -e "$CONTEXT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" || exit 0
       if [ -n "$profile" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$syncIdentity" ]; then
         exit 0
       fi
 
-      models=$(curl -s --max-time 5 "http://$HOST:8000/v1/models" 2>/dev/null || true)
+      models=$(curl -fs --max-time 5 "http://$HOST:8000/v1/models" 2>/dev/null || true)
+      printf '%s' "$models" | jq -e '.data[0] | type == "object"' >/dev/null || exit 1
       contextChanged=0
       modelChanged=0
       inputChanged=0
@@ -184,12 +186,12 @@ let
       fi
       # NInfer publishes vision support. Preserve the existing image capability
       # on older engines that omit modalities.
-      if grep -q 'amon-din:nardol-input' "$OC"; then
+      if grep -q "$INPUT_MARK" "$OC"; then
         inputs='["text", "image"]'
         if printf '%s' "$models" | jq -e '.data[0].modalities.vision == false' >/dev/null; then
           inputs='["text"]'
         fi
-        if grep 'amon-din:nardol-input' "$OC" | grep -Fv "\"input\": $inputs" >/dev/null; then
+        if grep "$INPUT_MARK" "$OC" | grep -Fv "\"input\": $inputs" >/dev/null; then
           inputChanged=1
         fi
       fi
@@ -204,7 +206,7 @@ let
         sed -i -E "/$MODEL_MARK/ s/(\"modelID\":[[:space:]]*)\"[^\"]*\"/\1\"$model\"/" "$OC"
       fi
       if [ "$inputChanged" = 1 ]; then
-        sed -i -E "/amon-din:nardol-input/ s/\"input\":[[:space:]]*\[[^]]*\]/\"input\": $inputs/" "$OC"
+        sed -i -E "/$INPUT_MARK/ s/\"input\":[[:space:]]*\[[^]]*\]/\"input\": $inputs/" "$OC"
       fi
       changed=$((contextChanged || modelChanged || inputChanged))
       if [ "$changed" = 1 ]; then
