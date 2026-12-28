@@ -114,7 +114,7 @@ let
   #
   # ⛔ ONE REQUEST PER CHANGE, NEVER PER POLL. The menu calls this every minute
   # with the profile the lease reports serving; it returns before touching
-  # nardol unless that profile or the shipped profiles data changed. Old stamps
+  # nardol unless that profile, the shipped profiles or marked settings changed. Old stamps
   # containing only a name are stale. /v1/models is on the inference port, and
   # per-minute traffic there is what the status design keeps off it. The stamp
   # is written only after a successful sync, so a failed one retries next poll.
@@ -140,11 +140,17 @@ let
       INPUT_MARK='amon-din:nardol-input'
       # The profile nardol reports serving. Without one, sync unconditionally.
       profile=''${1:-}
-      syncIdentity="$profile:${profilesHash}"
+      sync_identity() {
+        # Hash the marked settings after an edit too, so our own rewrite
+        # does not cause a second request on the next menu refresh.
+        local digest
+        digest=$(grep -e "$CONTEXT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" | sha256sum)
+        printf '%s' "$profile:${profilesHash}:$digest"
+      }
 
       [ -f "$OC" ] || exit 0
       grep -q -e "$CONTEXT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" || exit 0
-      if [ -n "$profile" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$syncIdentity" ]; then
+      if [ -n "$profile" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$(sync_identity)" ]; then
         exit 0
       fi
 
@@ -203,19 +209,18 @@ let
       fi
       # Validate every requested value before changing either field. A bad
       # model ID must not leave a context-only partial update behind.
+      edits=()
       if [ "$contextChanged" = 1 ]; then
-        # ⚠️ GNU sed, not BSD: runtimeInputs supplies gnused, so plain -i, which
-        # keeps the file's mode.
-        sed -i -E "/$CONTEXT_MARK/ s/(\"context\":[[:space:]]*)[0-9]+/\1$ctx/" "$OC"
+        edits+=(-e "/$CONTEXT_MARK/ s/(\"context\":[[:space:]]*)[0-9]+/\1$ctx/")
       fi
       if [ "$modelChanged" = 1 ]; then
-        sed -i -E "/$MODEL_MARK/ s/(\"modelID\":[[:space:]]*)\"[^\"]*\"/\1\"$model\"/" "$OC"
+        edits+=(-e "/$MODEL_MARK/ s/(\"modelID\":[[:space:]]*)\"[^\"]*\"/\1\"$model\"/")
       fi
       if [ "$inputChanged" = 1 ]; then
-        sed -i -E "/$INPUT_MARK/ s/\"input\":[[:space:]]*\[[^]]*\]/\"input\": $inputs/" "$OC"
+        edits+=(-e "/$INPUT_MARK/ s/\"input\":[[:space:]]*\[[^]]*\]/\"input\": $inputs/")
       fi
-      changed=$((contextChanged || modelChanged || inputChanged))
-      if [ "$changed" = 1 ]; then
+      if [ "''${#edits[@]}" -gt 0 ]; then
+        sed -i -E "''${edits[@]}" "$OC"
         # Only a running service has a config to reload; never start one.
         if pgrep -f 'opencode serve --service' >/dev/null; then
           oc=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v opencode || true)
@@ -226,7 +231,7 @@ let
           /usr/bin/osascript -e "display notification \"Nardol model settings updated''${profile:+ ($profile)}\" with title \"opencode · nardol\"" >/dev/null 2>&1 || true
         fi
       fi
-      [ -z "$profile" ] || { mkdir -p "$(dirname "$STAMP")"; printf '%s\n' "$syncIdentity" > "$STAMP"; }
+      [ -z "$profile" ] || { mkdir -p "$(dirname "$STAMP")"; printf '%s\n' "$(sync_identity)" > "$STAMP"; }
     '';
   };
 

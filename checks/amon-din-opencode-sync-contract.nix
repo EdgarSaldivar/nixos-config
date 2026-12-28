@@ -183,6 +183,10 @@ else
       grep -Fq '"input": ["text"]' input.jsonc || fail "input-only config was skipped"
       expect 12 7 "input-only config"
 
+      printf '%s\n' '"modelID": "default" // amon-din:nardol-model' >> input.jsonc
+      OPENCODE_CONFIG_FILE=$PWD/input.jsonc FAKE_VISION=false FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync input-only
+      grep -Fq '"modelID": "qwen4-35b-a3b"' input.jsonc || fail "new marker ignored for unchanged profile"
+      expect 13 8 "new marker"
       cp "$STAMP" valid-stamp
       printf '%s\n' '{ "limit": { // amon-din:nardol-context' '"context": 8192 } }' > misplaced.jsonc
       if OPENCODE_CONFIG_FILE=$PWD/misplaced.jsonc FAKE_CTX=32768 amon-din-opencode-sync misplaced; then
