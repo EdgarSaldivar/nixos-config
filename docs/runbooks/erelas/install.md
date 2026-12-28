@@ -183,7 +183,7 @@ which are which.
      primary and left a live console nobody could see;
    - Above 4G Decoding enabled, for two large-VRAM cards;
    - restore on AC power loss: Power On;
-   - the NVMe first in boot order;
+   - the NVMe first in boot order (since 2026-12-28 the wake SSD, section 11);
    - idle power (a Rome I/O die draws a lot when it is not allowed to sleep):
      Global C-state Control **Enabled**, Power Supply Idle Control **Low
      Current Idle**, Determinism Slider **Power**, APBDIS left at **Auto** so
@@ -303,3 +303,59 @@ ssh erelas 'sudo nixos-rebuild switch --flake /var/tmp/erelas-src#erelas'
 A change that needs a reboot (the kernel, the driver, gpu-unlock) is
 `nixos-rebuild boot` and a reboot; the box is at home, so a bad generation is
 picked back at the systemd-boot menu.
+
+## 10. The bad core
+
+One of the RTX 3090's 82 cores is faulty: GPC 5, TPC 2, SM 1.
+[`skip-bad-core.nix`](../../../hosts/nixos/erelas/skip-bad-core.nix) builds a mask
+into this host's `libcuda.so` ([`pkgs/skipcore`](../../../pkgs/skipcore)), so every
+CUDA program, OptiX render and container skips it, with nothing to set. A job
+that cannot be masked ends with a `skipcore:` line and exit code 3.
+
+- Vulkan, OpenGL and OpenCL do not go through `libcuda` and are **not** masked. Do
+  not run heavy work through them on this card.
+- Only one hook can hold the driver's callbacks, so profilers that use CUPTI
+  callbacks do not work here, nor does preloading another copy of the mask.
+
+After any deploy that touches the driver, on the host and in a container:
+
+```sh
+ssh erelas skipcore-check      # OK: every core ran except the masked pair
+ssh erelas 'docker run --rm --network none --device nvidia.com/gpu=all -v $(readlink -f $(which skipcore-check)):/check:ro --entrypoint /check nvidia/cuda:12.4.1-base-ubuntu22.04'
+```
+
+After a new driver version, card or slot, the pair may have a new number. Ask the
+driver (read-only):
+
+```sh
+ssh erelas 'nix shell nixpkgs#python3 --command python3 -' < pkgs/skipcore/where.py
+```
+
+On the `GPC 5` line, `T2S0` and `T2S1` read `(gN,...)`: the mask is `1 << N`, in hex.
+`g11` gives `0x800`. Correct the mask and the checked version in
+`skip-bad-core.nix` together.
+
+## 11. The wake SSD
+
+The boot NVMe sometimes hangs at power-on. The firmware then does not list it and
+stops in setup. A PCIe function-level reset brings it back.
+
+A 240 GB SATA SSD, first in boot order (`erelas wake`), does that without anyone
+present. Its 1 GiB EFI partition (`ERELASWAKE`) holds GRUB and a small Linux in
+`/EFI/wake`, with GRUB again at `/EFI/BOOT/BOOTX64.EFI`:
+
+- the firmware sees the NVMe: GRUB starts its systemd-boot, as usual;
+- it does not: the small Linux resets the drive, reads the default entry from its
+  `loader.conf` and starts that generation with kexec. Deploys need no change here.
+
+It is not part of the NixOS configuration, and nothing mounts it. The rest of the
+SSD is an empty ext4 partition, `erelas-storage`.
+
+- Which way did it start? `nvme_core.default_ps_max_latency_us=0` in
+  `/proc/cmdline` means the drive was woken.
+- To force the wake path once, as a test, create `/EFI/wake/force` on that
+  partition, reboot, and delete it.
+- A kexec start skips the systemd-boot menu. To pick an older generation then, use
+  the emergency rollback in [`AGENTS.md`](../../../AGENTS.md).
+
+Replacing the NVMe is the real repair.

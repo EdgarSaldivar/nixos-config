@@ -27,6 +27,7 @@
     ./recovery.nix
     ./secrets.nix
     ./gpu-unlock.nix
+    ./skip-bad-core.nix
     ./power-cap.nix
     ../../../modules/nixos/fleet/nvidia-headless.nix
     ../../../modules/nixos/fleet/disk-health.nix
