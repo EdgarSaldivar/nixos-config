@@ -150,6 +150,12 @@ let
 
       models=$(curl -fs --max-time 5 "http://$HOST:8000/v1/models" 2>/dev/null || true)
       printf '%s' "$models" | jq -e '.data[0] | type == "object"' >/dev/null || exit 1
+      # A misplaced marker must not advance the stamp after a no-op edit.
+      if grep "$CONTEXT_MARK" "$OC" | grep -Ev '"context":[[:space:]]*[0-9]+' >/dev/null ||
+         grep "$INPUT_MARK" "$OC" | grep -Ev '"input":[[:space:]]*\[[^]]*\]' >/dev/null; then
+        echo "amon-din-opencode-sync: place each marker beside its value" >&2
+        exit 1
+      fi
       contextChanged=0
       modelChanged=0
       inputChanged=0

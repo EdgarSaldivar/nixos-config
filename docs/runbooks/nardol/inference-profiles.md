@@ -168,11 +168,21 @@ curl -fsS http://localhost:8000/v1/chat/completions \
   -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":128}'
 ```
 
-On the Mac, mark each Nardol `modelID` line in OpenCode’s JSONC with
-`// amon-din:nardol-model` and its `limit` line with
-`// amon-din:nardol-context`. Mark the capabilities line containing `"input"`
-with `// amon-din:nardol-input` to follow vision support. Amon Dîn reads the ID and context from
-`/v1/models` when the serving profile changes.
+In each Nardol entry in OpenCode’s JSONC, place each marker on the same
+line as its value. Keep the entire input array on one line. Amon Dîn reads
+these fields from `/v1/models` when the serving profile changes. For example,
+
+```jsonc
+"modelID": "qwen4-35b-a3b", // amon-din:nardol-model
+"capabilities": {
+  "input": ["text"], // amon-din:nardol-input
+  "output": ["text"], "tools": true
+},
+"limit": {
+  "context": 262144, // amon-din:nardol-context
+  "output": 16384
+}
+```
 
 ## Patched vLLM image
 

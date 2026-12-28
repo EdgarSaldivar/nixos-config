@@ -183,5 +183,11 @@ else
       grep -Fq '"input": ["text"]' input.jsonc || fail "input-only config was skipped"
       expect 12 7 "input-only config"
 
+      cp "$STAMP" valid-stamp
+      printf '%s\n' '{ "limit": { // amon-din:nardol-context' '"context": 8192 } }' > misplaced.jsonc
+      if OPENCODE_CONFIG_FILE=$PWD/misplaced.jsonc FAKE_CTX=32768 amon-din-opencode-sync misplaced; then
+        fail "accepted context marker on the wrong line"
+      fi
+      cmp -s "$STAMP" valid-stamp || fail "advanced stamp for misplaced marker"
       touch $out
     ''
