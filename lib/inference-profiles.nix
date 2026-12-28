@@ -164,14 +164,17 @@ in
 
     "qwen4-35b-a3b" = {
       engine = "ninfer";
-      label = "Qwen4 35B A3B";
-      summary = "Qwen4 35B A3B with vision, MTP speculative decoding and 262k context.";
-      ninferFile = "Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer";
+      label = "Qwen4 35B A3B (uncensored)";
+      summary = "DealignAI Q4_K_M Qwen4 35B A3B with vision, MTP speculative decoding and 262k context.";
+      ninferFile = "Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer";
       image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
       modelId = "qwen4-35b-a3b";
       maxModelLen = 262144;
       kvType = "int8";
       extraArgs = [
+        # Keep the routed experts in RAM and cache hot experts on the 24 GiB GPU.
+        "--expert-residency"
+        "host"
         "--ngram-table"
         "/models/Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer"
         "--ngram-residency"
