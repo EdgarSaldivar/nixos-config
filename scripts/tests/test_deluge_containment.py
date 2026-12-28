@@ -87,7 +87,7 @@ class Core:
 
     def get_torrents_status(self, filters, keys):
         assert filters == {}
-        assert "files" not in keys and "has_metadata" not in keys
+        assert keys == ["label", "state"]
         self.calls.append(("summary",))
         if self.failure == "summary":
             raise RuntimeError("udp://user:SECRET@private.test/SECRET?passkey=SECRET")
@@ -135,11 +135,12 @@ class ContainmentTests(unittest.TestCase):
         self.assertEqual(core.paused, ["torrent-id"])
 
     def test_ineligible_rows_never_fetch_files(self):
-        changes = [
+        early = [
             {"label": v} for v in (None, "", "sonarr", "TV-SONARR", "other")
         ] + [
             {"state": v} for v in (None, "Seeding", "Paused", "Checking", "Error")
-        ] + [
+        ]
+        late = [
             {"private": v} for v in (True, None, 0, "false")
         ] + [
             {"is_finished": True}, {"is_finished": None}, {"is_seed": True},
@@ -148,16 +149,23 @@ class ContainmentTests(unittest.TestCase):
             {"progress": None}, {"progress": "10"}, {"total_remaining": 0},
             {"total_remaining": None}, {"trackers": []}, {"trackers": None},
         ]
-        for change in changes:
+        for change in early + late:
             with self.subTest(change=change):
                 core = self.run_pass(torrent(**change))
                 self.assertEqual(core.paused, [])
-                self.assertEqual(core.calls, [("summary",)])
+                expected = [("summary",)]
+                if change in late:
+                    expected.append(("status", "torrent-id", tuple(self.tool.KEYS)))
+                self.assertEqual(core.calls, expected)
         for key in self.tool.KEYS:
             with self.subTest(missing=key):
                 status = torrent()
                 del status[key]
-                self.assertEqual(self.run_pass(status).calls, [("summary",)])
+                core = self.run_pass(status)
+                expected = [("summary",)]
+                if key not in self.tool.SUMMARY_KEYS:
+                    expected.append(("status", "torrent-id", tuple(self.tool.KEYS)))
+                self.assertEqual(core.calls, expected)
 
     def test_tracker_allowlist_requires_every_exact_endpoint(self):
         public = torrent()["trackers"][0]["url"]
@@ -171,7 +179,8 @@ class ContainmentTests(unittest.TestCase):
         for url in rejected:
             with self.subTest(url=url):
                 core = self.run_pass(torrent(trackers=[{"url": public}, {"url": url}]))
-                self.assertEqual(core.calls, [("summary",)])
+                self.assertEqual(core.calls, [
+                    ("summary",), ("status", "torrent-id", tuple(self.tool.KEYS))])
         for malformed in ({}, "url", None):
             self.assertEqual(self.run_pass(torrent(trackers=[malformed])).paused, [])
         for url in self.tool.PUBLIC_TRACKERS:
@@ -193,13 +202,41 @@ class ContainmentTests(unittest.TestCase):
     def test_completion_or_policy_change_during_scan_cancels_pause(self):
         for change in ({"is_finished": True}, {"progress": 100}, {"private": True},
                        {"num_files": 2}, {"label": "other"}, {"trackers": []}):
-            for phase in (0, 1):
+            for phase in (0, 1, 2):
                 with self.subTest(change=change, phase=phase):
                     updates = [torrent()] * phase + [torrent(**change)]
                     self.assertEqual(self.run_pass(torrent(), updates=updates).paused, [])
 
+    def test_large_fleet_only_fetches_candidates_individually(self):
+        statuses = {str(i): torrent(state="Seeding") for i in range(10000)}
+        statuses["public"] = torrent()
+        statuses["private"] = torrent(private=True)
+        core = Core(statuses)
+        drive(self.tool.contain(core))
+        self.assertEqual(core.paused, ["public"])
+        self.assertEqual(core.calls[0], ("summary",))
+        self.assertEqual([call[1] for call in core.calls[1:]],
+                         ["public", "public", "public", "private"])
+        self.assertEqual(core.calls[1][2], tuple(self.tool.KEYS))
+        self.assertNotIn("trackers", self.tool.SUMMARY_KEYS)
+        self.assertNotIn("files", self.tool.SUMMARY_KEYS)
+
+    def test_oversized_file_lists_fail_closed(self):
+        too_many = self.tool.MAX_FILES + 1
+        core = self.run_pass(torrent(num_files=too_many, files=[
+            {"path": "one.exe"}] * too_many))
+        self.assertEqual(core.calls, [
+            ("summary",), ("status", "torrent-id", tuple(self.tool.KEYS))])
+        self.assertEqual(core.paused, [])
+        # A changing or malformed daemon reply cannot authorize a partial scan.
+        core = self.run_pass(torrent(), updates=[torrent(), torrent(
+            files=[{"path": "one.exe"}] * too_many)])
+        self.assertEqual(core.paused, [])
+        self.assertEqual(len(core.calls), 3)
+
     def test_many_completed_torrents_only_require_one_summary(self):
-        core = Core({str(i): torrent(is_finished=True) for i in range(1000)})
+        core = Core({str(i): torrent(state="Seeding", is_finished=True)
+                     for i in range(1000)})
         drive(self.tool.contain(core))
         self.assertEqual(core.calls, [("summary",)])
         self.assertEqual(core.paused, [])
