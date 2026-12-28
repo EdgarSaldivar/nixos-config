@@ -113,14 +113,16 @@ sudo docker run --rm -v /srv/inference:/root/.cache/huggingface \
 ## Muse Glimmer and Qwen4 on NInfer-all
 
 Select one profile in Amon Dîn’s **Model** menu. Each accepts a 262144-token
-window including the reply and defaults to 16384 output tokens.
+window including the reply and defaults to 32768 output tokens. If the full
+output budget is reserved, both profiles support 229376 prompt tokens,
+including chat templates.
 
 | Profile | OpenAI model ID | Requests | Cache |
 |---|---|---:|---|
 | `muse-glimmer-1.5-30b-uncensored` | `muse-glimmer-1.5` | 4 | sk4v4, automatic capacity |
 | `qwen4-35b-a3b` | `qwen4-35b-a3b` | 1 | int8 |
 
-Muse enables vision with overlay residency. Qwen4 uses WaveCut’s UD-IQ4_XS
+Both profiles use vision overlay. Qwen4 uses WaveCut’s UD-IQ4_XS
 checkpoint and its MTP head with three draft tokens. Reserve 38.15 GiB of
 host RAM for the separate BF16 n-gram table. The engine can warn that the
 table differs from the embedded IQ4_NL reference. The
@@ -169,18 +171,20 @@ curl -fsS http://localhost:8000/v1/chat/completions \
 ```
 
 In each Nardol entry in OpenCode’s JSONC, place each marker on the same
-line as its value. Keep the entire input array on one line. Amon Dîn reads
+line as its value. Keep both numeric limits and their markers together on one
+line. With the output marker, switching away from these profiles restores
+16384 output tokens or half the new context, whichever is smaller.
+Keep the entire input array on one line. Amon Dîn reads
 these fields from `/v1/models` when the serving profile changes. For example,
 
 ```jsonc
 "modelID": "qwen4-35b-a3b", // amon-din:nardol-model
 "capabilities": {
-  "input": ["text"], // amon-din:nardol-input
+  "input": ["text", "image"], // amon-din:nardol-input
   "output": ["text"], "tools": true
 },
 "limit": {
-  "context": 262144, // amon-din:nardol-context
-  "output": 16384
+  "context": 262144, "output": 32768 // amon-din:nardol-context amon-din:nardol-output
 }
 ```
 

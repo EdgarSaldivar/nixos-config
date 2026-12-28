@@ -227,7 +227,7 @@ else if
     "--kv-dtype sk4v4"
     "--nvfp4-w4a8-int"
     "--vision --vision-residency overlay"
-    "--default-max-tokens 16384"
+    "--default-max-tokens 32768"
     "--kv-capacity auto"
     "--max-concurrency 4"
     "--host 0.0.0.0 --port 8080"
@@ -253,7 +253,8 @@ else if
     "--spec mtp"
     "--draft-tokens 3"
     "--lm-head-draft"
-    "--default-max-tokens 16384"
+    "--vision --vision-residency overlay"
+    "--default-max-tokens 32768"
     "--max-concurrency 1"
     "--host 0.0.0.0 --port 8080"
   ])

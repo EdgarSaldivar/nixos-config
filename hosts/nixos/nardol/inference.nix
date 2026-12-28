@@ -246,7 +246,7 @@ let
         "--port"
         "8080"
         "--default-max-tokens"
-        "16384"
+        "32768"
       ]
       ++ p.extraArgs;
 

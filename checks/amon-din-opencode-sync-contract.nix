@@ -81,8 +81,8 @@ else
       cat > $OC <<'EOF'
       {
         // a comment that must survive
-        "thinking": { "modelID": "old-thinking", "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context amon-din:nardol-model
-        "fast": { "modelID": "old-fast", "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context amon-din:nardol-model
+        "thinking": { "modelID": "old-thinking", "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context amon-din:nardol-output amon-din:nardol-model
+        "fast": { "modelID": "old-fast", "limit": { "context": 37888, "output": 16000 } }, // amon-din:nardol-context amon-din:nardol-output amon-din:nardol-model
         "capabilities": { "input": ["text", "image"] }, // amon-din:nardol-input
         "mac": { "modelID": "local", "limit": { "context": 112000, "output": 16000 } }
       }
@@ -96,8 +96,10 @@ else
       # and the unmarked Mac entry is preserved.
       FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
       [ "$(grep -c '"context": 147456' $OC)" = 2 ] || fail "marked lines not rewritten"
+      [ "$(grep -c '"output": 16384' $OC)" = 2 ] || fail "ordinary context did not restore the legacy output reserve"
       [ "$(grep -c '"modelID": "default"' $OC)" = 2 ] || fail "marked model IDs not rewritten"
       grep -q '"context": 112000' $OC || fail "an unmarked line changed"
+      grep -q '"context": 112000, "output": 16000' $OC || fail "an unmarked output changed"
       grep -q 'a comment that must survive' $OC || fail "a comment was lost"
       expect 1 1 "first sync"
 
@@ -108,29 +110,32 @@ else
       # A new model ID with the same context still changes the config and reloads.
       FAKE_CTX=147456 FAKE_ID='"muse-glimmer-1.5"' amon-din-opencode-sync muse-glimmer-1.5-30b-uncensored
       [ "$(grep -c '"modelID": "muse-glimmer-1.5"' $OC)" = 2 ] || fail "same-context model switch was not followed"
+      [ "$(grep -c '"output": 16384' $OC)" = 2 ] || fail "muse reserve changed below its 262144 context"
       expect 2 2 "same-context model switch"
 
       # A switch is followed when both settings change.
       export FAKE_VISION=false
-      FAKE_CTX=32768 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
-      [ "$(grep -c '"context": 32768' $OC)" = 2 ] || fail "a switch was not followed"
+      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      [ "$(grep -c '"context": 262144' $OC)" = 2 ] || fail "a switch was not followed"
       [ "$(grep -c '"modelID": "qwen4-35b-a3b"' $OC)" = 2 ] || fail "model switch was not followed"
+      [ "$(grep -c '"output": 32768' $OC)" = 2 ] || fail "qwen long-context reserve was not raised"
       grep -Fq '"input": ["text"]' $OC || fail "text-only profile advertised images"
       expect 3 3 "switch"
 
       # A name-only stamp from an older package must be queried once, even
       # when the served limit has not changed, then replaced with the new stamp.
       printf 'qwen4-35b-a3b\n' > "$STAMP"
-      FAKE_CTX=32768 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
       expect 4 3 "legacy stamp"
       case "$(cat "$STAMP")" in qwen4-35b-a3b:*) ;; *) fail "legacy stamp was not replaced" ;; esac
-      FAKE_CTX=32768 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
       expect 4 3 "unchanged current stamp"
 
       # The same serving name with changed shared profile data is queried once.
       cp "$STAMP" old-stamp
       FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b
       [ "$(grep -c '"context": 140000' $OC)" = 2 ] || fail "changed profile data was not followed"
+      [ "$(grep -c '"output": 16384' $OC)" = 2 ] || fail "ordinary qwen context did not restore the legacy output reserve"
       cmp -s "$STAMP" old-stamp && fail "profile data did not change the stamp"
       expect 5 4 "changed profile data"
       FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b
@@ -193,5 +198,22 @@ else
         fail "accepted context marker on the wrong line"
       fi
       cmp -s "$STAMP" valid-stamp || fail "advanced stamp for misplaced marker"
+
+      # Output is opt-in, shares a line with its context marker, and is bounded
+      # to half the served window when switching back to a 16384-token context.
+      cat > short-context.jsonc <<'EOF'
+      { "short": { "limit": { "context": 262144, "output": 32768 } } // amon-din:nardol-context amon-din:nardol-output
+      }
+      EOF
+      unset FAKE_NO_SERVICE
+      OPENCODE_CONFIG_FILE=$PWD/short-context.jsonc FAKE_CTX=16384 FAKE_ID='"muse-glimmer-1.5"' amon-din-opencode-sync short-context
+      grep -q '"context": 16384, "output": 8192' short-context.jsonc || fail "short context did not bound output to half the window"
+      expect 15 9 "short-context output bound"
+      cp "$STAMP" valid-stamp
+      printf '%s\n' '{ "limit": { "context": 8192, "output": 4096 } } // amon-din:nardol-output' > misplaced-output.jsonc
+      if OPENCODE_CONFIG_FILE=$PWD/misplaced-output.jsonc FAKE_CTX=16384 amon-din-opencode-sync misplaced-output; then
+        fail "accepted output marker without a same-line context marker"
+      fi
+      cmp -s "$STAMP" valid-stamp || fail "advanced stamp for misplaced output marker"
       touch $out
     ''
