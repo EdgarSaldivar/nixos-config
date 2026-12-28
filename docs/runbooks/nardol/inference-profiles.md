@@ -126,10 +126,10 @@ repo=WaveCut/Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all
 rev=1597a638e32b4bdcc05945ce9aede96f578dbbf2
 file=Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer
 sha=6bebf193df6808a0d0d500f57deab196e4d1cd323c0e10bf76e2d8201deb934d
-cd /srv/inference/gguf
-sudo curl -fL -C - -o "$file.part" "https://huggingface.co/$repo/resolve/$rev/$file"
-printf '%s  %s\n' "$sha" "$file.part" | sudo sha256sum -c -
-sudo mv "$file.part" "$file"
+dest=/srv/inference/gguf/$file
+sudo curl -fL -C - -o "$dest.part" "https://huggingface.co/$repo/resolve/$rev/$file"
+printf '%s  %s\n' "$sha" "$dest.part" | sudo sha256sum -c -
+sudo mv "$dest.part" "$dest"
 ```
 
 Select the model in Amon Dîn on the Mac or run this on nardol.
