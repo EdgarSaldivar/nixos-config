@@ -97,8 +97,8 @@ let
 
   # Keep opencode's context limit for nardol equal to what nardol is serving.
   #
-  # ⛔ OPENCODE CANNOT LEARN THIS BY ITSELF. Every profile serves its model as
-  # "default", and opencode 2.0 neither reads max_model_len from a custom
+  # ⛔ OPENCODE CANNOT LEARN THIS BY ITSELF. NInfer uses distinct model IDs.
+  # Other engines use "default". OpenCode 2.0 neither reads max_model_len from a custom
   # provider's /v1/models (a model without "limit" gets a built-in 200000) nor
   # discovers ik_llama (its vLLM discovery keeps only cards owned by "vllm";
   # ik's say "llamacpp"). Measured 2026-10-11. A limit above the served window
@@ -106,10 +106,11 @@ let
   # compacts early: 37888 against a 147456 model left ~13k usable after the
   # system prompt and the 16k output reserve.
   #
-  # So this rewrites the number in opencode's config and reloads opencode. Only
-  # lines carrying the marker `amon-din:nardol-context` are touched, so the rest
-  # of a hand-edited JSONC file is left alone, and a config without the marker
-  # is never modified.
+  # So this rewrites the number and served model ID in opencode's config and
+  # reloads opencode. Only lines carrying `amon-din:nardol-context` or
+  # `amon-din:nardol-model` are touched, so the rest of a hand-edited JSONC
+  # file is left alone. The model marker is independent: older context-only
+  # configs continue to work without requiring a modelID entry.
   #
   # ⛔ ONE REQUEST PER CHANGE, NEVER PER POLL. The menu calls this every minute
   # with the profile the lease reports serving; it returns before touching
@@ -134,35 +135,87 @@ let
       OC=''${OPENCODE_CONFIG_FILE:-$(pref opencode_config)}
       OC=''${OC:-$HOME/.config/opencode/opencode.jsonc}
       STAMP="$HOME/.config/amon-din/opencode-synced"
-      MARK='amon-din:nardol-context'
+      CONTEXT_MARK='amon-din:nardol-context'
+      MODEL_MARK='amon-din:nardol-model'
       # The profile nardol reports serving. Without one, sync unconditionally.
       profile=''${1:-}
       syncIdentity="$profile:${profilesHash}"
 
-      [ -f "$OC" ] && grep -q "$MARK" "$OC" || exit 0
+      [ -f "$OC" ] || exit 0
+      grep -q -e "$CONTEXT_MARK" -e "$MODEL_MARK" "$OC" || exit 0
       if [ -n "$profile" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$syncIdentity" ]; then
         exit 0
       fi
 
-      ctx=$(curl -s --max-time 5 "http://$HOST:8000/v1/models" | jq -r '.data[0].max_model_len // empty' 2>/dev/null || true)
-      if ! [[ "$ctx" =~ ^[0-9]+$ ]] || [ "$ctx" -lt 8192 ]; then
-        echo "amon-din-opencode-sync: nardol reported no usable context ('$ctx'); left as is" >&2
-        exit 1
+      models=$(curl -s --max-time 5 "http://$HOST:8000/v1/models" 2>/dev/null || true)
+      contextChanged=0
+      modelChanged=0
+      inputChanged=0
+      if grep -q "$CONTEXT_MARK" "$OC"; then
+        ctx=$(printf '%s' "$models" | jq -r '.data[0].max_model_len // empty' 2>/dev/null || true)
+        if ! [[ "$ctx" =~ ^[0-9]+$ ]] || [ "$ctx" -lt 8192 ]; then
+          echo "amon-din-opencode-sync: nardol reported no usable context ('$ctx'); left as is" >&2
+          exit 1
+        fi
+        cur=$(grep "$CONTEXT_MARK" "$OC" | sed -nE 's/.*"context":[[:space:]]*([0-9]+).*/\1/p' | sort -u | tr '\n' ' ')
+        if [ "$cur" != "$ctx " ]; then
+          contextChanged=1
+        fi
       fi
-
-      cur=$(grep "$MARK" "$OC" | sed -nE 's/.*"context":[[:space:]]*([0-9]+).*/\1/p' | sort -u | tr '\n' ' ')
-      if [ "$cur" != "$ctx " ]; then
+      if grep -q "$MODEL_MARK" "$OC"; then
+        markedModels=$(grep -c "$MODEL_MARK" "$OC")
+        modelFields=$(grep "$MODEL_MARK" "$OC" | sed -nE 's/.*"modelID":[[:space:]]*"([^"]*)".*/\1/p' | wc -l | tr -d ' ')
+        if [ "$modelFields" != "$markedModels" ]; then
+          echo "amon-din-opencode-sync: every nardol model marker must share a modelID line; left as is" >&2
+          exit 1
+        fi
+        model=$(printf '%s' "$models" | jq -r '.data[0].id // empty' 2>/dev/null || true)
+        # This value is interpolated into sed below. Restrict it to OpenCode's
+        # ordinary model-ID alphabet so malformed server output cannot rewrite
+        # another part of a JSONC file.
+        if ! [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]]; then
+          echo "amon-din-opencode-sync: nardol reported no safe model ID ('$model'); left as is" >&2
+          exit 1
+        fi
+        modelCur=$(grep "$MODEL_MARK" "$OC" | sed -nE 's/.*"modelID":[[:space:]]*"([^"]*)".*/\1/p' | sort -u | tr '\n' ' ')
+        if [ "$modelCur" != "$model " ]; then
+          modelChanged=1
+        fi
+      fi
+      # NInfer publishes vision support. Preserve the existing image capability
+      # on older engines that omit modalities.
+      if grep -q 'amon-din:nardol-input' "$OC"; then
+        inputs='["text", "image"]'
+        if printf '%s' "$models" | jq -e '.data[0].modalities.vision == false' >/dev/null; then
+          inputs='["text"]'
+        fi
+        if grep 'amon-din:nardol-input' "$OC" | grep -Fv "\"input\": $inputs" >/dev/null; then
+          inputChanged=1
+        fi
+      fi
+      # Validate every requested value before changing either field. A bad
+      # model ID must not leave a context-only partial update behind.
+      if [ "$contextChanged" = 1 ]; then
         # ⚠️ GNU sed, not BSD: runtimeInputs supplies gnused, so plain -i, which
         # keeps the file's mode.
-        sed -i -E "/$MARK/ s/(\"context\":[[:space:]]*)[0-9]+/\1$ctx/" "$OC"
+        sed -i -E "/$CONTEXT_MARK/ s/(\"context\":[[:space:]]*)[0-9]+/\1$ctx/" "$OC"
+      fi
+      if [ "$modelChanged" = 1 ]; then
+        sed -i -E "/$MODEL_MARK/ s/(\"modelID\":[[:space:]]*)\"[^\"]*\"/\1\"$model\"/" "$OC"
+      fi
+      if [ "$inputChanged" = 1 ]; then
+        sed -i -E "/amon-din:nardol-input/ s/\"input\":[[:space:]]*\[[^]]*\]/\"input\": $inputs/" "$OC"
+      fi
+      changed=$((contextChanged || modelChanged || inputChanged))
+      if [ "$changed" = 1 ]; then
         # Only a running service has a config to reload; never start one.
         if pgrep -f 'opencode serve --service' >/dev/null; then
           oc=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v opencode || true)
           [ -n "$oc" ] && "$oc" reload >/dev/null 2>&1 || true
         fi
-        echo "opencode: nardol context ''${cur% } -> $ctx"
+        echo "opencode: nardol config synchronized"
         if [ "$(pref notify)" != 0 ]; then
-          /usr/bin/osascript -e "display notification \"Context now $ctx tokens''${profile:+ ($profile)}\" with title \"opencode · nardol\"" >/dev/null 2>&1 || true
+          /usr/bin/osascript -e "display notification \"Nardol model settings updated''${profile:+ ($profile)}\" with title \"opencode · nardol\"" >/dev/null 2>&1 || true
         fi
       fi
       [ -z "$profile" ] || { mkdir -p "$(dirname "$STAMP")"; printf '%s\n' "$syncIdentity" > "$STAMP"; }

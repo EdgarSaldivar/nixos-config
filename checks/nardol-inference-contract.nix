@@ -18,6 +18,7 @@ let
   batch = profileData.profiles."glm-4.6v-flash";
   single = profileData.profiles."glm-4.6v-flash-single";
   muse = profileData.profiles."muse-glimmer-1.5-30b-uncensored";
+  qwen4 = profileData.profiles."qwen4-35b-a3b";
 
   # Inspect the generated command for each named profile, rather than only
   # checking that the argument-building source contains a flag somewhere.
@@ -27,6 +28,7 @@ let
       lib.splitString "\n" (builtins.elemAt (lib.splitString "\n${name})\n" launcherText) 1)
     );
   museCommand = profileCommand "muse-glimmer-1.5-30b-uncensored";
+  qwen4Command = profileCommand "qwen4-35b-a3b";
   batchCommand = profileCommand "glm-4.6v-flash";
   singleCommand = profileCommand "glm-4.6v-flash-single";
 
@@ -107,7 +109,10 @@ let
     "reasoningParser"
     "toolCallParser"
   ];
-  ninferOnly = [ "ninferFile" ];
+  ninferOnly = [
+    "ninferFile"
+    "modelId"
+  ];
 
   # A profile's own image must be content-addressed like the module's: a
   # registry digest, or a local build pinned by its image ID. A tag on a local
@@ -170,7 +175,10 @@ let
     in
     (p.engine == "vllm" && p.model == null)
     || (p.engine == "llama-cpp" && p.ggufFile == null)
-    || (p.engine == "ninfer" && (p.ninferFile == null || p.kvType == null || p.image == null))
+    || (
+      p.engine == "ninfer"
+      && (p.ninferFile == null || p.modelId == null || p.kvType == null || p.image == null)
+    )
   ) profileNames;
 
   # A profile asking for an mtp stage without a draft head only works when the
@@ -208,22 +216,49 @@ else if conflictingKvBudgets != [ ] then
 else if
   muse.engine != "ninfer"
   || muse.ninferFile != "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer"
+  || muse.modelId != "muse-glimmer-1.5"
   || !(lib.hasPrefix "ghcr.io/iamwavecut/ninfer-all@sha256:" muse.image)
-  || muse.maxModelLen != 131072
+  || muse.maxModelLen != 262144
   || !(lib.all (arg: lib.hasInfix arg museCommand) [
     "${ggufRoot}:/models:ro"
     "${muse.image} serve /models/${muse.ninferFile}"
-    "--model-id default"
-    "--max-context 131072"
+    "--model-id muse-glimmer-1.5"
+    "--max-context 262144"
     "--kv-dtype sk4v4"
     "--nvfp4-w4a8-int"
     "--vision --vision-residency overlay"
+    "--default-max-tokens 16384"
+    "--kv-capacity auto"
+    "--max-concurrency 4"
+    "--host 0.0.0.0 --port 8080"
+  ])
+then
+  throw "nardol inference: Muse Glimmer must use its pinned nInfer image, model ID, relative NVFP4 file, and configured 262144-token window"
+
+else if
+  qwen4.engine != "ninfer"
+  || qwen4.ninferFile != "Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer"
+  || qwen4.modelId != "qwen4-35b-a3b"
+  || qwen4.image != muse.image
+  || qwen4.maxModelLen != 262144
+  || qwen4.kvType != "int8"
+  || !(lib.all (arg: lib.hasInfix arg qwen4Command) [
+    "${ggufRoot}:/models:ro"
+    "${qwen4.image} serve /models/${qwen4.ninferFile}"
+    "--model-id qwen4-35b-a3b"
+    "--max-context 262144"
+    "--kv-dtype int8"
+    "--ngram-table /models/Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer"
+    "--ngram-residency ram"
+    "--spec mtp"
+    "--draft-tokens 3"
+    "--lm-head-draft"
     "--default-max-tokens 16384"
     "--max-concurrency 1"
     "--host 0.0.0.0 --port 8080"
   ])
 then
-  throw "nardol inference: Muse Glimmer must use its pinned nInfer image, relative NVFP4 file, and configured 131072-token window"
+  throw "nardol inference: Qwen4 35B A3B must use its pinned nInfer image, n-gram table, MTP flags, and 262144-token window"
 
 else if
   batch.engine != "vllm"

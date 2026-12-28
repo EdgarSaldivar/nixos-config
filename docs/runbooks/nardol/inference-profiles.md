@@ -110,45 +110,69 @@ sudo docker run --rm -v /srv/inference:/root/.cache/huggingface \
   --entrypoint hf vllm/vllm-openai@sha256:<pinned digest> download <repo>
 ```
 
-## Muse Glimmer 1.5 30B (uncensored)
+## Muse Glimmer and Qwen4 on NInfer-all
 
-`muse-glimmer-1.5-30b-uncensored` is the single-sequence, 131072-token nInfer
-profile for WaveCut's Muse-Glimmer 1.5 30B uncensored NVFP4 checkpoint. It is
-selectable from the same Amon Dîn **Model** menu as every built-in profile and
-is not the default.
+Select one profile in Amon Dîn’s **Model** menu. Each accepts a 262144-token
+window including the reply and defaults to 16384 output tokens.
 
-On nardol, stage the 17.98 GiB file and verify its SHA-256 before placing it
-in the directory mounted read-only at `/models`.
+| Profile | OpenAI model ID | Requests | Cache |
+|---|---|---:|---|
+| `muse-glimmer-1.5-30b-uncensored` | `muse-glimmer-1.5` | 4 | sk4v4, automatic capacity |
+| `qwen4-35b-a3b` | `qwen4-35b-a3b` | 1 | int8 |
+
+Muse enables vision with overlay residency. Qwen4 uses WaveCut’s UD-IQ4_XS
+checkpoint and its MTP head with three draft tokens. Reserve 38.15 GiB of
+host RAM for the separate BF16 n-gram table. The engine can warn that the
+table differs from the embedded IQ4_NL reference. The
+[model card](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-all)
+recommends BF16.
+
+On nardol, stage each missing file and verify its SHA-256 before the container
+reads it under `/models`. The three files together need about 76.3 GiB.
 
 ```sh
 set -eu
-repo=WaveCut/Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all
-rev=1597a638e32b4bdcc05945ce9aede96f578dbbf2
-file=Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer
-sha=6bebf193df6808a0d0d500f57deab196e4d1cd323c0e10bf76e2d8201deb934d
-dest=/srv/inference/gguf/$file
-sudo curl -fL -C - -o "$dest.part" "https://huggingface.co/$repo/resolve/$rev/$file"
-printf '%s  %s\n' "$sha" "$dest.part" | sudo sha256sum -c -
-sudo mv "$dest.part" "$dest"
+download_ninfer_file() {
+  dest=/srv/inference/gguf/$3
+  if ! sudo test -f "$dest"; then
+    sudo curl -fL -C - -o "$dest.part" "https://huggingface.co/WaveCut/$1/resolve/$2/$3"
+    printf '%s  %s\n' "$4" "$dest.part" | sudo sha256sum -c - || return 1
+    sudo mv "$dest.part" "$dest"
+  else
+    printf '%s  %s\n' "$4" "$dest" | sudo sha256sum -c -
+  fi
+}
+download_ninfer_file Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all \
+  1597a638e32b4bdcc05945ce9aede96f578dbbf2 \
+  Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer \
+  6bebf193df6808a0d0d500f57deab196e4d1cd323c0e10bf76e2d8201deb934d
+download_ninfer_file Qwen4-35B-A3B-UD-IQ4_XS-NInfer-all \
+  38b9a3d03b29d1879b4d3c6142ab639eec748d36 \
+  Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer \
+  27d44f12ff04f6609391fed9882408aea60644f7623cf0198d451cba17420e48
+download_ninfer_file Qwen4-35B-A3B-ngram-table-NInfer-all \
+  4e81eccacbc8ce049b043784fd1207049b78e394 \
+  Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer \
+  2dae82829102881527d4f8401146638d121c784cdbd622dd7661d9a6ae3d5c7b
 ```
 
-Select the model in Amon Dîn on the Mac or run this on nardol.
+To test Qwen4 on nardol, switch profiles and check the advertised ID before
+sending a chat request. For Muse use its profile and model ID from the table.
 
 ```sh
-sudo nardol-model switch muse-glimmer-1.5-30b-uncensored
-```
-
-After the switch succeeds, verify both the selected profile and its OpenAI
-endpoint. Use the shared alias `default` for chat requests.
-
-```sh
-journalctl -u docker-ikllama -n 50 | grep 'inference: serving profile'
+sudo nardol-model switch qwen4-35b-a3b
 curl -fsS http://localhost:8000/health
 curl -fsS http://localhost:8000/v1/models
 curl -fsS http://localhost:8000/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"default","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":128}'
+  -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":128}'
 ```
+
+On the Mac, mark each Nardol `modelID` line in OpenCode’s JSONC with
+`// amon-din:nardol-model` and its `limit` line with
+`// amon-din:nardol-context`. Mark the capabilities line containing `"input"`
+with `// amon-din:nardol-input` to follow vision support. Amon Dîn reads the ID and context from
+`/v1/models` when the serving profile changes.
 
 ## Patched vLLM image
 
