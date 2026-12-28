@@ -23,6 +23,18 @@ in
         a game-streaming host sets this; an inference-only host leaves it off.
       '';
     };
+
+    skipTpcMask = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "0x[0-9a-f]+");
+      default = null;
+      example = "0x800";
+      description = ''
+        Core pairs (TPCs) no CUDA job may use, one bit per pair, for a card with
+        a faulty core. The mask is built into this host's libcuda.so, so every
+        CUDA program and container gets it (pkgs/skipcore). null leaves the
+        driver exactly as NVIDIA ships it.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -78,13 +90,23 @@ in
       # via mkDriver instead of tracking the older nixpkgs production branch.
       # Every consumer is x86_64, so no aarch64 hash is needed.
       # Source: https://www.nvidia.com/en-us/drivers/details/272964/
-      package = config.boot.kernelPackages.nvidiaPackages.mkDriver {
-        version = "595.99.02";
-        sha256_64bit = "sha256-6HR3lYv3YwcFSTJL1a1slI66btIQ5EAFs+/4SUD24ew=";
-        openSha256 = "sha256-T36x/jx8yQ8l3LFp1rZIrTfcSwbGy8YSAvXOUSptpb4=";
-        settingsSha256 = "sha256-GYCcnxfKPrTCrsmd25sMyzfC5cqJQJx0c31haooyTYM=";
-        persistencedSha256 = "sha256-VyKtF/HdHPQrHHK6opSO69M72LmnGZtauuchj9uuje8=";
-      };
+      package =
+        let
+          driver = config.boot.kernelPackages.nvidiaPackages.mkDriver {
+            version = "595.99.02";
+            sha256_64bit = "sha256-6HR3lYv3YwcFSTJL1a1slI66btIQ5EAFs+/4SUD24ew=";
+            openSha256 = "sha256-T36x/jx8yQ8l3LFp1rZIrTfcSwbGy8YSAvXOUSptpb4=";
+            settingsSha256 = "sha256-GYCcnxfKPrTCrsmd25sMyzfC5cqJQJx0c31haooyTYM=";
+            persistencedSha256 = "sha256-VyKtF/HdHPQrHHK6opSO69M72LmnGZtauuchj9uuje8=";
+          };
+        in
+        if cfg.skipTpcMask == null then
+          driver
+        else
+          import ../../../pkgs/skipcore {
+            inherit driver;
+            mask = cfg.skipTpcMask;
+          };
     };
 
     # GPU passthrough into containers (Wolf and inference on nardol). NixOS
