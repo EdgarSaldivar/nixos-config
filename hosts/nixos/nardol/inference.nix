@@ -225,6 +225,29 @@ let
       ]
       ++ llamaCppProfileArgs p;
 
+      ninfer = [
+        "--ulimit"
+        "memlock=-1"
+        "-p"
+        "${toString cfg.port}:8080"
+        "-v"
+        "${ggufRoot}:/models:ro"
+        p.image
+        "serve"
+        "/models/${p.ninferFile}"
+        "--model-id"
+        "default"
+        "--max-context"
+        (toString p.maxModelLen)
+        "--kv-dtype"
+        p.kvType
+        "--host"
+        "0.0.0.0"
+        "--port"
+        "8080"
+      ]
+      ++ p.extraArgs;
+
       vllm = engine.vllmContainerArgs cfg (toString cfg.port) p;
     }
     .${p.engine};

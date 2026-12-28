@@ -1,7 +1,7 @@
 # Inference profiles on nardol
 
-A profile is a model plus the engine that serves it: ik-llama, vLLM or mainline
-llama.cpp. Profiles are data in
+A profile is a model plus the engine that serves it: ik-llama, vLLM, mainline
+llama.cpp, or nInfer. Profiles are data in
 [`lib/inference-profiles.nix`](../../../lib/inference-profiles.nix), and the
 measured reasons behind each one are written next to it there. Every profile
 runs in the same unit, `docker-ikllama.service`. The unit's launcher reads the
@@ -100,6 +100,7 @@ The weights live on the host and are not in git.
 |---|---|---|
 | ik-llama, llama-cpp | `/srv/inference/gguf/` (vision files in `vision/`) | `hf download <repo> <file> --local-dir ...` |
 | vLLM | Hugging Face cache under `/srv/inference/hub/` | `hf download <repo>` |
+| nInfer | `/srv/inference/gguf/` | the pinned file download below |
 
 The launcher runs vLLM with `HF_HUB_OFFLINE=1`, so a missing checkpoint fails
 at start instead of downloading. The `hf` CLI is in the pinned vLLM image:
@@ -107,6 +108,46 @@ at start instead of downloading. The `hf` CLI is in the pinned vLLM image:
 ```sh
 sudo docker run --rm -v /srv/inference:/root/.cache/huggingface \
   --entrypoint hf vllm/vllm-openai@sha256:<pinned digest> download <repo>
+```
+
+## Muse Glimmer 1.5 30B (uncensored)
+
+`muse-glimmer-1.5-30b-uncensored` is the single-sequence, 131072-token nInfer
+profile for WaveCut's Muse-Glimmer 1.5 30B uncensored NVFP4 checkpoint. It is
+selectable from the same Amon Dîn **Model** menu as every built-in profile and
+is not the default.
+
+On nardol, stage the 17.98 GiB file and verify its SHA-256 before placing it
+in the directory mounted read-only at `/models`.
+
+```sh
+set -eu
+repo=WaveCut/Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all
+rev=1597a638e32b4bdcc05945ce9aede96f578dbbf2
+file=Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer
+sha=6bebf193df6808a0d0d500f57deab196e4d1cd323c0e10bf76e2d8201deb934d
+cd /srv/inference/gguf
+sudo curl -fL -C - -o "$file.part" "https://huggingface.co/$repo/resolve/$rev/$file"
+printf '%s  %s\n' "$sha" "$file.part" | sudo sha256sum -c -
+sudo mv "$file.part" "$file"
+```
+
+Select the model in Amon Dîn on the Mac or run this on nardol.
+
+```sh
+sudo nardol-model switch muse-glimmer-1.5-30b-uncensored
+```
+
+After the switch succeeds, verify both the selected profile and its OpenAI
+endpoint. Use the shared alias `default` for chat requests.
+
+```sh
+journalctl -u docker-ikllama -n 50 | grep 'inference: serving profile'
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/v1/models
+curl -fsS http://localhost:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"default","messages":[{"role":"user","content":"Reply with OK"}],"max_tokens":128}'
 ```
 
 ## Patched vLLM image
