@@ -114,12 +114,14 @@ else
       expect 2 2 "same-context model switch"
 
       # A switch is followed when both settings change.
-      export FAKE_VISION=false
+      # Simulate a client with the old text-only Qwen capability.
+      sed -i 's/"input": \["text", "image"\]/"input": ["text"]/' $OC
+      export FAKE_VISION=true
       FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
       [ "$(grep -c '"context": 262144' $OC)" = 2 ] || fail "a switch was not followed"
       [ "$(grep -c '"modelID": "qwen4-35b-a3b"' $OC)" = 2 ] || fail "model switch was not followed"
       [ "$(grep -c '"output": 32768' $OC)" = 2 ] || fail "qwen long-context reserve was not raised"
-      grep -Fq '"input": ["text"]' $OC || fail "text-only profile advertised images"
+      grep -Fq '"input": ["text", "image"]' $OC || fail "Qwen4 vision was not enabled"
       expect 3 3 "switch"
 
       # A name-only stamp from an older package must be queried once, even
@@ -189,8 +191,8 @@ else
       expect 12 7 "input-only config"
 
       printf '%s\n' '"modelID": "default" // amon-din:nardol-model' >> input.jsonc
-      OPENCODE_CONFIG_FILE=$PWD/input.jsonc FAKE_VISION=false FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync input-only
-      grep -Fq '"modelID": "qwen4-35b-a3b"' input.jsonc || fail "new marker ignored for unchanged profile"
+      OPENCODE_CONFIG_FILE=$PWD/input.jsonc FAKE_VISION=false FAKE_ID='"text-only"' amon-din-opencode-sync input-only
+      grep -Fq '"modelID": "text-only"' input.jsonc || fail "new marker ignored for unchanged profile"
       expect 13 8 "new marker"
       cp "$STAMP" valid-stamp
       printf '%s\n' '{ "limit": { // amon-din:nardol-context' '"context": 8192 } }' > misplaced.jsonc
@@ -209,6 +211,9 @@ else
       OPENCODE_CONFIG_FILE=$PWD/short-context.jsonc FAKE_CTX=16384 FAKE_ID='"muse-glimmer-1.5"' amon-din-opencode-sync short-context
       grep -q '"context": 16384, "output": 8192' short-context.jsonc || fail "short context did not bound output to half the window"
       expect 15 9 "short-context output bound"
+      OPENCODE_CONFIG_FILE=$PWD/short-context.jsonc FAKE_CTX=262144 FAKE_ID='"muse-glimmer-1.5"' amon-din-opencode-sync muse-glimmer-1.5-30b-uncensored
+      grep -q '"context": 262144, "output": 32768' short-context.jsonc || fail "Muse did not receive 32k output"
+      expect 16 10 "Muse output"
       cp "$STAMP" valid-stamp
       printf '%s\n' '{ "limit": { "context": 8192, "output": 4096 } } // amon-din:nardol-output' > misplaced-output.jsonc
       if OPENCODE_CONFIG_FILE=$PWD/misplaced-output.jsonc FAKE_CTX=16384 amon-din-opencode-sync misplaced-output; then
