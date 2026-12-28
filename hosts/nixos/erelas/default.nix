@@ -61,4 +61,19 @@
     ipmitool
     freeipmi
   ];
+
+  # Generic container runtime, not tied to any workload: GPU containers
+  # (inference, the Stash VLM test rig) pin by UUID, as edoras does, so a
+  # second card added later cannot be grabbed by accident.
+  virtualisation.docker = {
+    enable = true;
+    daemon.settings.log-driver = "journald";
+    autoPrune = {
+      enable = true;
+      dates = "weekly";
+      flags = [ "--filter=until=720h" ];
+    };
+  };
+  hardware.nvidia-container-toolkit.device-name-strategy = "uuid";
+  users.users.edgar.extraGroups = [ "docker" ];
 }
