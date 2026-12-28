@@ -122,15 +122,15 @@ including chat templates.
 | `muse-glimmer-1.5-30b-uncensored` | `muse-glimmer-1.5` | 4 | sk4v4, automatic capacity |
 | `qwen4-35b-a3b` | `qwen4-35b-a3b` | 1 | int8 |
 
-Both profiles use vision overlay. Qwen4 uses WaveCut’s UD-IQ4_XS
-checkpoint and its MTP head with three draft tokens. Reserve 38.15 GiB of
-host RAM for the separate BF16 n-gram table. The engine can warn that the
-table differs from the embedded IQ4_NL reference. The
-[model card](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-all)
-recommends BF16.
+Both profiles enable vision with overlay residency. Qwen4 uses WaveCut’s
+uncensored DealignAI Q4_K_M checkpoint (22.31 GiB) with three MTP draft tokens.
+Allow about 18 GiB of host RAM for routed experts and 38.15 GiB for the BF16
+n-gram table, plus the engine’s working memory. NInfer caches frequently used
+experts on the GPU, as recommended for 24 GB cards in the
+[model card](https://huggingface.co/WaveCut/Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-NInfer-all).
 
 On nardol, stage each missing file and verify its SHA-256 before the container
-reads it under `/models`. The three files together need about 76.3 GiB.
+reads it under `/models`. The three files together need about 78.4 GiB.
 
 ```sh
 set -eu
@@ -148,10 +148,10 @@ download_ninfer_file Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all \
   1597a638e32b4bdcc05945ce9aede96f578dbbf2 \
   Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer \
   6bebf193df6808a0d0d500f57deab196e4d1cd323c0e10bf76e2d8201deb934d
-download_ninfer_file Qwen4-35B-A3B-UD-IQ4_XS-NInfer-all \
-  38b9a3d03b29d1879b4d3c6142ab639eec748d36 \
-  Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer \
-  27d44f12ff04f6609391fed9882408aea60644f7623cf0198d451cba17420e48
+download_ninfer_file Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-NInfer-all \
+  927c87af3f045215dc034ad470ec999088cb493c \
+  Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer \
+  93fc29af788c2e33fa3775e3bd52579a5576ebdc8a8f376bb684a97af8761bdc
 download_ninfer_file Qwen4-35B-A3B-ngram-table-NInfer-all \
   4e81eccacbc8ce049b043784fd1207049b78e394 \
   Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer \

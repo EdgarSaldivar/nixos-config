@@ -237,7 +237,7 @@ then
 
 else if
   qwen4.engine != "ninfer"
-  || qwen4.ninferFile != "Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer"
+  || qwen4.ninferFile != "Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer"
   || qwen4.modelId != "qwen4-35b-a3b"
   || qwen4.image != muse.image
   || qwen4.maxModelLen != 262144
@@ -248,6 +248,7 @@ else if
     "--model-id qwen4-35b-a3b"
     "--max-context 262144"
     "--kv-dtype int8"
+    "--expert-residency host"
     "--ngram-table /models/Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer"
     "--ngram-residency ram"
     "--spec mtp"
