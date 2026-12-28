@@ -165,7 +165,7 @@ in
     "qwen4-35b-a3b" = {
       engine = "ninfer";
       label = "Qwen4 35B A3B";
-      summary = "Text-only Qwen4 35B A3B with MTP speculative decoding and 262k context.";
+      summary = "Qwen4 35B A3B with vision, MTP speculative decoding and 262k context.";
       ninferFile = "Qwen4-35B-A3B-UD-IQ4_XS-ninfer-v3.ninfer";
       image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
       modelId = "qwen4-35b-a3b";
@@ -181,6 +181,9 @@ in
         "--draft-tokens"
         "3"
         "--lm-head-draft"
+        "--vision"
+        "--vision-residency"
+        "overlay"
         "--max-concurrency"
         "1"
       ];

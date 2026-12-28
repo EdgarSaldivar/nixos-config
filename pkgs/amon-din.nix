@@ -108,7 +108,7 @@ let
   #
   # So this rewrites the number and served model ID in opencode's config and
   # reloads opencode. Only lines carrying `amon-din:nardol-context`,
-  # `amon-din:nardol-model` or `amon-din:nardol-input` are touched, so the rest of a hand-edited JSONC
+  # `amon-din:nardol-output`, `amon-din:nardol-model` or `amon-din:nardol-input` are touched, so the rest of a hand-edited JSONC
   # file is left alone. The model marker is independent: older context-only
   # configs continue to work without requiring a modelID entry.
   #
@@ -136,6 +136,7 @@ let
       OC=''${OC:-$HOME/.config/opencode/opencode.jsonc}
       STAMP="$HOME/.config/amon-din/opencode-synced"
       CONTEXT_MARK='amon-din:nardol-context'
+      OUTPUT_MARK='amon-din:nardol-output'
       MODEL_MARK='amon-din:nardol-model'
       INPUT_MARK='amon-din:nardol-input'
       # The profile nardol reports serving. Without one, sync unconditionally.
@@ -144,12 +145,12 @@ let
         # Hash the marked settings after an edit too, so our own rewrite
         # does not cause a second request on the next menu refresh.
         local digest
-        digest=$(grep -e "$CONTEXT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" | sha256sum)
+        digest=$(grep -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" | sha256sum)
         printf '%s' "$profile:${profilesHash}:$digest"
       }
 
       [ -f "$OC" ] || exit 0
-      grep -q -e "$CONTEXT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" || exit 0
+      grep -q -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" || exit 0
       if [ -n "$profile" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$(sync_identity)" ]; then
         exit 0
       fi
@@ -158,11 +159,14 @@ let
       printf '%s' "$models" | jq -e '.data[0] | type == "object"' >/dev/null || exit 1
       # A misplaced marker must not advance the stamp after a no-op edit.
       if grep "$CONTEXT_MARK" "$OC" | grep -Ev '"context":[[:space:]]*[0-9]+' >/dev/null ||
+         grep "$OUTPUT_MARK" "$OC" | grep -Ev '"output":[[:space:]]*[0-9]+' >/dev/null ||
+         grep "$OUTPUT_MARK" "$OC" | grep -Fv "$CONTEXT_MARK" >/dev/null ||
          grep "$INPUT_MARK" "$OC" | grep -Ev '"input":[[:space:]]*\[[^]]*\]' >/dev/null; then
         echo "amon-din-opencode-sync: place each marker beside its value" >&2
         exit 1
       fi
       contextChanged=0
+      outputChanged=0
       modelChanged=0
       inputChanged=0
       if grep -q "$CONTEXT_MARK" "$OC"; then
@@ -174,6 +178,23 @@ let
         cur=$(grep "$CONTEXT_MARK" "$OC" | sed -nE 's/.*"context":[[:space:]]*([0-9]+).*/\1/p' | sort -u | tr '\n' ' ')
         if [ "$cur" != "$ctx " ]; then
           contextChanged=1
+        fi
+      fi
+      if grep -q "$OUTPUT_MARK" "$OC"; then
+        # OpenCode's established reserve is 16k.  Two long-context profiles
+        # can use 32k, but never reserve more than half the served window.
+        output=16384
+        outputModel=$(printf '%s' "$models" | jq -r '.data[0].id // empty' 2>/dev/null || true)
+        if [ "$ctx" = 262144 ] && { [ "$outputModel" = muse-glimmer-1.5 ] || [ "$outputModel" = qwen4-35b-a3b ]; }; then
+          output=32768
+        fi
+        halfContext=$((ctx / 2))
+        if [ "$output" -gt "$halfContext" ]; then
+          output=$halfContext
+        fi
+        curOutput=$(grep "$OUTPUT_MARK" "$OC" | sed -nE 's/.*"output":[[:space:]]*([0-9]+).*/\1/p' | sort -u | tr '\n' ' ')
+        if [ "$curOutput" != "$output " ]; then
+          outputChanged=1
         fi
       fi
       if grep -q "$MODEL_MARK" "$OC"; then
@@ -212,6 +233,9 @@ let
       edits=()
       if [ "$contextChanged" = 1 ]; then
         edits+=(-e "/$CONTEXT_MARK/ s/(\"context\":[[:space:]]*)[0-9]+/\1$ctx/")
+      fi
+      if [ "$outputChanged" = 1 ]; then
+        edits+=(-e "/$OUTPUT_MARK/ s/(\"output\":[[:space:]]*)[0-9]+/\1$output/")
       fi
       if [ "$modelChanged" = 1 ]; then
         edits+=(-e "/$MODEL_MARK/ s/(\"modelID\":[[:space:]]*)\"[^\"]*\"/\1\"$model\"/")

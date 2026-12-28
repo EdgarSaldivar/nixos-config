@@ -91,7 +91,8 @@ model ID `default`, which returns HTTP 404 on the named NInfer profiles.
 In **both** Nardol entries (thinking and fast), add
 `// amon-din:nardol-model` to the `modelID` line and
 `// amon-din:nardol-input` to the line containing the entire `input` array.
-Keep the context marker on the numeric `context` line. See the
+Put numeric `context` and `output` together on one line followed by
+`// amon-din:nardol-context amon-din:nardol-output`. See the
 [example](../nardol/inference-profiles.md#muse-glimmer-and-qwen4-on-ninfer-all).
 
 Update the standalone `amon-din-menubar` package. With polling enabled and
