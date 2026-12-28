@@ -17,6 +17,7 @@ let
   profileNames = lib.attrNames profileData.profiles;
   batch = profileData.profiles."glm-4.6v-flash";
   single = profileData.profiles."glm-4.6v-flash-single";
+  muse = profileData.profiles."muse-glimmer-1.5-30b-uncensored";
 
   # Inspect the generated command for each named profile, rather than only
   # checking that the argument-building source contains a flag somewhere.
@@ -25,6 +26,7 @@ let
     lib.findFirst (line: lib.hasInfix "exec docker " line) "" (
       lib.splitString "\n" (builtins.elemAt (lib.splitString "\n${name})\n" launcherText) 1)
     );
+  museCommand = profileCommand "muse-glimmer-1.5-30b-uncensored";
   batchCommand = profileCommand "glm-4.6v-flash";
   singleCommand = profileCommand "glm-4.6v-flash-single";
 
@@ -67,6 +69,20 @@ let
     ++ lib.mapAttrsToList (_: p: p.mmproj) profileData.profiles
   );
 
+  # nInfer consumes its checkpoint from /models, which is the read-only view
+  # of ggufRoot.  Unlike GGUF paths, its field is deliberately a relative
+  # filename: an absolute host path would leak into the container command and
+  # make the mount contract impossible to verify.
+  badNinferFiles = lib.filter (
+    name:
+    let
+      p = profileData.profiles.${name};
+    in
+    p.engine == "ninfer"
+    && p.ninferFile != null
+    && (lib.hasPrefix "/" p.ninferFile || lib.hasInfix "/../" "/${p.ninferFile}")
+  ) profileNames;
+
   # A field that belongs to another engine is ignored by this one, so setting
   # it reads as a choice and does nothing. Each engine's foreign fields:
   ggufOnly = [
@@ -91,6 +107,7 @@ let
     "reasoningParser"
     "toolCallParser"
   ];
+  ninferOnly = [ "ninferFile" ];
 
   # A profile's own image must be content-addressed like the module's: a
   # registry digest, or a local build pinned by its image ID. A tag on a local
@@ -103,16 +120,22 @@ let
     i != null && !(lib.hasInfix "@sha256:" i || lib.hasPrefix "sha256:" i)
   ) profileNames;
   foreign = {
-    ik-llama = vllmOnly;
-    llama-cpp = vllmOnly ++ [
-      "specStages"
-      "mtpRequantizeOutputTensor"
-      "cpuMoe"
-      "draftModel"
-      "batchSize"
-      "ubatchSize"
-    ];
-    vllm = ggufOnly;
+    ik-llama = vllmOnly ++ ninferOnly;
+    llama-cpp =
+      vllmOnly
+      ++ ninferOnly
+      ++ [
+        "specStages"
+        "mtpRequantizeOutputTensor"
+        "cpuMoe"
+        "draftModel"
+        "batchSize"
+        "ubatchSize"
+      ];
+    vllm = ggufOnly ++ ninferOnly;
+    # nInfer needs its own digest-pinned image just like vLLM, but none of
+    # vLLM's checkpoint or allocator knobs apply to it.
+    ninfer = ggufOnly ++ (lib.remove "image" vllmOnly);
   };
   badEngine = lib.filter (name: !(foreign ? ${profileData.profiles.${name}.engine})) profileNames;
   misplaced = lib.concatMap (
@@ -145,7 +168,9 @@ let
     let
       p = profileData.profiles.${name};
     in
-    (p.engine == "vllm" && p.model == null) || (p.engine == "llama-cpp" && p.ggufFile == null)
+    (p.engine == "vllm" && p.model == null)
+    || (p.engine == "llama-cpp" && p.ggufFile == null)
+    || (p.engine == "ninfer" && (p.ninferFile == null || p.kvType == null || p.image == null))
   ) profileNames;
 
   # A profile asking for an mtp stage without a draft head only works when the
@@ -168,6 +193,9 @@ if !lib.elem profileData.default profileNames then
 else if badPaths != [ ] then
   throw "nardol inference: GGUF outside ${ggufRoot}, the container cannot see it: ${toString badPaths}"
 
+else if badNinferFiles != [ ] then
+  throw "nardol inference: nInfer file(s) ${toString badNinferFiles} must be relative to the read-only /models mount"
+
 else if badEngine != [ ] then
   throw "nardol inference: profile(s) ${toString badEngine} name an engine the launcher does not know"
 
@@ -176,6 +204,26 @@ else if misplaced != [ ] then
 
 else if conflictingKvBudgets != [ ] then
   throw "nardol inference: profile(s) ${toString conflictingKvBudgets} set both fixed KV bytes and GPU utilization"
+
+else if
+  muse.engine != "ninfer"
+  || muse.ninferFile != "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer"
+  || !(lib.hasPrefix "ghcr.io/iamwavecut/ninfer-all@sha256:" muse.image)
+  || muse.maxModelLen != 131072
+  || !(lib.all (arg: lib.hasInfix arg museCommand) [
+    "${ggufRoot}:/models:ro"
+    "${muse.image} serve /models/${muse.ninferFile}"
+    "--model-id default"
+    "--max-context 131072"
+    "--kv-dtype sk4v4"
+    "--nvfp4-w4a8-int"
+    "--vision --vision-residency overlay"
+    "--default-max-tokens 16384"
+    "--max-concurrency 1"
+    "--host 0.0.0.0 --port 8080"
+  ])
+then
+  throw "nardol inference: Muse Glimmer must use its pinned nInfer image, relative NVFP4 file, and configured 131072-token window"
 
 else if
   batch.engine != "vllm"
@@ -297,8 +345,11 @@ then
 else if inference.ikLlamaImage == "ik-llama:local" || inference.ikLlamaImage == "ik-llama:next" then
   throw "nardol inference: ikLlamaImage pins a floating tag; use the revision tag the rebuild script printed"
 
-else if !lib.hasInfix "import ../lib/inference-profiles.nix" amonDinText then
-  throw "nardol inference: pkgs/amon-din.nix no longer reads the shared profile list; the Mac menu will drift"
+else if
+  !lib.hasInfix "profiles.profiles" amonDinText
+  || !lib.hasInfix "profiles ? import ../lib/inference-profiles.nix" amonDinText
+then
+  throw "nardol inference: Amon Din no longer derives its model menu from the shared profile data"
 
 else if
   !lib.hasInfix "nardol-local-seat-probe" amonDinText || !(amonDinPackages ? nardol-local-seat-probe)

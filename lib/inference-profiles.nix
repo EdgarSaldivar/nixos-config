@@ -47,6 +47,8 @@ let
     image = null; # null: the module's pinned vLLM image
     reasoningParser = null; # null: qwen3
     toolCallParser = null; # null: the module's toolCallParser
+    # NInfer-all uses the CUDA 13.4 image and a checkpoint relative to ggufRoot.
+    ninferFile = null;
     # All engines.
     maxModelLen = null;
     extraArgs = [ ];
@@ -134,6 +136,28 @@ in
       ggufFile = "/srv/inference/gguf/heretic/RVN-Q4_K_M-multilingual-mtp.gguf";
       mmproj = "/srv/inference/gguf/vision/mmproj-Qwen3.8-27B-Q8_0.gguf";
       maxModelLen = 147456;
+    };
+
+    # WaveCut/Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all. The .ninfer
+    # checkpoint is stored under ggufRoot and served by its own pinned image.
+    "muse-glimmer-1.5-30b-uncensored" = {
+      engine = "ninfer";
+      label = "Muse-Glimmer 1.5 30B (uncensored)";
+      summary = "NVFP4 vision, one request, 131k context.";
+      ninferFile = "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer";
+      image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
+      maxModelLen = 131072;
+      kvType = "sk4v4";
+      extraArgs = [
+        "--nvfp4-w4a8-int"
+        "--vision"
+        "--vision-residency"
+        "overlay"
+        "--default-max-tokens"
+        "16384"
+        "--max-concurrency"
+        "1"
+      ];
     };
 
     # ⛔ ONLY MODELS THAT FIT IN VRAM. The Qwen3.8-Flash-Next 125B profiles
