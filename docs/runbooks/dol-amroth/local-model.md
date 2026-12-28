@@ -84,10 +84,21 @@ where recall slipped.
 "thinking" models ran with thinking off and no sampling until they were moved.
 After editing, `opencode reload`; the background service keeps its config until then.
 
-The `nardol` provider's `limit.context` follows the model nardol serves: Amon Dîn
-rewrites it on every line ending `// amon-din:nardol-context` and reloads opencode
-when the serving profile changes (`amon-din-opencode-sync`; contract check
-`amon-din-opencode-sync-contract`). Lines without the marker are never touched.
+### Upgrade the Nardol provider before selecting NInfer
+
+An older setup with only `// amon-din:nardol-context` still sends the fixed
+model ID `default`, which returns HTTP 404 on the named NInfer profiles.
+In **both** Nardol entries (thinking and fast), add
+`// amon-din:nardol-model` to the `modelID` line and
+`// amon-din:nardol-input` to the line containing the entire `input` array.
+Keep the context marker on the numeric `context` line. See the
+[example](../nardol/inference-profiles.md#muse-glimmer-and-qwen4-on-ninfer-all).
+
+Update the standalone `amon-din-menubar` package. With polling enabled and
+Nardol ready, refresh Amon Dîn. Verify both marked IDs against
+`curl -fsS http://nardol:8000/v1/models` and run `opencode reload`.
+The menu then follows profile changes automatically. Unmarked fields,
+including those in the Mac provider, stay under manual control.
 
 ## Running agents from the phone
 
