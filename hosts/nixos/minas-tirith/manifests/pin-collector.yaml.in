@@ -456,7 +456,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
           envFrom:
-            - configMapRef: { name: pin-collector-api-config }
+            - configMapRef: { name: pin-collector-api-config }@apiJobsOff@
           ports:
             - { name: http, containerPort: 8000 }
           resources:
@@ -563,7 +563,7 @@ metadata:
   name: training-pull
   namespace: pin-collector
   annotations:
-    pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
+    pin-collector.saldivar.io/expected-image-revision: "@jobsRevision@"
 spec:
   # Suspended until the release pins an image whose export leaves out scans nobody agreed to (trainingPull).
   suspend: @trainingPullSuspended@
@@ -582,7 +582,7 @@ spec:
         metadata:
           labels: { app: pin-collector-training-pull }
           annotations:
-            pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
+            pin-collector.saldivar.io/expected-image-revision: "@jobsRevision@"
         spec:
           restartPolicy: Never
           nodeSelector:
@@ -603,9 +603,9 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: training-pull
-              image: "@apiImage@"
+              image: "@jobsImage@"
               imagePullPolicy: IfNotPresent
-              args: [python, -m, app.maintenance.training_pull]
+              args: @trainingPullArgs@
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities: { drop: [ALL] }
@@ -742,7 +742,7 @@ metadata:
   name: release-import
   namespace: pin-collector
   annotations:
-    pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
+    pin-collector.saldivar.io/expected-image-revision: "@jobsRevision@"
 spec:
   suspend: @releaseImportSuspended@
   schedule: "0 10 * * *"
@@ -760,7 +760,7 @@ spec:
         metadata:
           labels: { app: pin-collector-release-import }
           annotations:
-            pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
+            pin-collector.saldivar.io/expected-image-revision: "@jobsRevision@"
         spec:
           restartPolicy: Never
           nodeSelector:
@@ -778,9 +778,9 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: release-import
-              image: "@apiImage@"
+              image: "@jobsImage@"
               imagePullPolicy: IfNotPresent
-              args: [python, -m, app.maintenance.release_import, --write]
+              args: @releaseImportArgs@
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities: { drop: [ALL] }
@@ -818,7 +818,7 @@ metadata:
   name: news-import
   namespace: pin-collector
   annotations:
-    pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
+    pin-collector.saldivar.io/expected-image-revision: "@jobsRevision@"
 spec:
   suspend: @newsImportSuspended@
   schedule: "20 */3 * * *"
@@ -836,7 +836,7 @@ spec:
         metadata:
           labels: { app: pin-collector-news-import }
           annotations:
-            pin-collector.saldivar.io/expected-image-revision: "@gitRevision@"
+            pin-collector.saldivar.io/expected-image-revision: "@jobsRevision@"
         spec:
           restartPolicy: Never
           nodeSelector:
@@ -854,9 +854,9 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: news-import
-              image: "@apiImage@"
+              image: "@jobsImage@"
               imagePullPolicy: IfNotPresent
-              args: [python, -m, app.maintenance.news_import, --write]
+              args: @newsImportArgs@
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities: { drop: [ALL] }

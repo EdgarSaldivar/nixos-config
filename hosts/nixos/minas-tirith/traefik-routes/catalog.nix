@@ -1,4 +1,8 @@
-{ pinCollectorRelease, dungeonScriberRelease }:
+{
+  pinCollectorRelease,
+  dungeonScriberRelease,
+  pinCollectorServerRelease ? import ../pin-collector-server-release.nix,
+}:
 let
   # What the PinStellation front page (manifests/websites.yaml) takes over on the app's own
   # origin: `/` and the page's files, nothing else. One list, used by both routes below:
@@ -284,8 +288,14 @@ in
     pin-collector = {
       hosts = [ "pin.saldivar.io" ];
       namespace = "pin-collector";
-      serviceName = "api";
+      # Python's Service or the Rust server's (pin-collector-server-release.nix, `visitors`).
+      serviceName = if pinCollectorServerRelease.visitors == "rust" then "server" else "api";
       port = 8000;
+      # Both count sign-in tries and the like by CF-Connecting-IP when a request has one. This name is DNS only, so
+      # whoever sends that header made it up; without it they count by the address Traefik saw. Should the name ever go
+      # behind Cloudflare, this has to go, or all collectors share the limits of a few Cloudflare addresses.
+      middlewares = [ "pin-collector-address@file" ];
+      dynamic.middlewares.pin-collector-address.headers.customRequestHeaders.CF-Connecting-IP = "";
       # Readiness performs dependency I/O for kubelet; keep it off the public
       # router even though in-process checks are separately bounded.
       # The front page and its files belong to `pin-collector-website`.

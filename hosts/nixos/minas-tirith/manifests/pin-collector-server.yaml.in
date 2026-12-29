@@ -19,6 +19,15 @@ spec:
       ports:
         - { protocol: TCP, port: 8000 }
         - { protocol: TCP, port: 9100 }
+    # Traefik on minas, a Pod in its own namespace. Whether it sends anybody here, its route says (`visitors`). Nobody
+    # else gets in, so nobody can go around it and make up the forwarded headers believed below.
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: traefik }
+          podSelector:
+            matchLabels: { app: traefik }
+      ports:
+        - { protocol: TCP, port: 8000 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -32,7 +41,8 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels: { app: pin-collector-server }
+            matchExpressions:
+              - { key: app, operator: In, values: [pin-collector-server, pin-collector-work] }
       ports:
         - { protocol: TCP, port: 5432 }
 ---
@@ -48,7 +58,8 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels: { app: pin-collector-server }
+            matchExpressions:
+              - { key: app, operator: In, values: [pin-collector-server, pin-collector-work] }
       ports:
         - { protocol: TCP, port: 3900 }
 ---
@@ -73,7 +84,8 @@ metadata:
     pin-collector.saldivar.io/expected-image-revision: "@serverRevision@"
 spec:
   replicas: @serverReplicas@
-  strategy: { type: Recreate }
+  # The next one answers before this one stops: a release interrupts nobody.
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
   selector:
     matchLabels: { app: pin-collector-server }
   template:
@@ -90,7 +102,7 @@ spec:
         - { name: pin-collector-registry }
       enableServiceLinks: false
       automountServiceAccountToken: false
-      # Up to 25 s for the requests under way.
+      # 5 s until nothing new is sent here (preStop), then up to 25 s for the requests under way.
       terminationGracePeriodSeconds: 40
       securityContext:
         runAsNonRoot: true
@@ -113,6 +125,9 @@ spec:
           env:
             - { name: PIN_COLLECTOR_RS_METRICS_BIND, value: "0.0.0.0:9100" }
             - { name: PIN_COLLECTOR_RS_DB_CONNECTIONS, value: "10" }
+            # Whom to believe about where a request came from: Traefik, by its Pod's address in the cluster's Pod network.
+            # Only it and the API's Pods get in (server-ingress).
+            - { name: FORWARDED_ALLOW_IPS, value: "10.42.0.0/16" }
           ports:
             - { name: http, containerPort: 8000 }
             - { name: metrics, containerPort: 9100 }
@@ -135,6 +150,84 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 5
+          lifecycle:
+            preStop: { sleep: { seconds: 5 } }
+          volumeMounts:
+            - { name: runtime-secret, mountPath: /run/secrets/pin-collector, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+        # The API's list: it reads the same files.
+        - name: runtime-secret
+          secret:
+            secretName: pin-collector-runtime
+            defaultMode: 0440
+            items:
+              - { key: database-url, path: database-url, mode: 0440 }
+              - { key: owner-api-token, path: owner-api-token, mode: 0440 }
+              - { key: admin-api-token, path: admin-api-token, mode: 0440 }
+              - { key: bootstrap-admin-email, path: bootstrap-admin-email, mode: 0440 }
+              - { key: bootstrap-admin-password, path: bootstrap-admin-password, mode: 0440 }
+              - { key: garage-app-key-id, path: garage-app-key-id, mode: 0440 }
+              - { key: garage-app-secret, path: garage-app-secret, mode: 0440 }
+              @collectorLinkKeyItem@
+---
+# What comes round, once `jobs` is "rust": every loop the API runs in its own process, and the push sender. Each job at the
+# API's own interval (the same settings, the same defaults), each behind a lock in the database, and a run that fails is
+# logged (job_failed) and tried again at its next turn. The nightly ones stay CronJobs (pin-collector.yaml.in).
+#
+# Pushes: when Apple's key exists, its settings and file go here, not to send-notifications, which is suspended then.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: work
+  namespace: pin-collector
+  annotations:
+    pin-collector.saldivar.io/expected-image-revision: "@serverRevision@"
+spec:
+  replicas: @workReplicas@
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: pin-collector-work }
+  template:
+    metadata:
+      labels: { app: pin-collector-work }
+      annotations:
+        pin-collector.saldivar.io/expected-image-revision: "@serverRevision@"@apiFeatureGatesAnnotation@
+        pin-collector.saldivar.io/release-reader: http://100.80.226.32:8000/v1
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: minas-tirith
+      imagePullSecrets:
+        - { name: pin-collector-registry }
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      # Up to 25 s for the runs under way.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: work
+          image: "@serverImage@"
+          imagePullPolicy: IfNotPresent
+          args: [work]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - configMapRef: { name: pin-collector-api-config }
+          env:
+            - { name: PIN_COLLECTOR_RS_DB_CONNECTIONS, value: "5" }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 1Gi }
           volumeMounts:
             - { name: runtime-secret, mountPath: /run/secrets/pin-collector, readOnly: true }
             - { name: tmp, mountPath: /tmp }
