@@ -931,6 +931,53 @@ class Runner:
                        rejection_resolved_at=now)
         self.journal.save(job)
 
+    def seed_cleanup_blocker(self, job):
+        """Keep the imported inode fixed across seeding and cleanup recovery."""
+        for task in job['tasks']:
+            if task['state'] != 'imported':
+                continue
+            path = task['library_path']
+            expected = {k: task['verification']['new_identity'][k] for k in ('device', 'inode', 'size')}
+            try:
+                actual = identity(path)
+            except (Failure, OSError) as exc:
+                observed = None
+                reason = 'missing' if isinstance(exc, FileNotFoundError) else type(exc).__name__
+            else:
+                observed = {k: actual[k] for k in expected}
+                if observed == expected:
+                    continue
+                reason = 'identity changed'
+            return {'path': path, 'expected_identity': expected, 'observed_identity': observed,
+                    'reason': reason, 'action': 'Restore the originally imported file at this path; a new inode cannot be adopted.'}
+        return None
+
+    def finish_seed_cleanup(self, job, torrent):
+        # Recovery may run long after the first ratio check.
+        if torrent is not None and not torrent.get('ratio', 0) >= 2:
+            return
+        blocker = self.seed_cleanup_blocker(job)
+        if blocker:
+            previous = job.get('cleanup_hold')
+            if job['state'] != 'cleanup_held' or not previous or any(
+                    previous.get(k) != v for k, v in blocker.items()):
+                blocker['since'] = previous.get('since', time.time()) if previous else time.time()
+                job['cleanup_hold'] = blocker
+                job['error'] = 'seed cleanup consumer changed at ' + blocker['path'] + '; ' + blocker['action']
+                self.journal.save(job, 'cleanup_held')
+                if not previous:
+                    self.error(job['title'] + ': ' + job['error'])
+            return
+        if job.pop('cleanup_hold', None):
+            job.pop('error', None)
+        if not torrent:
+            self.journal.save(job, 'complete')
+            return
+        self.cleanup_import_aliases(job)
+        self.journal.save(job, 'cleaning')
+        self.deluge.remove(job, torrent)
+        self.journal.save(job, 'complete')
+
     def advance(self, job, torrents):
         if job['state'] == 'seeding' or job['state'] in ACTIVE:
             self.reconcile_rejections(job)
@@ -942,24 +989,22 @@ class Runner:
             if job.get('stall_yield_pending'):
                 self.resume_stall_yield(job, torrents)
                 return
+            if job['state'] == 'cleaning':
+                self.finish_seed_cleanup(job, torrent)
+                return
             self.cleanup_import_aliases(job)
             if torrent:
                 self.deluge.remove(job, torrent)
-            self.journal.save(job, 'failed' if job['state'] == 'cleaning_failed' else 'complete')
+            self.journal.save(job, 'failed')
+            return
+        if job['state'] == 'cleanup_held':
+            self.finish_seed_cleanup(job, torrent)
             return
         if job['state'] == 'seeding':
-            self.cleanup_import_aliases(job)
-            if not torrent:
-                self.journal.save(job, 'complete')
-            elif torrent.get('ratio', 0) >= 2:
-                for task in job['tasks']:
-                    if task['state'] == 'imported':
-                        actual = identity(task['library_path'])
-                        if any(actual[k] != task['verification']['new_identity'][k] for k in ('device', 'inode', 'size')):
-                            raise Failure('seed cleanup consumer changed')
-                self.journal.save(job, 'cleaning')
-                self.deluge.remove(job, torrent)
-                self.journal.save(job, 'complete')
+            if not torrent or torrent.get('ratio', 0) >= 2:
+                self.finish_seed_cleanup(job, torrent)
+            else:
+                self.cleanup_import_aliases(job)
             return
         if job['state'] not in ACTIVE:
             return
@@ -1134,6 +1179,7 @@ class Runner:
                 'imported_files': sum(t['state'] == 'imported' for j in jobs for t in j.get('tasks', [])),
                 'rejected_files': sum(t['state'] == 'rejected' for j in jobs for t in j.get('tasks', [])),
                 'unresolved_reviews': sum(j['state'] in ('needs_review', 'failed') for j in jobs),
+                'cleanup_held': sum(j['state'] == 'cleanup_held' for j in jobs),
                 'unresolved_review_summary': review_summary(jobs),
                 'resolved_reviews': sum(j.get('rejection_resolved_at') is not None for j in jobs),
                 'codec_repairs_pending': pending_repairs,
@@ -1146,6 +1192,7 @@ class Runner:
                 'errors': self.errors, 'jobs': [dict({k: j.get(k) for k in ['id', 'title', 'release_title', 'state', 'pack', 'codec_remediation', 'download',
                                                                'logical_savings', 'stalled', 'audio_tradeoffs', 'subtitle_missing',
                                                                'subtitle_warnings', 'content_notes', 'episode_rejections', 'selected_size', 'error',
-                                                               'previous_error', 'rejection_resolved_at', 'api_error', 'api_retry_at']},
+                                                               'previous_error', 'rejection_resolved_at', 'api_error', 'api_retry_at',
+                                                               'cleanup_hold']},
                                                   pack_quality_warnings=pack_quality_warnings(j)) for j in jobs]}
         atomic_json(Path(self.config['state_dir']) / 'status.json', data)

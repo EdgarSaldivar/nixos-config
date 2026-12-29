@@ -67,6 +67,8 @@ def main(argv=None):
                 if reviews and reviews['failed_attempts']:
                     print(f"Rejected/failed attempts: {reviews['failed_attempts']} across "
                           f"{reviews['affected_titles']} titles; {reviews['held_downloads']} held downloads")
+                if data.get('cleanup_held'):
+                    print('Seed cleanup holds:', data['cleanup_held'])
                 for job in data['jobs']:
                     if job['state'] == 'complete':
                         continue
@@ -78,6 +80,10 @@ def main(argv=None):
                         print('  AV1 compatibility replacement')
                     if job.get('api_error'):
                         print('  Retaining payload for API retry:', job['api_error'])
+                    if job.get('cleanup_hold'):
+                        hold = job['cleanup_hold']
+                        print('  Expected imported identity:', hold['expected_identity'])
+                        print('  Observed identity:', hold['observed_identity'] or hold['reason'])
                 if data.get('at') and time.time() - data['at'] > 120:
                     print('Status is stale; inspect the systemd service.')
             return 0
