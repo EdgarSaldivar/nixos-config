@@ -365,8 +365,8 @@ spec:
           volumeMounts:
             - { name: shared, mountPath: /shared }
         # Refresh PIA servers before startup. The Netherlands servers in the
-        # 2026-08-06 image stopped
-        # answering and all three VPN Pods crash-looped for four days from 2026-11-28, while
+        # 2026-08-06 image stopped answering and all three VPN Pods crash-looped
+        # for four days from 2026-11-28, while
         # PIA's live list held different servers. This is the only traffic
         # that leaves outside the tunnel: PIA's public list, resolved over gluetun's own
         # DNS-over-HTTPS, before any app container exists. It retries until it succeeds.
@@ -374,7 +374,7 @@ spec:
         - name: server-list
           image: qmcgaw/gluetun@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
           imagePullPolicy: IfNotPresent
-          command: ["/gluetun-entrypoint", "update", "-providers", "private internet access"]
+          command: ["/gluetun-entrypoint", "update", "-enduser", "-providers", "private internet access"]
           securityContext:
             allowPrivilegeEscalation: false
             seccompProfile: { type: RuntimeDefault }
