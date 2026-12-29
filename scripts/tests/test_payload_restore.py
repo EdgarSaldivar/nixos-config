@@ -260,17 +260,27 @@ class RestoreTests(unittest.TestCase):
         for paths in ((), [None], [".exe"], ["folder/.scr"], ["file.exe.txt"], ["file.exe/"]):
             self.assertNotEqual(policy.restore_reason(Info(paths), state()), "public-incomplete-executable")
 
-    def test_unknown_add_parameters_do_not_drop_or_modify_state(self):
+    def test_missing_flags_and_bad_resume_stay_paused(self):
+        for decoded in (None, [], {b"trackers": 1}, RuntimeError("synthetic")):
+            saved = state()
+            params = {"ti": Info(), "resume_data": b"bad"}
+            with patch.object(sys.modules["libtorrent"], "bdecode", side_effect=[decoded]):
+                with self.assertLogs(policy.__name__, level="WARNING"):
+                    handle = policy.guarded_restore_add(Session().add_torrent, params, saved, {})
+            self.assertTrue(handle.paused)
+            self.assertFalse(handle.managed)
+            self.assertTrue(saved.paused)
+            self.assertNotIn("resume_data", handle.params)
+
+    def test_unknown_resume_endpoint_excludes_hold(self):
         saved = state()
-        before = copy.deepcopy(vars(saved))
-        params = {"ti": Info(), "resume_data": b"synthetic"}
-        received = []
-        with self.assertLogs(policy.__name__, level="INFO") as captured:
-            result = policy.guarded_restore_add(lambda p: received.append(p) or "kept", params, saved, {})
-        self.assertEqual(result, "kept")
-        self.assertEqual(received, [params])
-        self.assertEqual(vars(saved), before)
-        self.assertEqual(captured.records[0].getMessage(), "Payload restore: unknown-add-parameters")
+        params = {"ti": Info(), "resume_data": b"original", "flags": FLAGS.auto_managed}
+        with patch.object(sys.modules["libtorrent"], "bdecode",
+                          return_value={b"trackers": [[b"udp://unknown.invalid"]]}):
+            handle = policy.guarded_restore_add(Session().add_torrent, params, saved, {})
+        self.assertFalse(handle.paused)
+        self.assertEqual(handle.params["resume_data"], b"original")
+        self.assertFalse(saved.paused)
 
     def test_exact_endpoint_set_matches_authoritative_containment(self):
         manifest = blob("hosts/nixos/minas-tirith/manifests/vpn-deluge-vpn.yaml")

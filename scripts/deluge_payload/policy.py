@@ -216,35 +216,35 @@ def guarded_restore_add(add, params, state, options):
     if reason == "public-incomplete-executable":
         import libtorrent as lt
 
-        # Prepare before mutating state; an unfamiliar parameter shape must not
-        # make the manager lose the restored ID. Native resume-data precedence
-        # must also be exercised against the pinned libtorrent at integration.
-        try:
-            if not isinstance(options, dict):
-                raise ValueError("unknown options")
-            flags = ((params["flags"] | lt.torrent_flags.paused)
-                     & ~lt.torrent_flags.auto_managed)
-        except Exception:
-            logging.getLogger(__name__).info("Payload restore: unknown-add-parameters")
-            return add(params)
+        # Missing flags must not turn a confirmed hold into a normal add.
+        flags = params.get("flags")
+        if not isinstance(flags, int):
+            flags = 0
+        flags = (flags | lt.torrent_flags.paused) & ~lt.torrent_flags.auto_managed
         # The legacy dictionary binding lets resume data override the flags.
         # Rewrite only the in-memory copy, retaining piece and storage state.
-        if params.get("resume_data"):
+        if "resume_data" in params:
             try:
                 resume = lt.bdecode(params["resume_data"])
                 if not isinstance(resume, dict):
                     raise ValueError
-                for tier in resume.get(b"trackers", []):
+                tiers = resume.get(b"trackers", [])
+                if not isinstance(tiers, list):
+                    raise ValueError
+                for tier in tiers:
                     if not isinstance(tier, list) or any(
                         url.decode("ascii") not in PUBLIC_TRACKERS for url in tier
                     ):
-                        raise ValueError
+                        logging.getLogger(__name__).info("Payload restore: unknown-trackers")
+                        return add(params)
                 resume[b"paused"] = 1
                 resume[b"auto_managed"] = 0
                 params["resume_data"] = lt.bencode(resume)
-            except (ValueError, TypeError, RuntimeError, AttributeError):
-                logging.getLogger(__name__).info("Payload restore: unknown-resume-data")
-                return add(params)
+            except (ValueError, TypeError, RuntimeError, AttributeError, OverflowError):
+                # Never submit corrupt resume bytes. Deluge keeps its separate
+                # state copy and the native handle can recheck local pieces.
+                logging.getLogger(__name__).warning("Payload restore: invalid-resume-data")
+                params.pop("resume_data")
         params["flags"] = flags
         options["add_paused"] = True
         options["auto_managed"] = False
