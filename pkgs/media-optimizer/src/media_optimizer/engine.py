@@ -10,7 +10,7 @@ import time
 import uuid
 
 from .core import (Arr, Deluge, Failure, Journal, Retryable, Review, atomic_json, fetch_torrent,
-                   fingerprint, identity, stall_observation)
+                   fingerprint, identity, self_extract_bundle, stall_observation)
 from . import qa
 
 ACTIVE = {'submitting', 'downloading', 'verifying', 'importing'}
@@ -257,6 +257,8 @@ def rank_releases(releases, source, season_sources, config, series_sources=None)
     eligible = []
     for release in releases:
         title = release.get('title', '')
+        if self_extract_bundle(title):
+            continue
         if qa.is_av1(title) or any(qa.is_av1(f.get('name', '')) for f in release.get('customFormats', [])):
             continue
         if source.get('requires_hdr') and not source.get('codec_remediation') and re.search(r'(?i)\bSDR\b', title):
@@ -559,7 +561,13 @@ class Runner:
                 job['pack'] = job['pack'] or feature_count > 1
                 Path(self.config['stage_host'], jid).mkdir(mode=0o755)
                 if replacement:
-                    self.yield_stalled(replacement, torrents)
+                    try:
+                        self.yield_stalled(replacement, torrents)
+                    except (Failure, OSError) as exc:
+                        self.error('stall yield: ' + str(exc) if isinstance(exc, Failure) else type(exc).__name__)
+                        return False
+                    if replacement['state'] != 'stalled':
+                        return False
                     replacement = None
                 self.journal.save(job)  # durable before any submission
                 try:
@@ -584,13 +592,15 @@ class Runner:
         return False
 
     def yield_stalled(self, job, torrents):
-        """Only discard an owned stalled payload once other work is validated."""
+        """Only discard a confirmed empty stalled payload once other work is validated."""
         if job['state'] != 'downloading' or job.get('tasks'):
             raise Failure('stalled job is no longer safe to replace')
-        torrent = torrents.get(job['hash'])
+        torrent = self.deluge.torrents().get(job['hash'])
         if not torrent or not stall_observation(job, torrent, time.time(), self.config.get('stall_grace_seconds', 1800)):
             raise Failure('stalled job resumed progress')
         self.deluge.owned(job, torrent)
+        if not self.empty_stall_payload(job, torrent):
+            raise Failure('stalled job has partial or uncertain download')
         retry_days = self.journal.stall_retry_days(job['hash'])
         reason = 'stalled download yielded its slot to an available candidate'
         job['error'] = reason
@@ -604,17 +614,22 @@ class Runner:
 
     def resume_stall_yield(self, job, torrents):
         """Finish a persisted stall yield, including after a lost remove reply."""
-        torrent = torrents.get(job['hash'])
+        # The caller's snapshot may predate the persisted removal intent.
+        torrent = self.deluge.torrents().get(job['hash'])
         if torrent:
             # A different owner or renewed download must never be discarded by
             # recovery merely because our last journal state was cleaning_failed.
             self.deluge.owned(job, torrent)
-            if not stall_observation(job, torrent, time.time(), self.config.get('stall_grace_seconds', 1800)):
+            if (not stall_observation(job, torrent, time.time(), self.config.get('stall_grace_seconds', 1800))
+                    or not self.empty_stall_payload(job, torrent)):
+                job['stalled'] = False
                 job.pop('stall_yield_pending')
                 job.pop('error', None)
                 self.journal.save(job, 'downloading')
                 return
-            self.deluge.remove(job, torrent)
+            # Bytes can arrive after the final observation. Detach only, even
+            # when replaying a removal intent from an older service version.
+            self.deluge.remove(job, torrent, delete_files=False)
         intent = job['stall_yield_pending']
         reason = job['error']
         # Unavailable today does not mean permanently unsuitable. Do not spend
@@ -632,6 +647,14 @@ class Runner:
         job.pop('stall_yield_pending')
         self.journal.save(job, 'stalled')
         self.error(job['title'] + ': ' + reason)
+
+    @staticmethod
+    def empty_stall_payload(job, torrent):
+        """Uncertain or previously observed bytes cannot be deleted as a stall."""
+        return (type(torrent.get('total_done')) is int
+                and torrent['total_done'] == 0 and job.get('last_done') == 0
+                and type(torrent.get('total_size')) is int
+                and torrent['total_size'] > 0)
 
     def reconcile_submission(self, job, torrents):
         torrent = torrents.get(job['hash'])
@@ -1125,7 +1148,7 @@ class Runner:
             try:
                 source, candidates = self.search_future.result()
                 replacement = next((j for j in active if len(active) == self.concurrency() and j['id'] == self.search_replacement
-                                    and j.get('stalled') and j['state'] == 'downloading' and not j.get('tasks')), None)
+                                    and j.get('stalled') and j.get('last_done') == 0 and j['state'] == 'downloading' and not j.get('tasks')), None)
                 if ((len(active) < self.concurrency() or replacement) and not self.journal.setting('paused', False)
                         and not self.journal.cooling(source_key(source))):
                     self.submit(source, candidates, torrents, replacement if len(active) >= self.concurrency() else None)
@@ -1136,7 +1159,7 @@ class Runner:
             self.search_replacement = None
         active = [x for x in self.journal.jobs() if holds_slot(x)]
         busy = {k for j in active for t in reserved_targets(j) for k in episode_keys(t)}
-        stalled = next((j for j in active if j.get('stalled') and j['state'] == 'downloading'
+        stalled = next((j for j in active if j.get('stalled') and j.get('last_done') == 0 and j['state'] == 'downloading'
                         and not j.get('tasks')), None)
         if (not self.search_future and not self.inventory_future
                 and (len(active) < self.concurrency() or (len(active) == self.concurrency() and stalled))
