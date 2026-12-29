@@ -180,7 +180,7 @@ data:
             and len(files) == status['num_files']
             and all(isinstance(f, dict) and isinstance(f.get('path'), str)
                     and len(f['path'].rsplit('/', 1)[-1]) > 4
-                    and f['path'].lower().endswith('.exe') for f in files)
+                    and f['path'].lower().endswith(('.exe', '.scr')) for f in files)
         )
 
     @inlineCallbacks
