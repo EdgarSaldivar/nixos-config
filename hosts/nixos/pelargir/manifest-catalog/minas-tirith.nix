@@ -4,6 +4,7 @@
   minasTraefik,
   pinCollectorManifest,
   pinCollectorGarageManifest,
+  pinCollectorServerManifest,
 }:
 # Delivered from pelargir like everything else — agents have no auto-deploy
 # directory — but grouped so it is obvious whose workloads these are.
@@ -244,6 +245,12 @@
   {
     name = "minas-pin-collector-garage.yaml";
     path = pinCollectorGarageManifest;
+  }
+  # PinCollector's Rust server beside the API, with no route to it. Off is zero replicas
+  # (minas-tirith/pin-collector-server-release.nix), never a removed entry. Frozen basename.
+  {
+    name = "minas-pin-collector-server.yaml";
+    path = pinCollectorServerManifest;
   }
   # Same shape as PinCollector: permanently managed, inert while staged=false. Frozen
   # basename. It sorts BEFORE minas-namespaces.yaml, so its first apply reports one

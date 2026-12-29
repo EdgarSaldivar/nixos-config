@@ -4,6 +4,8 @@
   # Only checks/pin-collector-feature-gates.nix passes this, to render a release that
   # has not been pinned yet. Every host renders the pinned release file.
   pinCollectorReleaseSource ? import ../minas-tirith/pin-collector-release.nix,
+  # The same for checks/pin-collector-server.nix.
+  pinCollectorServerReleaseSource ? import ../minas-tirith/pin-collector-server-release.nix,
 }:
 let
   pinCollectorReleaseContract = import ../minas-tirith/pin-collector-release-contract.nix {
@@ -290,37 +292,39 @@ let
     # annotation names the switches that are on, so flipping one rolls the API onto it.
     # It is appended to the expected-image-revision line with its own newline and indent,
     # so with both off the line, and the manifest, render byte-identically.
-    apiFeatureGatesAnnotation =
-      lib.optionalString (pinCollectorStardust || pinCollectorPlus) (
-        "\n        pin-collector.saldivar.io/feature-gates: "
-        + lib.concatStringsSep "," (
-          lib.optional pinCollectorStardust "stardust" ++ lib.optional pinCollectorPlus "plus"
-        )
-      )
-      # The photo check's switch is a ConfigMap edit too. It gets an annotation of its own, so the
-      # feature-gates value above stays what it is; off, it adds nothing.
-      + lib.optionalString pinCollectorPhotoChecks "\n        pin-collector.saldivar.io/photo-checks: \"on\""
-      # So is the gift lists' switch, with an annotation of its own for the same reason.
-      + lib.optionalString pinCollectorGiftLists "\n        pin-collector.saldivar.io/gift-lists: \"on\""
-      # So are the parks trading settings: their own annotation names what is on, so any change
-      # to them rolls the API.
-      +
-        lib.optionalString (pinCollectorParksTrading != [ ] || pinCollectorPeopleFlagsMinCollectors != null)
-          (
-            "\n        pin-collector.saldivar.io/parks-trading: \""
-            + lib.concatStringsSep " " (
-              map (
-                setting: "${setting.name}=${lib.concatStringsSep "," setting.resorts}"
-              ) pinCollectorParksTrading
-              ++ lib.optional (
-                pinCollectorPeopleFlagsMinCollectors != null
-              ) "peopleFlagsMinCollectors=${toString pinCollectorPeopleFlagsMinCollectors}"
-            )
-            + "\""
-          );
+    apiFeatureGatesAnnotation = pinCollectorFeatureGatesAnnotation;
   };
+  # See apiFeatureGatesAnnotation above. The Rust server reads the same ConfigMap, so it takes it too.
+  pinCollectorFeatureGatesAnnotation =
+    lib.optionalString (pinCollectorStardust || pinCollectorPlus) (
+      "\n        pin-collector.saldivar.io/feature-gates: "
+      + lib.concatStringsSep "," (
+        lib.optional pinCollectorStardust "stardust" ++ lib.optional pinCollectorPlus "plus"
+      )
+    )
+    # The photo check's switch is a ConfigMap edit too. It gets an annotation of its own, so the
+    # feature-gates value above stays what it is; off, it adds nothing.
+    + lib.optionalString pinCollectorPhotoChecks "\n        pin-collector.saldivar.io/photo-checks: \"on\""
+    # So is the gift lists' switch, with an annotation of its own for the same reason.
+    + lib.optionalString pinCollectorGiftLists "\n        pin-collector.saldivar.io/gift-lists: \"on\""
+    # So are the parks trading settings: their own annotation names what is on, so any change
+    # to them rolls the API.
+    +
+      lib.optionalString (pinCollectorParksTrading != [ ] || pinCollectorPeopleFlagsMinCollectors != null)
+        (
+          "\n        pin-collector.saldivar.io/parks-trading: \""
+          + lib.concatStringsSep " " (
+            map (
+              setting: "${setting.name}=${lib.concatStringsSep "," setting.resorts}"
+            ) pinCollectorParksTrading
+            ++ lib.optional (
+              pinCollectorPeopleFlagsMinCollectors != null
+            ) "peopleFlagsMinCollectors=${toString pinCollectorPeopleFlagsMinCollectors}"
+          )
+          + "\""
+        );
   # The API's optional runtime-secret items, rendered into the template's one
-  # @collectorLinkKeyItem@ line (14 spaces in, in both templates that carry it). With every
+  # @collectorLinkKeyItem@ line (14 spaces in, in the three templates that carry it). With every
   # gate that adds one off, it is the line it always was.
   pinCollectorRuntimeSecretItems = lib.concatStringsSep "\n              " (
     lib.optional pinCollectorCollectorPages "- { key: collector-link-key, path: collector-link-key, mode: 0440 }"
@@ -412,6 +416,39 @@ let
         garageBootstrapConfigName = "garage-bootstrap-${pinCollectorGarageBootstrapHash}";
       };
 
+  # The Rust server beside the API (pin-collector-server-release.nix). It never runs without the API's release, whose
+  # settings and secrets it reads, nor during apiMaintenance.
+  pinCollectorServerRelease =
+    let
+      release = pinCollectorServerReleaseSource;
+    in
+    assert lib.assertMsg (builtins.isBool release.enabled)
+      "PinCollector server: enabled must be a boolean";
+    assert lib.assertMsg (pinCollectorReleaseContract.isFullGitRevision release.gitRevision)
+      "PinCollector server: gitRevision must be a full lowercase Git revision";
+    assert lib.assertMsg (
+      builtins.match "ghcr\\.io/edgarsaldivar/pin-collector-server@sha256:[0-9a-f]{64}" release.image
+      != null
+    ) "PinCollector server: image must be pinned by its digest";
+    release;
+  pinCollectorServerManifest =
+    pkgs.replaceVars ../minas-tirith/manifests/pin-collector-server.yaml.in
+      {
+        serverImage = pinCollectorServerRelease.image;
+        serverRevision = pinCollectorServerRelease.gitRevision;
+        serverReplicas =
+          if
+            pinCollectorServerRelease.enabled
+            && pinCollectorRelease.enabled
+            && !(pinCollectorRelease.apiMaintenance or false)
+          then
+            "1"
+          else
+            "0";
+        apiFeatureGatesAnnotation = pinCollectorFeatureGatesAnnotation;
+        collectorLinkKeyItem = pinCollectorRuntimeSecretItems;
+      };
+
   # Dungeon Scriber follows the same permanently-owned, inert-until-staged shape. The
   # renderer is a function of the release so its contract check can render the staged
   # and exposed shapes too, through this exact code.
@@ -495,5 +532,6 @@ in
     pinCollectorGarageManifest
     pinCollectorManifest
     pinCollectorRelease
+    pinCollectorServerManifest
     ;
 }

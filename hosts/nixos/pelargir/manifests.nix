@@ -40,6 +40,7 @@ let
           minasTraefik
           pinCollectorManifest
           pinCollectorGarageManifest
+          pinCollectorServerManifest
           ;
       };
     }
