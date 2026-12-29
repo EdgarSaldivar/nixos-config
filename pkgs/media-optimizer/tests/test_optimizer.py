@@ -127,6 +127,94 @@ class OptimizerTests(unittest.TestCase):
         self.journal.db.close()
         self.temp.cleanup()
 
+    def seed_cleanup_job(self, state='seeding'):
+        library = self.root / 'imported.mkv'
+        library.write_bytes(b'n' * 6)
+        task = {'state': 'imported', 'library_path': str(library),
+                'verification': {'new_identity': identity(library)}}
+        job = {'id': 'seed-job', 'hash': 'a' * 40, 'title': 'Movie', 'app': 'radarr',
+               'state': state, 'tasks': [task]}
+        self.journal.save(job)
+        self.deluge.data[job['hash']] = {'save_path': '/data/optimization/seed-job',
+                                        'label': 'media-optimizer', 'ratio': 2.1}
+        return job, library
+
+    def test_seed_cleanup_holds_changed_inode_without_spam_and_recovers_after_restart(self):
+        job, library = self.seed_cleanup_job()
+        original = self.root / 'original-imported.mkv'
+        library.rename(original)
+        library.write_bytes(b'x' * 6)  # Same size, different inode is still unsafe.
+        self.runner.inventory_at = time.time()
+        with patch.object(self.runner, 'error') as report:
+            self.runner.tick()
+            held = self.journal.jobs()[0]
+            self.runner.tick()
+            report.assert_called_once()
+        self.assertEqual(held['state'], 'cleanup_held')
+        self.assertEqual(held['cleanup_hold']['expected_identity']['inode'], identity(original)['inode'])
+        self.assertEqual(held['cleanup_hold']['observed_identity']['inode'], identity(library)['inode'])
+        self.assertEqual(self.journal.jobs()[0]['cleanup_hold'], held['cleanup_hold'])
+        self.assertEqual(self.deluge.removes, [])
+        status = json.loads((Path(self.config['state_dir']) / 'status.json').read_text())
+        self.assertEqual(status['cleanup_held'], 1)
+        self.assertEqual(status['jobs'][0]['cleanup_hold'], held['cleanup_hold'])
+
+        restarted_journal = Journal(self.config['state_dir'])
+        restarted = Runner(self.config, restarted_journal, {'radarr': self.app}, self.deluge)
+        try:
+            restarted.inventory_at = time.time()
+            with patch.object(restarted, 'error') as report:
+                restarted.tick()
+                report.assert_not_called()
+            self.assertEqual(self.deluge.removes, [])
+            original.replace(library)
+            self.deluge.data[job['hash']]['ratio'] = 1.5
+            restarted.tick()
+            self.assertEqual(self.deluge.removes, [])
+            self.deluge.data[job['hash']]['ratio'] = 2.0
+            restarted.tick()
+            self.assertEqual(restarted_journal.jobs()[0]['state'], 'complete')
+            self.assertNotIn('cleanup_hold', restarted_journal.jobs()[0])
+            self.assertEqual(self.deluge.removes, [job['hash']])
+        finally:
+            restarted.search_pool.shutdown(wait=True)
+            restarted.qa_pool.shutdown(wait=True)
+            restarted_journal.db.close()
+
+    def test_seed_cleanup_missing_consumer_stays_held_even_if_torrent_disappears(self):
+        job, library = self.seed_cleanup_job()
+        original = self.root / 'original-imported.mkv'
+        library.rename(original)
+        self.runner.advance(job, self.deluge.data)
+        self.assertEqual(job['state'], 'cleanup_held')
+        self.assertEqual(job['cleanup_hold']['reason'], 'missing')
+        self.assertEqual(self.deluge.removes, [])
+        self.deluge.data.clear()
+        self.runner.advance(job, self.deluge.data)
+        self.assertEqual(job['state'], 'cleanup_held')
+        original.replace(library)
+        self.runner.advance(job, self.deluge.data)
+        self.assertEqual(job['state'], 'complete')
+        self.assertEqual(self.deluge.removes, [])
+
+    def test_seed_cleanup_rechecks_identity_after_cleaning_intent_and_keeps_success_path(self):
+        job, library = self.seed_cleanup_job('cleaning')
+        original = self.root / 'original-imported.mkv'
+        library.rename(original)
+        library.write_bytes(b'x' * 6)
+        self.runner.advance(job, self.deluge.data)
+        self.assertEqual(job['state'], 'cleanup_held')
+        self.assertEqual(self.deluge.removes, [])
+        original.replace(library)
+        self.runner.advance(job, self.deluge.data)
+        self.assertEqual(job['state'], 'complete')
+        self.assertEqual(self.deluge.removes, [job['hash']])
+
+        successful, _ = self.seed_cleanup_job()
+        self.runner.advance(successful, self.deluge.data)
+        self.assertEqual(successful['state'], 'complete')
+        self.assertEqual(self.deluge.removes, [job['hash'], successful['hash']])
+
     def test_public_metadata_and_exact_original_infohash(self):
         import hashlib
         info = {b'name': b'movie.mkv', b'length': 6, b'piece length': 16384, b'pieces': b'a' * 20}
