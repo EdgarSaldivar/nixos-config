@@ -91,6 +91,12 @@ def pack_seasons(title):
     return seasons
 
 
+def holds_slot(job):
+    # A failed removal may resume downloading. Keep its slot and targets
+    # reserved without sending cleanup errors through ordinary active-job failure.
+    return job['state'] in ACTIVE or (job['state'] == 'cleaning_failed' and 'stall_yield_pending' in job)
+
+
 def reserved_targets(job):
     rejected = {source_key(t['source']) for t in job.get('tasks', []) if t['state'] == 'rejected'}
     return [t for t in job['targets'] if source_key(t) not in rejected]
@@ -480,7 +486,7 @@ class Runner:
                 continue
             # Don't include recently replaced/busy episodes in a pack's import
             # targets. Its remaining payload can still seed as one download.
-            busy = {k for j in self.journal.jobs() if j['state'] in ACTIVE
+            busy = {k for j in self.journal.jobs() if holds_slot(j)
                     and (not replacement or j['id'] != replacement['id']) for t in reserved_targets(j) for k in episode_keys(t)}
             targets = [x for x in targets if not episode_keys(x) & busy and not self.journal.cooling(source_key(x))]
             if not targets:
@@ -1069,7 +1075,7 @@ class Runner:
             self.inventory_future = None
         if not self.inventory_future and now >= self.next_inventory and now - self.inventory_at > 6 * 3600:
             self.inventory_future = self.search_pool.submit(inventory, self.apps, self.config)
-        active = [x for x in self.journal.jobs() if x['state'] in ACTIVE]
+        active = [x for x in self.journal.jobs() if holds_slot(x)]
         if self.search_future and self.search_future.done():
             try:
                 source, candidates = self.search_future.result()
@@ -1083,7 +1089,7 @@ class Runner:
                 self.journal.cool(source_key(self.search_source), 1 / 24)
             self.search_future = None
             self.search_replacement = None
-        active = [x for x in self.journal.jobs() if x['state'] in ACTIVE]
+        active = [x for x in self.journal.jobs() if holds_slot(x)]
         busy = {k for j in active for t in reserved_targets(j) for k in episode_keys(t)}
         stalled = next((j for j in active if j.get('stalled') and j['state'] == 'downloading'
                         and not j.get('tasks')), None)
@@ -1133,7 +1139,7 @@ class Runner:
                 'codec_repairs_pending': pending_repairs,
                 'paused': self.journal.setting('paused', False), 'inventory_candidates': len(self.records),
                 'inventory_at': self.inventory_at, 'searching': self.search_source['title'] if self.search_future else None,
-                'verifying': len(self.qa_futures), 'active': sum(j['state'] in ACTIVE for j in jobs),
+                'verifying': len(self.qa_futures), 'active': sum(holds_slot(j) for j in jobs),
                 'completed': sum(j['state'] in ('seeding', 'complete') for j in jobs),
                 'logical_savings_bytes': sum(j.get('logical_savings', 0) for j in jobs),
                 'measured_free_bytes': free.f_bavail * free.f_frsize,

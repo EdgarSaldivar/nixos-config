@@ -1121,6 +1121,20 @@ class OptimizerTests(unittest.TestCase):
             self.runner.yield_stalled(job, self.deluge.data)
         self.assertEqual(self.deluge.removes, [])
 
+    def test_interrupted_stall_removal_keeps_slot_and_source_reserved(self):
+        job = self.stalled_job()
+        self.runner.records = [job['source']]
+        self.runner.inventory_at = time.time()
+        with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        with patch.object(self.runner, 'advance'), patch.object(self.runner, 'find_releases') as find:
+            for capacity in (1, 2):
+                self.journal.set_setting('concurrency', capacity)
+                self.runner.tick()
+                self.assertIsNone(self.runner.search_future)
+            find.assert_not_called()
+
     def test_full_concurrency_can_search_when_one_download_is_stalled(self):
         self.stalled_job()
         for i in range(4):
