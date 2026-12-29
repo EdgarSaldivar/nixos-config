@@ -627,7 +627,9 @@ class Runner:
                 job.pop('error', None)
                 self.journal.save(job, 'downloading')
                 return
-            self.deluge.remove(job, torrent)
+            # Bytes can arrive after the final observation. Detach only, even
+            # when replaying a removal intent from an older service version.
+            self.deluge.remove(job, torrent, delete_files=False)
         intent = job['stall_yield_pending']
         reason = job['error']
         # Unavailable today does not mean permanently unsuitable. Do not spend

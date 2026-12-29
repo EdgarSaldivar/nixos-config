@@ -221,8 +221,11 @@ minutes later, the optimizer can look for a replacement at full capacity.
 Only an optimizer-owned download with zero bytes received and a known positive
 size can yield its slot. The optimizer validates the alternative first and
 checks Deluge again before removal, including after a restart. Partial downloads
-keep their slots. If all five slots hold partial downloads, inspect their
-progress and availability before planning further work. Completed files already in QA/import are
+keep their slots. Stall removal detaches the torrent without deleting files.
+Bytes arriving after the last check can remain in the job's staging directory.
+Review retained files before any cleanup. If every slot holds a partial download,
+inspect each torrent’s progress and availability before planning further work.
+Completed files in QA/import are
 not preempted. A yielded release and its hash back off for 6, 12 and then 24 hours
 on successive stalls within seven days. Seeding or completion resets the sequence.
 The title waits one hour without consuming the QA retry allowance. Pending cleanup

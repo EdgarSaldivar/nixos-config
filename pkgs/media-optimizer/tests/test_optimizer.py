@@ -97,7 +97,9 @@ class FakeDeluge:
         self.owned(job, torrent, True)
         torrent.update(label='media-optimizer', state='Downloading')
 
-    def remove(self, job, torrent):
+    def remove(self, job, torrent, *, delete_files=True):
+        if 'stall_yield_pending' in job and delete_files:
+            raise AssertionError('stall yield must retain any racing writes')
         self.owned(job, torrent)
         self.removes.append(job['hash'])
         del self.data[job['hash']]
@@ -1183,6 +1185,16 @@ class OptimizerTests(unittest.TestCase):
             self.runner.yield_stalled(job, stale)
         self.assertEqual(self.deluge.removes, [])
 
+    def test_stall_detaches_without_deleting_bytes_arriving_after_last_read(self):
+        job = self.stalled_job()
+        def racing_remove(current, torrent, **kwargs):
+            torrent['total_done'] = 1
+            Deluge.remove(self.deluge, current, torrent, **kwargs)
+        with patch.object(self.deluge, 'rpc', create=True) as rpc, \
+                patch.object(self.deluge, 'remove', side_effect=racing_remove):
+            self.runner.yield_stalled(job, self.deluge.data)
+            rpc.assert_called_once_with('core.remove_torrent', [job['hash'], False])
+
     def test_stall_yield_resumes_before_remove_and_keeps_deadlines(self):
         job = self.stalled_job()
         self.journal.set_setting('retry:' + job['source_key'], 1)
@@ -1247,8 +1259,8 @@ class OptimizerTests(unittest.TestCase):
     def test_stall_yield_resumes_after_remove_without_payload(self):
         job = self.stalled_job()
         remove = self.deluge.remove
-        def lost_reply(current_job, torrent):
-            remove(current_job, torrent)
+        def lost_reply(current_job, torrent, **kwargs):
+            remove(current_job, torrent, **kwargs)
             raise OSError('lost reply')
         with patch.object(self.deluge, 'remove', side_effect=lost_reply):
             with self.assertRaises(OSError):

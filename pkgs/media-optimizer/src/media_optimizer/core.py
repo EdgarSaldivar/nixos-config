@@ -380,9 +380,9 @@ class Deluge:
             options['file_priorities'] = job['file_priorities']
         return self.rpc('core.add_torrent_file', ['optimization.torrent', base64.b64encode(raw).decode(), options])
 
-    def remove(self, job, torrent):
+    def remove(self, job, torrent, *, delete_files=True):
         self.owned(job, torrent)
-        return self.rpc('core.remove_torrent', [job['hash'], True])
+        return self.rpc('core.remove_torrent', [job['hash'], delete_files])
 
     def hold_review(self, job, torrent):
         self.owned(job, torrent)
