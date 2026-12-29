@@ -464,11 +464,31 @@ let
         }
   '';
 
+  # The guard is installed at startup. Pin its bytes in the Pod template so
+  # a script revision rolls the public client and stale projections fail closed.
+  delugeVpnManifest =
+    let
+      installer = builtins.readFile ../../../scripts/deluge_payload/install.py;
+      policy = builtins.readFile ../../../scripts/deluge_payload/policy.py;
+    in
+    pkgs.writeText "vpn-deluge-vpn.yaml" (
+      builtins.replaceStrings
+        [ "'@payloadInstaller@'" "'@payloadPolicy@'" "@installerDigest@" "@policyDigest@" ]
+        [
+          (builtins.toJSON installer)
+          (builtins.toJSON policy)
+          (builtins.hashString "sha256" installer)
+          (builtins.hashString "sha256" policy)
+        ]
+        (builtins.readFile ../minas-tirith/manifests/vpn-deluge-vpn.yaml)
+    );
+
   minasTraefik = (import ./minas-traefik-manifest.nix { inherit lib pkgs; }).minasTraefik;
 in
 {
   inherit
     corednsCustom
+    delugeVpnManifest
     dungeonScriberManifest
     dungeonScriberRelease
     minasTraefik
