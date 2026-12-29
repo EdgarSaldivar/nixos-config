@@ -120,6 +120,22 @@ class Journal:
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO cooldown VALUES(?,?)', (key, time.time() + days * 86400))
 
+    def stall_retry_days(self, torrent_hash):
+        """Back off repeated stalls within one week, resetting on success."""
+        now = time.time()
+        history = self.db.execute("""
+            SELECT state FROM jobs WHERE updated BETWEEN ? AND ?
+            AND state IN ('stalled', 'seeding', 'complete')
+            AND json_extract(data, '$.hash') = ?
+            ORDER BY updated DESC, state = 'stalled', id DESC LIMIT 2
+        """, (now - 7 * 86400, now, torrent_hash))
+        prior = 0
+        for (state,) in history:
+            if state != 'stalled':
+                break
+            prior += 1
+        return (6, 12, 24)[prior] / 24
+
     def reject(self, key, reason, days=30):
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO rejected VALUES(?,?,?)',
