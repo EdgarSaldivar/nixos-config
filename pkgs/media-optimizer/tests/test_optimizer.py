@@ -1021,6 +1021,99 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(self.deluge.removes, [])
         self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
 
+    def test_stall_yield_resumes_before_remove_and_keeps_deadlines(self):
+        job = self.stalled_job()
+        self.journal.set_setting('retry:' + job['source_key'], 1)
+        with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        saved = self.journal.jobs()[0]
+        self.assertEqual(saved['state'], 'cleaning_failed')
+        intent = saved['stall_yield_pending']
+        self.assertEqual(self.deluge.removes, [])
+        self.runner.advance(saved, self.deluge.data)
+        self.assertEqual(self.deluge.removes, [job['hash']])
+        done = self.journal.jobs()[0]
+        self.assertEqual(done['state'], 'stalled')
+        self.assertNotIn('stall_yield_pending', done)
+        self.assertEqual(self.journal.setting('retry:' + job['source_key'], None), 0)
+        self.assertEqual(self.journal.db.execute('SELECT until FROM cooldown WHERE key=?',
+                                                 (job['source_key'],)).fetchone()[0], intent['cool_until'])
+        for key in (job['release_key'], 'torrent:' + job['hash']):
+            self.assertEqual(self.journal.db.execute('SELECT until FROM rejected WHERE key=?',
+                                                     (key,)).fetchone()[0], intent['reject_until'])
+        self.runner.advance(done, self.deluge.data)
+        self.assertEqual(self.deluge.removes, [job['hash']])
+
+    def test_stall_yield_resumes_after_remove_without_payload(self):
+        job = self.stalled_job()
+        remove = self.deluge.remove
+        def lost_reply(current_job, torrent):
+            remove(current_job, torrent)
+            raise OSError('lost reply')
+        with patch.object(self.deluge, 'remove', side_effect=lost_reply):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        self.assertEqual(self.deluge.removes, [job['hash']])
+        self.assertNotIn(job['hash'], self.deluge.data)
+        self.runner.advance(self.journal.jobs()[0], self.deluge.data)
+        self.assertEqual(self.journal.jobs()[0]['state'], 'stalled')
+        self.assertEqual(self.deluge.removes, [job['hash']])
+
+    def test_stall_yield_replay_preserves_partially_written_deadlines(self):
+        job = self.stalled_job()
+        save = self.journal.save
+        def interrupted_save(current_job, state=None):
+            if state == 'stalled':
+                raise OSError('interrupted before final save')
+            save(current_job, state)
+        with patch.object(self.journal, 'save', side_effect=interrupted_save):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        saved = self.journal.jobs()[0]
+        self.assertEqual(saved['state'], 'cleaning_failed')
+        intent = saved['stall_yield_pending']
+        self.assertEqual(self.deluge.removes, [job['hash']])
+        self.runner.advance(saved, self.deluge.data)
+        self.assertEqual(self.journal.jobs()[0]['state'], 'stalled')
+        self.assertEqual(self.deluge.removes, [job['hash']])
+        self.assertEqual(self.journal.db.execute('SELECT until FROM cooldown WHERE key=?',
+                                                 (job['source_key'],)).fetchone()[0], intent['cool_until'])
+        self.assertEqual(self.journal.db.execute('SELECT until FROM rejected WHERE key=?',
+                                                 (job['release_key'],)).fetchone()[0], intent['reject_until'])
+
+    def test_stall_yield_rechecks_progress_and_ownership_on_resume(self):
+        job = self.stalled_job()
+        with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        self.deluge.data[job['hash']]['total_done'] = 11
+        self.runner.advance(self.journal.jobs()[0], self.deluge.data)
+        resumed = self.journal.jobs()[0]
+        self.assertEqual(resumed['state'], 'downloading')
+        self.assertNotIn('stall_yield_pending', resumed)
+        self.assertNotIn('error', resumed)
+        self.assertEqual(self.deluge.removes, [])
+        self.assertFalse(self.journal.cooling(job['source_key']))
+
+        self.deluge.data[job['hash']]['total_done'] = 10
+        self.journal.save(job, 'downloading')
+        with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        self.deluge.data[job['hash']]['label'] = 'other'
+        with self.assertRaisesRegex(Failure, 'unrelated torrent category'):
+            self.runner.advance(self.journal.jobs()[0], self.deluge.data)
+        self.assertEqual(self.deluge.removes, [])
+        self.assertEqual(self.journal.jobs()[0]['state'], 'cleaning_failed')
+
+    def test_normal_failure_cleanup_still_finishes_as_failed(self):
+        job = self.stalled_job()
+        self.journal.save(job, 'cleaning_failed')
+        self.runner.advance(self.journal.jobs()[0], self.deluge.data)
+        self.assertEqual(self.deluge.removes, [job['hash']])
+        self.assertEqual(self.journal.jobs()[0]['state'], 'failed')
+
     def test_recent_byte_progress_cancels_stall_replacement(self):
         job = self.stalled_job()
         self.deluge.data[job['hash']]['total_done'] = 11

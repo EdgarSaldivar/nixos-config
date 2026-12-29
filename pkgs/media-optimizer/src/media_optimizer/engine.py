@@ -588,14 +588,42 @@ class Runner:
         retry_days = self.journal.stall_retry_days(job['hash'])
         reason = 'stalled download yielded its slot to an available candidate'
         job['error'] = reason
+        # The generic cleaning_failed recovery marks a job failed. Record this
+        # distinct cleanup intent before removal so a restart can finish it.
+        now = time.time()
+        job['stall_yield_pending'] = {'reject_until': now + retry_days * 86400,
+                                      'cool_until': now + 3600}
         self.journal.save(job, 'cleaning_failed')
-        self.deluge.remove(job, torrent)
+        self.resume_stall_yield(job, torrents)
+
+    def resume_stall_yield(self, job, torrents):
+        """Finish a persisted stall yield, including after a lost remove reply."""
+        torrent = torrents.get(job['hash'])
+        if torrent:
+            # A different owner or renewed download must never be discarded by
+            # recovery merely because our last journal state was cleaning_failed.
+            self.deluge.owned(job, torrent)
+            if not stall_observation(job, torrent, time.time(), self.config.get('stall_grace_seconds', 1800)):
+                job.pop('stall_yield_pending')
+                job.pop('error', None)
+                self.journal.save(job, 'downloading')
+                return
+            self.deluge.remove(job, torrent)
+        intent = job['stall_yield_pending']
+        reason = job['error']
         # Unavailable today does not mean permanently unsuitable. Do not spend
         # the QA retry allowance on a temporary availability problem.
-        for key in (job['release_key'], 'torrent:' + job['hash']):
-            self.journal.reject(key, reason, days=retry_days)
-        self.journal.cool(job['source_key'], 1 / 24)
-        self.journal.set_setting('retry:' + job['source_key'], 0)
+        # Reusing fixed deadlines makes recovery safe if it stops between these
+        # writes and the final job save.
+        with self.journal.db:
+            for key in (job['release_key'], 'torrent:' + job['hash']):
+                self.journal.db.execute('INSERT OR REPLACE INTO rejected VALUES(?,?,?)',
+                                        (key, intent['reject_until'], reason))
+            self.journal.db.execute('INSERT OR REPLACE INTO cooldown VALUES(?,?)',
+                                    (job['source_key'], intent['cool_until']))
+            self.journal.db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',
+                                    ('retry:' + job['source_key'], '0'))
+        job.pop('stall_yield_pending')
         self.journal.save(job, 'stalled')
         self.error(job['title'] + ': ' + reason)
 
@@ -905,6 +933,9 @@ class Runner:
             return
         torrent = torrents.get(job['hash'])
         if job['state'] in ('cleaning_failed', 'cleaning'):
+            if job.get('stall_yield_pending'):
+                self.resume_stall_yield(job, torrents)
+                return
             self.cleanup_import_aliases(job)
             if torrent:
                 self.deluge.remove(job, torrent)
