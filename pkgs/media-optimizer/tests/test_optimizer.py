@@ -234,6 +234,21 @@ class OptimizerTests(unittest.TestCase):
             with self.subTest(info=info), self.assertRaises(Failure):
                 torrent_metadata(bencode({b'info': info}))
 
+    def test_self_extract_torrent_roots_and_paths_are_rejected(self):
+        for label in (b'SelfExtract', b'SeLf-ExTrAcT', b'self extract'):
+            for info in ({b'name': label, b'files': [{b'path': [b'movie.mkv'], b'length': 6}]},
+                         {b'name': b'pack', b'files': [{b'path': [label, b'movie.mkv'], b'length': 6}]}):
+                with self.subTest(label=label, info=info), self.assertRaisesRegex(Failure, 'self-extract'):
+                    torrent_metadata(bencode({b'info': info}))
+
+    def test_empty_playable_file_rejected_in_mixed_pack_but_empty_nonmedia_allowed(self):
+        files = [{b'path': [b'movie.mkv'], b'length': 6},
+                 {b'path': [b'other.mp4'], b'length': 0}]
+        with self.assertRaisesRegex(Failure, 'empty playable'):
+            torrent_metadata(bencode({b'info': {b'name': b'pack', b'files': files}}))
+        files[1] = {b'path': [b'notes.txt'], b'length': 0}
+        self.assertEqual(torrent_metadata(bencode({b'info': {b'name': b'pack', b'files': files}}))['size'], 6)
+
     def test_cache_fallback_uses_accepted_header_and_verifies_hash(self):
         import hashlib
         info = {b'name': b'movie.mkv', b'length': 6}
@@ -322,6 +337,11 @@ class OptimizerTests(unittest.TestCase):
         self.assertFalse(rank_releases(cases, self.src, [], self.config))
         allowed = release(rejections=['Existing file and the Quality profile does not allow upgrades'])
         self.assertTrue(rank_releases([allowed], self.src, [], self.config))
+
+    def test_self_extract_release_titles_are_rejected_case_insensitively(self):
+        for title in ('Movie.SelfExtract.1080p', 'Movie.SELF-EXTRACT.1080p', 'Movie.self extract.1080p'):
+            with self.subTest(title=title):
+                self.assertEqual(rank_releases([release(title=title)], self.src, [], self.config), [])
 
     def test_av1_aliases_and_mixed_codec_titles_are_blocked(self):
         for name in ('AV1', 'AV01', 'SVT-AV1', 'AOM', 'AV_1', 'HEVC.AV1'):
@@ -681,7 +701,7 @@ class OptimizerTests(unittest.TestCase):
 
     def test_stall_needs_thirty_minutes_and_a_spaced_confirmation_and_resets(self):
         job = {'last_done': 10, 'progress_at': 0, 'stall_sample_at': 0}
-        torrent = {'state': 'Downloading', 'total_done': 10}
+        torrent = {'state': 'Downloading', 'total_done': 10, 'total_size': 100}
         self.assertFalse(stall_observation(job, torrent, 1799))
         self.assertFalse(stall_observation(job, torrent, 1800))
         self.assertFalse(stall_observation(job, torrent, 1900))
@@ -692,7 +712,7 @@ class OptimizerTests(unittest.TestCase):
     def test_paused_queued_and_seeds_are_not_stalls(self):
         for state in ['Paused', 'Queued', 'Seeding', 'Checking']:
             job = {'last_done': 10, 'progress_at': 0, 'stall_strikes': 3}
-            self.assertFalse(stall_observation(job, {'state': state, 'total_done': 10}, 100000))
+            self.assertFalse(stall_observation(job, {'state': state, 'total_done': 10, 'total_size': 100}, 100000))
 
     def test_audio_offset_alignment_and_one_second_dub_error(self):
         rng = random.Random(42)
@@ -1060,11 +1080,11 @@ class OptimizerTests(unittest.TestCase):
     def stalled_job(self):
         job = {'id': 'stuck', 'state': 'downloading', 'title': 'Rare Movie', 'hash': 'b' * 40,
                'release_key': 'stuck-release', 'source_key': 'radarr:99', 'source': self.src | {'item_id': 99},
-               'targets': [self.src | {'item_id': 99}], 'tasks': [], 'last_done': 10,
+               'targets': [self.src | {'item_id': 99}], 'tasks': [], 'last_done': 0,
                'progress_at': time.time() - 3600, 'stall_strikes': 2, 'stall_sample_at': time.time(), 'stalled': True}
         self.journal.save(job)
         self.deluge.data[job['hash']] = {'save_path': '/data/optimization/stuck', 'label': 'media-optimizer',
-                                        'state': 'Downloading', 'total_done': 10}
+                                        'state': 'Downloading', 'total_done': 0, 'total_size': 100}
         return job
 
     def test_progressive_stall_history(self):
@@ -1103,11 +1123,65 @@ class OptimizerTests(unittest.TestCase):
         until = self.journal.db.execute('SELECT until FROM rejected WHERE key=?', ('stuck-release',)).fetchone()[0]
         self.assertLess(until-time.time(), 6 * 3600 + 1)
 
-    def test_stalled_download_with_no_alternative_keeps_its_partial_payload(self):
+    def test_stalled_download_with_no_alternative_keeps_its_payload(self):
         job = self.stalled_job()
         self.assertFalse(self.runner.submit(self.src, [], self.deluge.data, job))
         self.assertEqual(self.deluge.removes, [])
         self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
+
+    def test_partial_stall_cannot_yield_even_with_an_available_replacement(self):
+        job = self.stalled_job()
+        job['last_done'] = 1
+        self.journal.save(job)
+        self.deluge.data[job['hash']]['total_done'] = 1
+        with self.assertRaisesRegex(Failure, 'partial or uncertain'):
+            self.runner.yield_stalled(job, self.deluge.data)
+        self.assertEqual(self.deluge.removes, [])
+        self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
+
+    def test_stall_yield_requires_explicit_zero_done_and_positive_total(self):
+        for fields in ({'total_done': None}, {'total_done': -1}, {'total_size': None},
+                       {'total_size': 0}, {'total_done': 1}):
+            with self.subTest(fields=fields):
+                job = self.stalled_job()
+                self.deluge.data[job['hash']].update(fields)
+                with self.assertRaises(Failure):
+                    self.runner.yield_stalled(job, self.deluge.data)
+                self.assertEqual(self.deluge.removes, [])
+                self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
+        for missing in ('total_done', 'total_size'):
+            with self.subTest(missing=missing):
+                job = self.stalled_job()
+                self.deluge.data[job['hash']].pop(missing)
+                with self.assertRaises(Failure):
+                    self.runner.yield_stalled(job, self.deluge.data)
+                self.assertEqual(self.deluge.removes, [])
+        job = self.stalled_job()
+        job['last_done'] = 1
+        self.journal.save(job)
+        with self.assertRaises(Failure):
+            self.runner.yield_stalled(job, self.deluge.data)  # Deluge's zero regressed below known bytes.
+        self.assertEqual(self.deluge.removes, [])
+
+    def test_progress_during_final_check_cancels_replacement_submission(self):
+        job = self.stalled_job()
+        fresh = {job['hash']: dict(self.deluge.data[job['hash']], total_done=1)}
+        good = {'hash': 'a' * 40, 'size': 6, 'files': []}
+        with patch('media_optimizer.engine.fetch_torrent', return_value=(b'data', good)), \
+                patch.object(self.deluge, 'torrents', side_effect=[self.deluge.data, fresh]):
+            self.assertFalse(self.runner.submit(self.src, [(release(), [self.src])], self.deluge.data, job))
+        self.assertEqual(self.deluge.removes, [])
+        self.assertEqual(self.deluge.adds, 0)
+        self.assertFalse(self.journal.jobs()[0]['stalled'])
+        self.assertFalse(self.journal.cooling(source_key(self.src)))
+
+    def test_stall_yield_uses_fresh_status_instead_of_caller_snapshot(self):
+        job = self.stalled_job()
+        stale = {job['hash']: dict(self.deluge.data[job['hash']])}
+        self.deluge.data[job['hash']]['total_done'] = 1
+        with self.assertRaises(Failure):
+            self.runner.yield_stalled(job, stale)
+        self.assertEqual(self.deluge.removes, [])
 
     def test_stall_yield_resumes_before_remove_and_keeps_deadlines(self):
         job = self.stalled_job()
@@ -1132,6 +1206,43 @@ class OptimizerTests(unittest.TestCase):
                                                      (key,)).fetchone()[0], intent['reject_until'])
         self.runner.advance(done, self.deluge.data)
         self.assertEqual(self.deluge.removes, [job['hash']])
+
+    def test_pending_stall_yield_preserves_partial_or_uncertain_payload_after_restart(self):
+        for fields in ({'total_done': 1}, {'total_done': None}, {'total_size': None},
+                       {'total_size': 0}):
+            with self.subTest(fields=fields):
+                job = self.stalled_job()
+                with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+                    with self.assertRaises(OSError):
+                        self.runner.yield_stalled(job, self.deluge.data)
+                stale = {job['hash']: dict(self.deluge.data[job['hash']])}
+                self.deluge.data[job['hash']].update(fields)
+                saved = self.journal.jobs()[0]
+                self.runner.advance(saved, stale)
+                self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
+                self.assertNotIn('stall_yield_pending', self.journal.jobs()[0])
+                self.assertEqual(self.deluge.removes, [])
+        for missing in ('total_done', 'total_size'):
+            with self.subTest(missing=missing):
+                job = self.stalled_job()
+                with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+                    with self.assertRaises(OSError):
+                        self.runner.yield_stalled(job, self.deluge.data)
+                stale = {job['hash']: dict(self.deluge.data[job['hash']])}
+                self.deluge.data[job['hash']].pop(missing)
+                self.runner.advance(self.journal.jobs()[0], stale)
+                self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
+                self.assertEqual(self.deluge.removes, [])
+        job = self.stalled_job()
+        with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.runner.yield_stalled(job, self.deluge.data)
+        saved = self.journal.jobs()[0]
+        saved['last_done'] = 1
+        self.journal.save(saved)
+        self.runner.advance(saved, self.deluge.data)
+        self.assertEqual(self.journal.jobs()[0]['state'], 'downloading')
+        self.assertEqual(self.deluge.removes, [])
 
     def test_stall_yield_resumes_after_remove_without_payload(self):
         job = self.stalled_job()
@@ -1184,7 +1295,7 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(self.deluge.removes, [])
         self.assertFalse(self.journal.cooling(job['source_key']))
 
-        self.deluge.data[job['hash']]['total_done'] = 10
+        self.deluge.data[job['hash']]['total_done'] = 0
         self.journal.save(job, 'downloading')
         with patch.object(self.deluge, 'remove', side_effect=OSError('interrupted')):
             with self.assertRaises(OSError):

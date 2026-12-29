@@ -29,6 +29,10 @@ class Retryable(Failure):
     """Temporary application API failure; keep owned payload and intent."""
 
 
+def self_extract_bundle(value):
+    return bool(re.search(r'(?i)(?<![a-z0-9])self[\s._-]*extract(?:ing|or)?(?![a-z0-9])', value))
+
+
 def atomic_json(path, data):
     path = Path(path)
     tmp = path.with_suffix('.pending')
@@ -225,12 +229,16 @@ def torrent_metadata(raw):
         if pos != len(raw) or not info_slice or info.get(b'private', 0) != 0:
             raise Failure('private or malformed torrent rejected')
         name = info.get(b'name.utf-8', info[b'name']).decode('utf-8')
+        if self_extract_bundle(name):
+            raise Failure('self-extract torrent bundle rejected')
         entries = info.get(b'files', [{b'path': [], b'length': info.get(b'length')}])
         files = []
         for index, item in enumerate(entries):
             components = [name] + [x.decode('utf-8') for x in item.get(b'path.utf-8', item[b'path'])]
             if any(not x or x in ('.', '..') or '/' in x or '\\' in x or '\0' in x for x in components):
                 raise Failure('unsafe torrent path')
+            if any(self_extract_bundle(x) for x in components):
+                raise Failure('self-extract torrent bundle rejected')
             path = PurePosixPath(*components)
             if path.is_absolute() or b'l' in item.get(b'attr', b'') or b'symlink path' in item:
                 raise Failure('unsafe torrent path')
@@ -239,6 +247,8 @@ def torrent_metadata(raw):
             length = item[b'length']
             if not isinstance(length, int) or length < 0:
                 raise Failure('invalid torrent file size')
+            if length == 0 and path.suffix.lower() in ('.mkv', '.mp4', '.m4v', '.avi'):
+                raise Failure('empty playable media rejected')
             files.append({'index': index, 'path': str(path), 'size': length})
         if not any(Path(f['path']).suffix.lower() in ('.mkv', '.mp4', '.m4v', '.avi') for f in files):
             raise Failure('no media files in torrent')
@@ -387,8 +397,15 @@ def identity(path):
 
 
 def stall_observation(job, torrent, now, grace=1800):
-    done = torrent.get('total_done', 0)
-    if done > job.get('last_done', -1):
+    done = torrent.get('total_done')
+    total = torrent.get('total_size')
+    previous = job.get('last_done')
+    if (type(done) not in (int, float) or type(total) not in (int, float)
+            or type(previous) not in (int, float) or previous < 0
+            or total <= 0 or done < 0 or done > total or done < previous):
+        job.update(progress_at=now, stall_strikes=0, stall_sample_at=now)
+        return False
+    if done > previous:
         job.update(last_done=done, progress_at=now, stall_strikes=0, stall_sample_at=now)
         return False
     if torrent.get('state') != 'Downloading' or torrent.get('is_finished') or torrent.get('is_seed'):

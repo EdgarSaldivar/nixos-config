@@ -212,12 +212,17 @@ verify the actual library inode, size, and probe; subtitle installation is best 
 torrents seed to ratio 2; cleanup verifies the library hardlink before deleting
 the staging payload. Normal torrents are never removed by this runner.
 
-Slow byte progress remains healthy. After the configured 30 minutes without
-new bytes and a second observation at least five minutes later, the runner
-searches for other work even when all five slots are occupied. It removes only
-its own stalled partial download, and only after another eligible public
-torrent's metadata and size have been validated. With no suitable alternative,
-the current download keeps waiting. Completed files already in QA/import are
+The optimizer skips self-extracting releases and rejects torrent metadata
+that declares an empty video file. It checks release titles and torrent paths.
+These checks cannot verify the contents of a file.
+
+After 30 minutes without progress and a second observation at least five
+minutes later, the optimizer can look for a replacement at full capacity.
+Only an optimizer-owned download with zero bytes received and a known positive
+size can yield its slot. The optimizer validates the alternative first and
+checks Deluge again before removal, including after a restart. Partial downloads
+keep their slots. If all five slots hold partial downloads, inspect their
+progress and availability before planning further work. Completed files already in QA/import are
 not preempted. A yielded release and its hash back off for 6, 12 and then 24 hours
 on successive stalls within seven days. Seeding or completion resets the sequence.
 The title waits one hour without consuming the QA retry allowance. Pending cleanup
