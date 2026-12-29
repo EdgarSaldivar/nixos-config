@@ -305,6 +305,20 @@ class InstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(AddTorrentError, "^duplicate$"):
                     asyncio.run(core.add_torrent_magnet("magnet:?xt=urn:btih:x", {}))
 
+    def test_prefetch_reports_operational_errors_without_private_details(self):
+        for error, expected in (
+            (AddTorrentError("duplicate"), "duplicate"),
+            (RuntimeError("torrent already exists private"), "Duplicate torrent"),
+            (RuntimeError("duplicate torrent private"), "Duplicate torrent"),
+            (OSError(28, "private"), "Magnet metadata storage failure"),
+            (RuntimeError("private"), "Magnet metadata prefetch failed"),
+        ):
+            core, modules = self.make_core(error)
+            with mock.patch.dict(sys.modules, modules):
+                with self.assertRaisesRegex(AddTorrentError, "^" + expected + "$"):
+                    asyncio.run(core.add_torrent_magnet("magnet:?xt=urn:btih:x", {}))
+            self.assertEqual(core.torrentmanager.add_calls, [])
+
     def test_magnet_rejects_uninspected_metadata_and_mapping(self):
         cases = [
             ("no metadata", ("expected-id", "")),
