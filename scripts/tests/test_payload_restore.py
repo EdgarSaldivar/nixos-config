@@ -273,14 +273,16 @@ class RestoreTests(unittest.TestCase):
             self.assertNotIn("resume_data", handle.params)
 
     def test_unknown_resume_endpoint_excludes_hold(self):
-        saved = state()
-        params = {"ti": Info(), "resume_data": b"original", "flags": FLAGS.auto_managed}
-        with patch.object(sys.modules["libtorrent"], "bdecode",
-                          return_value={b"trackers": [[b"udp://unknown.invalid"]]}):
-            handle = policy.guarded_restore_add(Session().add_torrent, params, saved, {})
-        self.assertFalse(handle.paused)
-        self.assertEqual(handle.params["resume_data"], b"original")
-        self.assertFalse(saved.paused)
+        for endpoint in (b"udp://unknown.invalid", b"udp://unknown/\xff", 1):
+            with self.subTest(endpoint=endpoint):
+                saved = state()
+                params = {"ti": Info(), "resume_data": b"original", "flags": FLAGS.auto_managed}
+                with patch.object(sys.modules["libtorrent"], "bdecode",
+                                  return_value={b"trackers": [[endpoint]]}):
+                    handle = policy.guarded_restore_add(Session().add_torrent, params, saved, {})
+                self.assertFalse(handle.paused)
+                self.assertEqual(handle.params["resume_data"], b"original")
+                self.assertFalse(saved.paused)
 
     def test_exact_endpoint_set_matches_authoritative_containment(self):
         manifest = blob("hosts/nixos/minas-tirith/manifests/vpn-deluge-vpn.yaml")

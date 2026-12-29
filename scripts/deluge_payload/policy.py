@@ -143,6 +143,7 @@ PUBLIC_TRACKERS = frozenset({
     "udp://tracker.torrent.eu.org:451",
     "udp://tracker.torrent.eu.org:451/announce",
 })
+PUBLIC_TRACKER_BYTES = frozenset(url.encode("ascii") for url in PUBLIC_TRACKERS)
 MAX_RESTORE_FILES = 512
 
 
@@ -233,7 +234,7 @@ def guarded_restore_add(add, params, state, options):
                     raise ValueError
                 for tier in tiers:
                     if not isinstance(tier, list) or any(
-                        url.decode("ascii") not in PUBLIC_TRACKERS for url in tier
+                        not isinstance(url, bytes) or url not in PUBLIC_TRACKER_BYTES for url in tier
                     ):
                         logging.getLogger(__name__).info("Payload restore: unknown-trackers")
                         return add(params)
