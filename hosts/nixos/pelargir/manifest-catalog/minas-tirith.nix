@@ -1,4 +1,5 @@
 {
+  delugeVpnManifest,
   dungeonScriberManifest,
   minasTraefik,
   pinCollectorManifest,
@@ -193,7 +194,7 @@
   # owner avoids an unsafe cross-AddOn move.
   {
     name = "minas-vpn-deluge-vpn.yaml";
-    path = ../../minas-tirith/manifests/vpn-deluge-vpn.yaml;
+    path = delugeVpnManifest;
   }
   # The books netns trio as ONE Pod. Same `minas-vpn-` prefix and the same reason: it
   # must sort AFTER minas-readmeabook.yaml, which owns the `gluetun` Service;

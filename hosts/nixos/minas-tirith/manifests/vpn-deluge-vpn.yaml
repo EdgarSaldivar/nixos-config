@@ -31,6 +31,9 @@ metadata:
   name: deluge-vpn-scripts
   namespace: media
 data:
+  # Pelargir replaces both placeholders with JSON-quoted Python source.
+  install.py: '@payloadInstaller@'
+  policy.py: '@payloadPolicy@'
   setport.py: |
     import ipaddress, sys, traceback
     from twisted.internet import reactor
@@ -611,6 +614,13 @@ spec:
             - |
               set -euo pipefail
 
+              # Only the general client gets the pre-add check. The existing
+              # sidecar remains a second line of defense for restored torrents.
+              core_dirs=(/usr/lib/python*/site-packages/deluge/core)
+              [[ ${#core_dirs[@]} -eq 1 && -d ${core_dirs[0]} ]]
+              printf '%s  %s\n' '@installerDigest@' /scripts/install.py '@policyDigest@' /scripts/policy.py | sha256sum -c -
+              python3 -IB /scripts/install.py "${core_dirs[0]}"
+
               auth_files=(/usr/lib/python*/site-packages/deluge/ui/web/auth.py)
               js_files=(/usr/lib/python*/site-packages/deluge/ui/web/js/deluge-all.js)
               if [[ ${#auth_files[@]} -ne 1 || ${#js_files[@]} -ne 1 ]]; then
@@ -659,6 +669,7 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /config }
             - { name: data, mountPath: /data }
+            - { name: scripts, mountPath: /scripts, readOnly: true }
         # ---------------------------------------------------------------------------
         #  portsync — keeps Deluge's listen port equal to PIA's forwarded port
         # ---------------------------------------------------------------------------
