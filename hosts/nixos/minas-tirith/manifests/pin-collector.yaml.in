@@ -638,7 +638,9 @@ spec:
 # Exit 1 means APNs refused the provider token or topic, or the key is unreadable.
 # A Postgres advisory lock also stops two runs sending at once.
 #
-# APNs needs the paid Apple Developer account's key. When it exists: add
+# APNs needs the paid Apple Developer account's key. When it exists, and while the jobs are Rust's
+# (pin-collector-server-release.nix), its settings and file go to Deployment work instead, for this is suspended then.
+# Otherwise: add
 # `apns_auth_key_p8` to secrets/pin-collector.yaml and the applier, mount it here at
 # /run/secrets/apns/AuthKey.p8, and set PIN_COLLECTOR_APNS_TEAM_ID, _KEY_ID and
 # _PRIVATE_KEY_FILE in the ConfigMap below. The private key path is read by the app, not

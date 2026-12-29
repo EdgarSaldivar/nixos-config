@@ -19,8 +19,8 @@ spec:
       ports:
         - { protocol: TCP, port: 8000 }
         - { protocol: TCP, port: 9100 }
-    # Traefik on minas, a Pod in its own namespace. Whether it sends anybody here, its route says (`visitors`). Nobody
-    # else gets in, so nobody can go around it and make up the forwarded headers believed below.
+    # Traefik on minas, a Pod in its own namespace. Whether it sends anybody here, its route says (`visitors`). No
+    # other Pod gets in, so none can go around it and make up the forwarded headers believed below.
     - from:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: traefik }
@@ -248,7 +248,8 @@ spec:
             - { name: PIN_COLLECTOR_RS_DB_CONNECTIONS, value: "5" }
           resources:
             requests: { cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi }
-            limits: { memory: 2Gi }
+            # Two jobs may each have one of the largest photos open.
+            limits: { memory: 4Gi }
           volumeMounts:
             - { name: runtime-secret, mountPath: /run/secrets/pin-collector, readOnly: true }
             - { name: tmp, mountPath: /tmp }

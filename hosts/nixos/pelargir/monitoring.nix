@@ -230,9 +230,15 @@ in
         fi
       done
 
-      # Dungeon Scriber's `/` is a static page from another workload (websites), so the
-      # probe below can match while the app's own route is broken. Ask the API one real
-      # question too, over public DNS like every other observation here.
+      # The `/` of PinCollector and of Dungeon Scriber is a static page from another workload
+      # (websites), so the probe below can match while the app's own route is broken. Ask each
+      # API one real question too, over public DNS like every other observation here. For
+      # PinCollector this holds whichever of its two servers the route leads to.
+      if ! ${pkgs.curl}/bin/curl -fsS -m 15 --doh-url https://cloudflare-dns.com/dns-query \
+           https://pin.saldivar.io/health 2>/dev/null \
+           | ${pkgs.gnugrep}/bin/grep -q '"status":"ok"'; then
+        backend_gaps="$backend_gaps pin-collector/health"
+      fi
       ${lib.optionalString dungeonScriberRelease.public.enable ''
         if ! ${pkgs.curl}/bin/curl -fsS -m 15 --doh-url https://cloudflare-dns.com/dns-query \
              https://${dungeonScriberRelease.public.hostname}/health 2>/dev/null \

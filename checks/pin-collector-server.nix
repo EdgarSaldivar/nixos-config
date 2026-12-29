@@ -79,6 +79,7 @@ pkgs.runCommand "pin-collector-server"
     maintenanceServer = maintenance.pinCollectorServerManifest;
     pinnedServer = pinned.pinCollectorServerManifest;
     api = on.pinCollectorManifest;
+    traefik = on.minasTraefik;
     jobsServer = rustJobs.pinCollectorServerManifest;
     jobsApi = rustJobs.pinCollectorManifest;
     ingresses = [
@@ -171,5 +172,30 @@ pkgs.runCommand "pin-collector-server"
     }
     [ "$(rest "$jobsApi")" = "$(rest "$api")" ] || fail "moving the jobs changes something else of the API's manifest"
     [ "$(d 'del(.spec.template.spec.containers[0].env)' api "$jobsApi")" = "$(d . api "$api")" ] || fail "moving the jobs changes more of the API than its loops"
+
+    # What the route needs of the Service, and the Pods of what is outside them.
+    [ "$(one Service server '.spec.selector' "$server")$(one Service server '.spec.ports[0]' "$server")" \
+      = '{"app":"pin-collector-server"}{"name":"http","port":8000,"targetPort":"http"}' ] || fail "the route's Service leads nowhere"
+    [ "$(d '.spec.template.spec.containers[0].env[] | select(.name == "FORWARDED_ALLOW_IPS") | .value' server "$server")" = '"10.42.1.0/24"' ] \
+      || fail "believes others than minas' Pods about addresses"
+    [ "$(d '.spec.strategy' server "$server")" = '{"type":"RollingUpdate","rollingUpdate":{"maxUnavailable":0,"maxSurge":1}}' ] \
+      || fail "a release interrupts the collectors"
+    [ "$(d '.spec.template.spec.terminationGracePeriodSeconds' server "$server")" -ge 35 ] || fail "requests under way are cut off"
+    for one in server work; do
+      [ "$(d '.spec.template.spec.containers[0].volumeMounts[0]' $one "$server")" = "$(d '.spec.template.spec.containers[0].volumeMounts[0]' api "$api")" ] \
+        || fail "$one doesn't mount its secrets as the API does"
+      [ "$(d '.spec.template.spec.containers[0].securityContext | del(.readOnlyRootFilesystem)' $one "$server")" \
+        = "$(d '.spec.template.spec.containers[0].securityContext' api "$api")" ] || fail "$one: the namespace refuses its Pod"
+      case "$(d '.spec.template.spec.containers[0].resources.limits.memory' $one "$server")" in
+        '"4Gi"' | '"6Gi"') ;;
+        *) fail "$one: a few large photos at once would end it" ;;
+      esac
+    done
+    for probe in startupProbe readinessProbe livenessProbe; do
+      [ "$(d ".spec.template.spec.containers[0].$probe" server "$server")" = "$(d ".spec.template.spec.containers[0].$probe" api "$api")" ] \
+        || fail "$probe: not the API's"
+    done
+    [ "$(yq -N -o=json -I=0 'select(.kind == "Deployment") | .metadata.namespace + "/" + .spec.template.metadata.labels.app' "$traefik")" = '"traefik/traefik"' ] \
+      || fail "server-ingress names other Pods than Traefik's"
     touch $out
   ''
