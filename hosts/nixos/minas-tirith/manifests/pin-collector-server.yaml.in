@@ -1,0 +1,157 @@
+# PinCollector's Rust server beside the Python API (pin-collector-server-release.nix says why and how to turn it off).
+# In a file of its own, so that no edit of it renders the API's manifest anew: the API's Pod restarts for that.
+#
+# The ingress rules of Postgres and Garage in the other two manifests stay as they are. NetworkPolicies add up, so the two
+# here let this server in as well.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: server-ingress
+  namespace: pin-collector
+spec:
+  podSelector:
+    matchLabels: { app: pin-collector-server }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: pin-collector-api }
+      ports:
+        - { protocol: TCP, port: 8000 }
+        - { protocol: TCP, port: 9100 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ingress-from-server
+  namespace: pin-collector
+spec:
+  podSelector:
+    matchLabels: { app: pin-collector-postgres }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: pin-collector-server }
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: garage-ingress-from-server
+  namespace: pin-collector
+spec:
+  podSelector:
+    matchLabels: { app: pin-collector-garage }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: pin-collector-server }
+      ports:
+        - { protocol: TCP, port: 3900 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  namespace: pin-collector
+spec:
+  selector: { app: pin-collector-server }
+  ports:
+    - { name: http, port: 8000, targetPort: http }
+    # How busy each route is. For the cluster only.
+    - { name: metrics, port: 9100, targetPort: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: server
+  namespace: pin-collector
+  annotations:
+    pin-collector.saldivar.io/expected-image-revision: "@serverRevision@"
+spec:
+  replicas: @serverReplicas@
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: pin-collector-server }
+  template:
+    metadata:
+      labels: { app: pin-collector-server }
+      annotations:
+        pin-collector.saldivar.io/expected-image-revision: "@serverRevision@"@apiFeatureGatesAnnotation@
+        # The API's own line: moving the sheets' reader restarts both.
+        pin-collector.saldivar.io/release-reader: http://100.80.226.32:8000/v1
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: minas-tirith
+      imagePullSecrets:
+        - { name: pin-collector-registry }
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      # Up to 25 s for the requests under way.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: "@serverImage@"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          # The API's own settings: it reads the same names. It neither migrates nor seeds (both are "false" there).
+          envFrom:
+            - configMapRef: { name: pin-collector-api-config }
+          env:
+            - { name: PIN_COLLECTOR_RS_METRICS_BIND, value: "0.0.0.0:9100" }
+            - { name: PIN_COLLECTOR_RS_DB_CONNECTIONS, value: "10" }
+          ports:
+            - { name: http, containerPort: 8000 }
+            - { name: metrics, containerPort: 9100 }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 1Gi }
+          # /ready is 503 while the database, its schema or the bucket isn't there.
+          startupProbe:
+            httpGet: { path: /ready, port: http, httpHeaders: [{ name: Host, value: pin.saldivar.io }] }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /ready, port: http, httpHeaders: [{ name: Host, value: pin.saldivar.io }] }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http, httpHeaders: [{ name: Host, value: pin.saldivar.io }] }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          volumeMounts:
+            - { name: runtime-secret, mountPath: /run/secrets/pin-collector, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+        # The API's list: it reads the same files.
+        - name: runtime-secret
+          secret:
+            secretName: pin-collector-runtime
+            defaultMode: 0440
+            items:
+              - { key: database-url, path: database-url, mode: 0440 }
+              - { key: owner-api-token, path: owner-api-token, mode: 0440 }
+              - { key: admin-api-token, path: admin-api-token, mode: 0440 }
+              - { key: bootstrap-admin-email, path: bootstrap-admin-email, mode: 0440 }
+              - { key: bootstrap-admin-password, path: bootstrap-admin-password, mode: 0440 }
+              - { key: garage-app-key-id, path: garage-app-key-id, mode: 0440 }
+              - { key: garage-app-secret, path: garage-app-secret, mode: 0440 }
+              @collectorLinkKeyItem@
