@@ -21,7 +21,7 @@
 # credentials. After such a one delete Deployments `server` and `work` by hand. The API's `apiMaintenance` stops both too.
 {
   enabled = true;
-  visitors = "python";
+  visitors = "rust";
   jobs = "python";
   gitRevision = "787584037069439baf5be37042c18a03e48f3d06";
   # Published by hand on nardol. The revision label and GET /health's build_sha name the revision above.
