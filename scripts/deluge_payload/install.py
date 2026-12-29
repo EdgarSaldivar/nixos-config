@@ -90,11 +90,14 @@ MAGNET_BODY = """        from deluge.error import AddTorrentError
             for tracker, tier in zip(magnet_params.trackers, magnet_params.tracker_tiers):
                 torrent_info.add_tracker(tracker, tier)
 
-            return self.torrentmanager.add(
-                torrent_info=torrent_info, magnet=uri, options=options
-            )
         except Exception:
             raise AddTorrentError("Magnet metadata could not be validated") from None
+
+        # Preserve Deluge's normal errors once metadata is valid, including
+        # duplicates, policy rejections and storage failures.
+        return self.torrentmanager.add(
+            torrent_info=torrent_info, magnet=uri, options=options
+        )
 """
 
 

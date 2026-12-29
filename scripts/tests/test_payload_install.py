@@ -298,6 +298,13 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(call["torrent_info"].encoded, b"d4:info" + raw + b"e")
         self.assertEqual(call["torrent_info"].trackers, [("udp://first", 0), ("udp://second", 2)])
 
+    def test_manager_error_is_not_reclassified_as_metadata_failure(self):
+        core, modules = self.make_core(("expected-id", base64.b64encode(b"de").decode()))
+        with mock.patch.dict(sys.modules, modules):
+            with mock.patch.object(core.torrentmanager, "add", side_effect=AddTorrentError("duplicate")):
+                with self.assertRaisesRegex(AddTorrentError, "^duplicate$"):
+                    asyncio.run(core.add_torrent_magnet("magnet:?xt=urn:btih:x", {}))
+
     def test_magnet_rejects_uninspected_metadata_and_mapping(self):
         cases = [
             ("no metadata", ("expected-id", "")),
