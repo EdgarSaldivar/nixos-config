@@ -2,7 +2,8 @@
 #
 # The pull itself is containerized: CronJob `training-pull` in the pin-collector namespace
 # (manifests/pin-collector.yaml.in), every night, running
-# `python -m app.maintenance.training_pull` in the API image. It reaches
+# `python -m app.maintenance.training_pull` in the API image, or `pc-server pull-training` in the Rust
+# server's (pin-collector-server-release.nix, `jobs`). It reaches
 # /storage2/pincollector/training/feedback through a static local PersistentVolume.
 #
 # All the host does is make that directory usable, and only on the real dataset:

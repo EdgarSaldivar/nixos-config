@@ -7,7 +7,10 @@ one API replica and one model replica.
 ## Declared shape
 
 - Namespace `pin-collector`, Restricted Pod Security.
-- API Deployment at one replica on minas-tirith.
+- API Deployment (Python, `api`) at one replica on minas-tirith.
+- The Rust server that takes over from it (`server`), and its background work (`work`), in their own auto-deploy file. Who
+  answers the public and who does the jobs, `hosts/nixos/minas-tirith/pin-collector-server-release.nix` says (`visitors`,
+  `jobs`), with the order for going back: **`visitors` first, on minas.** See "Python or Rust" below.
 - pgvector PostgreSQL StatefulSet with a `local-path-retain` PVC.
 - Garage (S3 object store) StatefulSet in its own auto-deploy file,
   `minas-pin-collector-garage.yaml`; see `pin-collector-garage.md`.
@@ -345,6 +348,20 @@ The Nix assertions reject an enabled release without staging, or a staged releas
 missing registry gate, mutable image, wrong repository, malformed revision, or image
 revision that differs from the reviewed commit. Rebuild pelargir first so namespace,
 Secrets, PVCs, workloads, and migration land before minas publishes the Traefik route.
+
+## Python or Rust
+
+Two servers answer the same from the same database (PinCollector ADR 0023, and its `docs/runbooks/rust-cutover.md`). To see
+which one the public gets: `curl https://pin.saldivar.io/health` names the commit it was built from, `gitRevision` of
+`pin-collector-server-release.nix` for Rust and of `pin-collector-release.nix` for Python. Logs: `deploy/server` and
+`deploy/work`, or `deploy/api`.
+
+Rust doesn't answer well? minas goes back to its generation from before `visitors` changed, if nothing else was switched there since;
+otherwise set it to "python" and switch minas. That takes no Pod restart and moves no data. Only after that touch pelargir.
+With `jobs` on "rust" the sender (`send-notifications`) is suspended because `work` does it, and `release-import`, `news-import` and
+`training-pull` run Rust's image on the schedules below.
+
+A release of the API's image is then checked inside the cluster (`exec deploy/api`), not by the public `/health`.
 
 ## Acceptance
 

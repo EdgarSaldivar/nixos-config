@@ -37,7 +37,9 @@ let
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(sys.argv[2].encode())
+            # /echo says which address header reached it.
+            told = self.headers.get("CF-Connecting-IP") if self.path == "/echo" else None
+            self.wfile.write((sys.argv[2] + (" " + told if told else "")).encode())
         def log_message(self, *a):
             pass
     http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
@@ -61,7 +63,7 @@ pkgs.runCommand "websites-edge-contract"
     mkdir dyn
     ${lib.concatMapStringsSep "\n" (e: ''
       sed -e 's#http://websites.websites.svc.cluster.local:8080#http://127.0.0.1:18311#' \
-          -e 's#http://api.pin-collector.svc.cluster.local:8000#http://127.0.0.1:18312#' \
+          -e 's#http://\(api\|server\).pin-collector.svc.cluster.local:8000#http://127.0.0.1:18312#' \
           -e 's#http://api.dungeon-scriber.svc.cluster.local:3001#http://127.0.0.1:18313#' \
           ${e.file} > dyn/${e.name}.yml
       grep -q 'http://127.0.0.1:' dyn/${e.name}.yml || fail "could not point ${e.name} at a stub"
@@ -95,6 +97,9 @@ pkgs.runCommand "websites-edge-contract"
       /p/1 /p/1/picture /c/token /static/public.css /static/app-icon-180.png /auth/login /feedback /images/1 \
       /catalog/pins /me /.well-known/apple-app-site-association /favicon.ico /imgx /fx /style.css.map
     expect pin.saldivar.io none /ready /ready/ /img/../ready /img/..%2fready
+    # Nobody makes up the address their sign-in tries are counted by.
+    got=$(curl -sk --max-time 10 --resolve "pin.saldivar.io:$eport:127.0.0.1" -H 'CF-Connecting-IP: 203.0.113.9' "https://pin.saldivar.io:$eport/echo")
+    [ "$got" = pin-api ] || fail "a made-up CF-Connecting-IP reached the app: '$got'"
     # Climbing out of the page's folders never ends at the static server.
     for p in /f/../admin /f/%2e%2e/admin /img/..%2fadmin /img/%252e%252e/x; do
       [ "$(who pin.saldivar.io "$p")" != page ] || fail "pin.saldivar.io$p reached the page"

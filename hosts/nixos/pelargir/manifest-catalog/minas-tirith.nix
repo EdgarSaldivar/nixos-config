@@ -246,7 +246,7 @@
     name = "minas-pin-collector-garage.yaml";
     path = pinCollectorGarageManifest;
   }
-  # PinCollector's Rust server beside the API, with no route to it. Off is zero replicas
+  # PinCollector's Rust server beside the API; whether the route leads to it, its release file says. Off is zero replicas
   # (minas-tirith/pin-collector-server-release.nix), never a removed entry. Frozen basename.
   {
     name = "minas-pin-collector-server.yaml";

@@ -25,6 +25,13 @@ let
     (import ../hosts/nixos/pelargir/manifest-renderers.nix {
       inherit lib pkgs;
       pinCollectorReleaseSource = release;
+      # Python's jobs; checks/pin-collector-server.nix holds what `jobs` makes of them.
+      pinCollectorServerReleaseSource =
+        import ../hosts/nixos/minas-tirith/pin-collector-server-release.nix
+        // {
+          visitors = "python";
+          jobs = "python";
+        };
     }).pinCollectorManifest;
   off = render (
     pinned

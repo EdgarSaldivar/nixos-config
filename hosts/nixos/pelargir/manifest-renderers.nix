@@ -183,11 +183,43 @@ let
         "false"
       else
         "true";
+    # Whose jobs these are (pin-collector-server-release.nix, `jobs`). With Python's, all of it renders
+    # as it did before there was a choice.
+    apiJobsOff = lib.optionalString pinCollectorRustJobs (
+      lib.concatStrings (
+        [
+          "\n          env:"
+          "\n            # Deployment work runs them (pin-collector-server-release.nix, `jobs`)."
+        ]
+        ++ map (
+          loop: "\n            - { name: PIN_COLLECTOR_${loop}_INTERVAL_SECONDS, value: \"0\" }"
+        ) pinCollectorApiLoops
+      )
+    );
+    jobsImage = if pinCollectorRustJobs then pinCollectorServerRelease.image else pinCollectorApiImage;
+    jobsRevision =
+      if pinCollectorRustJobs then pinCollectorServerRelease.gitRevision else pinCollectorGitRevision;
+    trainingPullArgs =
+      if pinCollectorRustJobs then "[pull-training]" else "[python, -m, app.maintenance.training_pull]";
+    releaseImportArgs =
+      if pinCollectorRustJobs then
+        "[job, import-sheets]"
+      else
+        "[python, -m, app.maintenance.release_import, --write]";
+    newsImportArgs =
+      if pinCollectorRustJobs then
+        "[job, import-news]"
+      else
+        "[python, -m, app.maintenance.news_import, --write]";
     # Wave 3's push sender (`python -m app.maintenance.send_notifications`) exists only in
     # images from PinCollector 9e894cd on; an older image would fail every run. The
-    # release that first pins such an image sets notificationSender = true.
+    # release that first pins such an image sets notificationSender = true. Rust's `work` sends them itself.
     notificationsSuspended =
-      if pinCollectorRelease.enabled && (pinCollectorRelease.notificationSender or false) then
+      if
+        pinCollectorRelease.enabled
+        && (pinCollectorRelease.notificationSender or false)
+        && !pinCollectorRustJobs
+      then
         "false"
       else
         "true";
@@ -430,21 +462,48 @@ let
       builtins.match "ghcr\\.io/edgarsaldivar/pin-collector-server@sha256:[0-9a-f]{64}" release.image
       != null
     ) "PinCollector server: image must be pinned by its digest";
+    assert lib.assertMsg (lib.all
+      (
+        who:
+        lib.elem who [
+          "python"
+          "rust"
+        ]
+      )
+      [
+        release.visitors
+        release.jobs
+      ]
+    ) "PinCollector server: visitors and jobs are \"python\" or \"rust\"";
+    assert lib.assertMsg (
+      release.enabled || (release.visitors == "python" && release.jobs == "python")
+    ) "PinCollector server: it is off, so nothing may be its";
     release;
+  pinCollectorRustJobs = pinCollectorServerRelease.jobs == "rust";
+  # Every loop the API runs in its own process has its interval in a setting of this name; 0 turns it off. PinCollector
+  # backend-rs/python/loops.txt lists them, and a test there holds the list to the code.
+  pinCollectorApiLoops = [
+    "FEEDBACK_PRUNE"
+    "APP_DIAGNOSTICS_PRUNE"
+    "DETAIL_LOOKUP_PRUNE"
+    "SIGHTINGS_PRUNE"
+    "PEOPLE_REPORTS_SWEEP"
+    "FIRST_PHOTO_AUTO_TICK"
+    "ART_COPY_WARM"
+    "PICTURE_THUMBS"
+  ];
+  # It never runs without the API's release, nor during apiMaintenance.
+  pinCollectorServerUp =
+    pinCollectorServerRelease.enabled
+    && pinCollectorRelease.enabled
+    && !(pinCollectorRelease.apiMaintenance or false);
   pinCollectorServerManifest =
     pkgs.replaceVars ../minas-tirith/manifests/pin-collector-server.yaml.in
       {
         serverImage = pinCollectorServerRelease.image;
         serverRevision = pinCollectorServerRelease.gitRevision;
-        serverReplicas =
-          if
-            pinCollectorServerRelease.enabled
-            && pinCollectorRelease.enabled
-            && !(pinCollectorRelease.apiMaintenance or false)
-          then
-            "1"
-          else
-            "0";
+        serverReplicas = if pinCollectorServerUp then "1" else "0";
+        workReplicas = if pinCollectorServerUp && pinCollectorRustJobs then "1" else "0";
         apiFeatureGatesAnnotation = pinCollectorFeatureGatesAnnotation;
         collectorLinkKeyItem = pinCollectorRuntimeSecretItems;
       };
