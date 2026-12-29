@@ -8,15 +8,12 @@ it does not relink existing files or change tracker obligations retroactively.
 - `deluge-books` is the private-tracker client. MyAnonamouse is books/audiobooks only.
   It keeps `stop_seed_at_ratio=false`, unlimited upload, 80 active seeds, and 80 upload
   slots. Neither Cleanuparr nor the media `*arr` applications may remove its torrents.
-- `deluge-vpn` is the public media client used by Sonarr, Radarr, Animearr, and future
-  Lidarr. Its port synchronization sidecar also enforces the public policy: stop at ratio
-  `2.0`, never remove directly in Deluge, 30 active downloads, 50 active seeds, 80 total
-  active torrents, and 40 upload slots.
-
-The public client pauses a torrent at ratio 2. The owning `*arr`, whose Completed Download
-Handling and per-client Remove settings are enabled, then removes the torrent and its
-download-side link. The library hardlink remains. A manually-added torrent pauses but is
-not deleted by Deluge because `remove_seed_at_ratio` stays false.
+- `deluge-vpn` is the general media client and may contain private torrents.
+  Its sidecar disables global ratio stopping and automatic removal. Public
+  indexers supply a ratio of 2 through Prowlarr to the owning application.
+  Private indexers supply no such ratio. Verify the individual torrent and
+  tracker obligations before any intervention. Never infer a completed
+  seeding obligation from the client name or a paused state.
 
 Do not add MAM or another private tracker to Lidarr, Sonarr, Radarr, or Animearr without
 first revisiting this boundary. Lidarr's Prowlarr application sync is disabled while Lidarr
@@ -56,9 +53,17 @@ Verify that a rejection reaches the caller without starting a payload or
 triggering a repeat-grab loop. Review application history separately. This
 guard neither blocklists releases nor requests replacements.
 
-The check covers names at admission. It does not inspect file bytes, archive
-contents, later renames or restored entries. Keep the periodic sidecar checks
-for eligible existing downloads. Do not infer safety from an allowed name.
+On restart the general daemon separately holds incomplete, nonprivate
+torrents with 1–512 files ending exclusively in .exe or .scr when the saved
+tracker list is nonempty and all known endpoints match the public allowlist.
+This check runs before labels load and applies across labels. Resume requests
+keep these entries paused. Check the daemon log for Payload restore and
+Payload resume reasons before diagnosing a stuck download.
+
+Finished entries, missing metadata, mixed payloads and unknown trackers
+remain outside this hold. Keep the periodic sidecar checks for eligible
+downloads. Neither check inspects file bytes, archive contents or subsequent
+renames. Do not infer safety from an allowed name.
 
 ## Stalled downloads
 

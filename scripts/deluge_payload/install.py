@@ -166,6 +166,74 @@ def patch_manager(source: str) -> str:
     )
     first_line = min((decorator.lineno for decorator in add.decorator_list), default=add.lineno)
     lines.insert(first_line - 1, MANAGER_PREFETCH)
+    return patch_restore("".join(lines))
+
+
+def patch_restore(source: str) -> str:
+    """Wrap native adds and Torrent construction, preserving their arguments.
+
+    Work on syntax rather than replacing a pause/resume statement that could
+    occur after transfer has already started. Refuse unfamiliar call shapes.
+    The production installer still verifies the complete pinned source hash.
+    """
+    tree = ast.parse(source)
+    imports_torrent = any(
+        isinstance(node, ast.ImportFrom) and node.module == "deluge.core.torrent"
+        and any(alias.name == "Torrent" and alias.asname is None for alias in node.names)
+        for node in tree.body
+    )
+    # The existing pre-add unit fixtures intentionally have no native session or
+    # Torrent class. They still exercise the unchanged admission guards.
+    if not imports_torrent:
+        return source
+
+    lines = source.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+
+    def position(lineno, byte_offset):
+        # AST columns are UTF-8 byte offsets, not Python character indices.
+        return offsets[lineno - 1] + len(lines[lineno - 1].encode()[:byte_offset].decode())
+
+    replacements = []
+    adds = 0
+    constructors = 0
+    manager = next(node for node in tree.body
+                   if isinstance(node, ast.ClassDef) and node.name == "TorrentManager")
+    for method in manager.body:
+        if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(method):
+            if not isinstance(node, ast.Call):
+                continue
+            function = ast.get_source_segment(source, node.func)
+            if function in ("self.session.add_torrent", "self.session.async_add_torrent"):
+                # The metadata-prefetch helper has no persisted state and must
+                # remain upload-only, with its independent admission checks.
+                if method.name in ("prefetch_metadata", "prefetch_payload_metadata"):
+                    continue
+                names = {arg.arg for arg in method.args.args}
+                if not {"state", "options"} <= names or len(node.args) != 1 or node.keywords:
+                    raise InstallationError("torrentmanager.py: unfamiliar restore add boundary")
+                argument = ast.get_source_segment(source, node.args[0])
+                replacement = f"guarded_restore_add({function}, {argument}, state, options)"
+                adds += 1
+            elif function == "Torrent":
+                original = ast.get_source_segment(source, node)
+                replacement = "restored_torrent(Torrent, " + original[len("Torrent("):]
+                constructors += 1
+            else:
+                continue
+            replacements.append((position(node.lineno, node.col_offset),
+                                 position(node.end_lineno, node.end_col_offset), replacement))
+    if not adds or not constructors:
+        raise InstallationError("torrentmanager.py: missing restore boundaries")
+    for start, end, replacement in sorted(replacements, reverse=True):
+        source = source[:start] + replacement + source[end:]
+    # Put imports immediately before the class, after any future imports.
+    lines = source.splitlines(keepends=True)
+    lines.insert(manager.lineno - 1, "from deluge.core.payload_policy import guarded_restore_add, restored_torrent\n\n")
     return "".join(lines)
 
 
