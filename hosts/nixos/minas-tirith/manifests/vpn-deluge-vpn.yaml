@@ -339,7 +339,7 @@ spec:
         # bit. This fixes protected_regular without making the cross-container state
         # replaceable by every UID in the Pod.
         - name: shared-state-ownership
-          image: qmcgaw/gluetun@sha256:5fe20348352ca20d2d06d9a74b5f55c7eaecef924496c616aae41eba9c8dc718
+          image: qmcgaw/gluetun@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -364,17 +364,17 @@ spec:
             limits: { memory: 32Mi }
           volumeMounts:
             - { name: shared, mountPath: /shared }
-        # Download PIA's CURRENT server list before the tunnel starts. The list baked into
-        # this digest is from 2026-08-06; the Netherlands servers pinned from it stopped
-        # answering and all three VPN Pods crash-looped for four days from 2026-11-28, while
+        # Refresh PIA servers before startup. The Netherlands servers in the
+        # 2026-08-06 image stopped answering and all three VPN Pods crash-looped
+        # for four days from 2026-11-28, while
         # PIA's live list held different servers. This is the only traffic
         # that leaves outside the tunnel: PIA's public list, resolved over gluetun's own
         # DNS-over-HTTPS, before any app container exists. It retries until it succeeds.
         # UPDATER_PERIOD below then refreshes the same files through the tunnel.
         - name: server-list
-          image: qmcgaw/gluetun@sha256:5fe20348352ca20d2d06d9a74b5f55c7eaecef924496c616aae41eba9c8dc718
+          image: qmcgaw/gluetun@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
           imagePullPolicy: IfNotPresent
-          command: ["/gluetun-entrypoint", "update", "-providers", "private internet access"]
+          command: ["/gluetun-entrypoint", "update", "-enduser", "-providers", "private internet access"]
           securityContext:
             allowPrivilegeEscalation: false
             seccompProfile: { type: RuntimeDefault }
@@ -388,9 +388,8 @@ spec:
         #  1. gluetun — NATIVE SIDECAR (restartPolicy: Always)
         # ---------------------------------------------------------------------------
         - name: gluetun
-          # Digest-pinned. ⚠️ The docker gluetun runs mutable `:latest`; pinning is itself
-          # an improvement. This exact digest is the one the test rig proved.
-          image: qmcgaw/gluetun@sha256:5fe20348352ca20d2d06d9a74b5f55c7eaecef924496c616aae41eba9c8dc718
+          # Gluetun v3.41.4 preserves PIA timestamp precision and retries rejected binds.
+          image: qmcgaw/gluetun@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
           imagePullPolicy: IfNotPresent
           restartPolicy: Always
           securityContext:
@@ -516,7 +515,7 @@ spec:
         - name: hardening
           # Reuses the gluetun image purely because it already ships iptables; nothing
           # gluetun-specific is invoked.
-          image: qmcgaw/gluetun@sha256:5fe20348352ca20d2d06d9a74b5f55c7eaecef924496c616aae41eba9c8dc718
+          image: qmcgaw/gluetun@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
