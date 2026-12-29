@@ -61,7 +61,38 @@
     # The BMC, in-band (./recovery.nix loads ipmi_devintf); minas carries both.
     ipmitool
     freeipmi
+    # Fan control for the 3090 (see gpu-fan.service below).
+    linuxPackages.nvidia_x11.settings
   ];
+
+  # Gentle fan curve for the 3090: the stock curve pins 95% at 77C under
+  # inference load. Polls temperature every 5s and sets manual fan speed:
+  # <=49C: 30%, 50s: 40%, 60s: 50%, 70s: 60%, 80s: 75%, >=90C: 100%.
+  systemd.services.gpu-fan = {
+    description = "3090 fan curve";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "nvidia-persistenced.service" ];
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = pkgs.writeShellScript "gpu-fan" ''
+        while true; do
+          t=$(nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null)
+          case "$t" in
+            [0-4][0-9]) s=30;;
+            5[0-9]) s=40;;
+            6[0-9]) s=50;;
+            7[0-9]) s=60;;
+            8[0-9]) s=75;;
+            *) s=100;;
+          esac
+          nvidia-settings -a "[gpu:0]/GPUFanControlState=1" -a "[fan:0]/GPUTargetFanSpeed=$s" >/dev/null 2>&1
+          sleep 5
+        done
+      '';
+      Restart = "always";
+      RestartSec = 5;
+    };
+  };
 
   # Generic container runtime, not tied to any workload: GPU containers
   # (inference, the Stash VLM test rig) pin by UUID, as edoras does, so a
