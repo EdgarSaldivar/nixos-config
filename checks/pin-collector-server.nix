@@ -98,7 +98,7 @@ pkgs.runCommand "pin-collector-server"
     one() { yq -N -o=json -I=0 "select(.kind == \"$1\" and .metadata.name == \"$2\") | $3" "$4"; }
 
     kinds=$(yq -N '.kind + " " + .metadata.namespace' "$server" | sort | uniq -c | tr -s ' ' | paste -sd, -)
-    [ "$kinds" = " 2 Deployment pin-collector, 3 NetworkPolicy pin-collector, 1 Service pin-collector" ] || fail "other objects than expected:$kinds"
+    [ "$kinds" = " 2 Deployment pin-collector, 4 NetworkPolicy pin-collector, 1 Service pin-collector" ] || fail "other objects than expected:$kinds"
     [ "$(d .spec.replicas server "$server")" = 1 ] || fail "on, but no replica"
     [ "$(d .spec.replicas server "$offServer")" = 0 ] || fail "off, but a replica"
     [ "$(d .spec.replicas server "$maintenanceServer")" = 0 ] || fail "a replica during the API's maintenance"
@@ -110,7 +110,7 @@ pkgs.runCommand "pin-collector-server"
       = '{"podSelector":{"matchLabels":{"app":"pin-collector-server"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"podSelector":{"matchLabels":{"app":"pin-collector-api"}}}],"ports":[{"protocol":"TCP","port":8000},{"protocol":"TCP","port":9100}]},{"from":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"traefik"}},"podSelector":{"matchLabels":{"app":"traefik"}}}],"ports":[{"protocol":"TCP","port":8000}]}]}' ] \
       || fail "others than the API's Pods and Traefik get in"
     policy() { yq -N -o=json -I=0 "select(.kind == \"NetworkPolicy\" and .metadata.name == \"$1-ingress-from-server\") | .spec" "$server"; }
-    for to in postgres:5432 garage:3900; do
+    for to in postgres:5432 garage:3900 model-service:8000; do
       [ "$(policy "''${to%:*}")" = '{"podSelector":{"matchLabels":{"app":"pin-collector-'"''${to%:*}"'"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"podSelector":{"matchExpressions":[{"key":"app","operator":"In","values":["pin-collector-server","pin-collector-work"]}]}}],"ports":[{"protocol":"TCP","port":'"''${to#*:}"'}]}]}' ] \
         || fail "more than the server gets in to ''${to%:*}"
     done

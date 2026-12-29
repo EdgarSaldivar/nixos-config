@@ -6,7 +6,7 @@
 #              Switch minas; Traefik reads the route within seconds and no Pod restarts. The way back is the same.
 #   jobs       who does what comes round: Python's loops and CronJobs, or Rust's Deployment `work` and the same CronJobs
 #              with Rust's image. Switch pelargir; the API's Pod restarts (its loops' settings change), so do it while
-#              visitors = "rust". To go back: first jobs, then visitors.
+#              visitors = "rust". To go back: visitors at once, it takes seconds; jobs at a quiet moment.
 #
 # Python stays up as the way back until it is taken out. Migrations are still Alembic's (pin-collector.yaml.in).
 #
