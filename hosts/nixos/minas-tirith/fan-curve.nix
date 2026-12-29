@@ -6,10 +6,9 @@ let
     name = "minas-gpu-fans";
     destination = "/bin/minas-gpu-fans";
     executable = true;
-    text = builtins.replaceStrings
-      [ "#!/usr/bin/env python3" ]
-      [ "#!${pkgs.python3}/bin/python3" ]
-      (builtins.readFile ./scripts/minas-gpu-fans.py);
+    text = builtins.replaceStrings [ "#!/usr/bin/env python3" ] [ "#!${pkgs.python3}/bin/python3" ] (
+      builtins.readFile ./scripts/minas-gpu-fans.py
+    );
   };
   settings = {
     nvml_library = "/run/opengl-driver/lib/libnvidia-ml.so.1";
@@ -20,9 +19,27 @@ let
     status_path = "/run/minas-gpu-fan-curve/status.json";
     floor = 50;
     steps = [
-      { percent = 65; gpu = 55; motherboard = 45; x570 = 65; hdd = 40; }
-      { percent = 80; gpu = 65; motherboard = 50; x570 = 75; hdd = 45; }
-      { percent = 100; gpu = 75; motherboard = 55; x570 = 85; hdd = 50; }
+      {
+        percent = 65;
+        gpu = 55;
+        motherboard = 45;
+        x570 = 65;
+        hdd = 40;
+      }
+      {
+        percent = 80;
+        gpu = 65;
+        motherboard = 50;
+        x570 = 75;
+        hdd = 45;
+      }
+      {
+        percent = 100;
+        gpu = 75;
+        motherboard = 55;
+        x570 = 85;
+        hdd = 50;
+      }
     ];
     hysteresis_c = 3;
     cool_hold_seconds = 300;
@@ -47,7 +64,10 @@ let
   command = "${controller}/bin/minas-gpu-fans --config ${configFile}";
 in
 {
-  boot.kernelModules = [ "ipmi_devintf" "ipmi_si" ];
+  boot.kernelModules = [
+    "ipmi_devintf"
+    "ipmi_si"
+  ];
 
   systemd.services.minas-bmc-fans-full = {
     description = "Hold all Minas BMC fan outputs at fixed manual 100%";
@@ -74,7 +94,10 @@ in
     description = "Case-aware Minas RTX 2080 fan controller";
     wantedBy = [ "multi-user.target" ];
     wants = [ "minas-bmc-fans-full.service" ];
-    after = [ "minas-bmc-fans-full.service" "systemd-modules-load.service" ];
+    after = [
+      "minas-bmc-fans-full.service"
+      "systemd-modules-load.service"
+    ];
     serviceConfig = {
       Type = "notify";
       NotifyAccess = "main";
