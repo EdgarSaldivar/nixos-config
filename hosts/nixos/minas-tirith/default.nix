@@ -28,6 +28,7 @@
     ./pincollector-training.nix
     ./dungeon-scriber.nix
     ./monitoring.nix
+    ./media-optimizer.nix
     ./traefik-routes.nix
     ./websites.nix
     ./secrets.nix
