@@ -10,7 +10,7 @@
 #              visitors = "rust". `work` sends the pushes whatever the release's notificationSender says.
 #
 # ⛔ Going back: `visitors` first, on minas, before anything else on either host. While minas sends the collectors to
-# `server`, none of these may reach pelargir: `enabled = false`, a revert, or a generation from before 2026-12-29 14:00;
+# `server`, none of these may reach pelargir: `enabled = false`, a revert, or a generation from before #277 (2026-12-29 14:22);
 # each shuts Traefik out or stops the Pod. The quickest way is minas' generation from before, then the commit that says so.
 # `jobs` can wait for a quiet moment.
 #
@@ -22,7 +22,7 @@
 {
   enabled = true;
   visitors = "rust";
-  jobs = "python";
+  jobs = "rust";
   gitRevision = "787584037069439baf5be37042c18a03e48f3d06";
   # Published by hand on nardol. The revision label and GET /health's build_sha name the revision above.
   image = "ghcr.io/edgarsaldivar/pin-collector-server@sha256:494a888f7f9a79ebb6b0a423f6e0bd3ca8d77cb91b89ad775488d6fc38bc5b3b";
