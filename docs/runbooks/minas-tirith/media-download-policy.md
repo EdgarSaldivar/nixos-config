@@ -23,6 +23,43 @@ first revisiting this boundary. Lidarr's Prowlarr application sync is disabled w
 has no root folder or managed artists; its stale MAM indexer was removed. When Lidarr is
 enabled, create an explicit music-only Prowlarr routing policy before re-enabling sync.
 
+## Pre-download file checks on the general client
+
+Pelargir renders the Deluge installer and policy into the existing
+`deluge-vpn-scripts` ConfigMap. Use the rendered manifest for diffs. The
+source template contains placeholders. A script change updates the startup
+command and recreates the single general client, interrupting its transfers.
+Preserve the previous image, state and manifest for rollback. Leave
+`deluge-books` alone.
+
+The startup installer verifies the pinned Deluge source before modifying the
+container's writable layer. On an image change, test both source files in an
+isolated copy and review the add paths before updating digests. A mismatch
+prevents startup. Run the offline tests from the repository root:
+
+```sh
+python3 -B -m unittest discover -s scripts/tests -p 'test_payload*.py'
+```
+
+The daemon checks new additions before labels arrive. This includes manual
+and optimizer submissions on this client. A single disallowed filename
+rejects the whole torrent, including skipped files and sample directories.
+For magnets, the daemon uses a temporary metadata-only handle for up to
+25 seconds. Missing metadata, an identity mismatch or a requested magnet
+file remap prevents admission. A timeout alone is not evidence of malware.
+Do not add a fallback that submits the magnet without checking its files.
+
+Before rollout, use an isolated client to test ordinary and mixed-content
+torrents, metadata acquisition, tracker preservation, client timeouts and
+restoration across restart. Check that an existing seed retains its state.
+Verify that a rejection reaches the caller without starting a payload or
+triggering a repeat-grab loop. Review application history separately. This
+guard neither blocklists releases nor requests replacements.
+
+The check covers names at admission. It does not inspect file bytes, archive
+contents, later renames or restored entries. Keep the periodic sidecar checks
+for eligible existing downloads. Do not infer safety from an allowed name.
+
 ## Stalled downloads
 
 Cleanuparr is initially report-only. It connects only to Sonarr, Radarr, Animearr, Lidarr,

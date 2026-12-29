@@ -58,7 +58,8 @@ class PayloadPolicyTests(unittest.TestCase):
 
     def test_all_executable_suffixes_in_nested_pack(self):
         for suffix in ("exe", "scr", "bat", "cmd", "com", "ps1", "msi",
-                       "lnk", "pif", "vbs", "js", "hta"):
+                       "lnk", "pif", "vbs", "js", "hta", "sh", "desktop", "appimage",
+                       "bash", "zsh", "run", "command", "app", "pkg"):
             with self.subTest(suffix=suffix):
                 info = FakeInfo([
                     ("Release/film.mkv", 100),
@@ -86,9 +87,13 @@ class PayloadPolicyTests(unittest.TestCase):
 
     def test_self_extracting_markers(self):
         for path in ("Movie [SelfExtract Bundle]/film.mkv", "bundle.sfx.7z", "bundle-self-extracting.zip",
-                     "self_extract/archive.zip", "sample/SFX/film.mkv"):
+                     "self_extract/archive.zip", "sample/file.sfx"):
             with self.subTest(path=path):
                 self.assert_rejected(FakeInfo([(path, 1)]), reason="self-extracting payload")
+
+    def test_sound_effects_and_media_titles_are_not_launchers(self):
+        validate_payload(FakeInfo([("sample/SFX/film.mkv", 1), ("Show.Run.E01.mkv", 2),
+                                   ("example.com.release.mp4", 3)]), {})
 
     def test_original_and_mapped_paths_are_both_checked(self):
         original = FakeInfo([("safe/movie.mkv", 1), ("safe/secret.exe", 1)])

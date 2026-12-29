@@ -9,11 +9,14 @@ import unicodedata
 
 
 _EXECUTABLE_SUFFIXES = frozenset(
-    {"exe", "scr", "bat", "cmd", "com", "ps1", "msi", "lnk", "pif", "vbs", "js", "hta"}
+    {
+        "exe", "scr", "bat", "cmd", "com", "ps1", "msi", "lnk", "pif", "vbs", "js", "hta",
+        "sh", "bash", "zsh", "desktop", "appimage", "run", "command", "app", "pkg",
+    }
 )
 _WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul"})
 _SFX_MARKER = re.compile(
-    r"(?<![a-z0-9])(?:sfx|self[. _-]*extract(?:ing|or)?)(?![a-z0-9])",
+    r"(?<![a-z0-9])self[. _-]*extract(?:ing|or)?(?![a-z0-9])",
     re.IGNORECASE,
 )
 
@@ -42,11 +45,17 @@ def _check_path(path):
         ):
             raise ValueError("unsafe payload path")
 
-        # Every dotted suffix is checked, so an executable hidden inside an
+        # Check executable extensions and suspicious embedded suffixes, so an executable hidden inside an
         # archive-looking name (or before a space) cannot evade the guard.
-        if any(part.strip().casefold() in _EXECUTABLE_SUFFIXES for part in component.split(".")[1:]):
+        if lowered.rsplit(".", 1)[-1] in _EXECUTABLE_SUFFIXES and "." in lowered:
             raise ValueError("executable payload")
-        if _SFX_MARKER.search(component):
+        # Do not confuse a release website or "Run" episode title with a
+        # terminal .com or .run launcher.
+        if any(part.strip().casefold() in {"exe", "scr", "bat", "cmd", "ps1", "msi", "lnk", "pif",
+                                           "vbs", "js", "hta", "sh", "desktop", "appimage"}
+               for part in component.split(".")[1:-1]):
+            raise ValueError("executable payload")
+        if _SFX_MARKER.search(component) or lowered.endswith((".sfx", ".sfx.7z", ".sfx.zip", ".sfx.rar")):
             raise ValueError("self-extracting payload")
 
 
