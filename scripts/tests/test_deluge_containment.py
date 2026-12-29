@@ -126,6 +126,23 @@ class ContainmentTests(unittest.TestCase):
                 ]))
                 self.assertEqual(core.paused, ["torrent-id"])
 
+    def test_screensaver_payloads_follow_executable_safeguards(self):
+        for paths, expected in [
+            (["show.S01E01.ScR"], True),
+            (["folder/movie.scr", "setup.EXE"], True),
+            (["episode.scr", "episode.mkv"], False),
+            (["episode.scr.zip"], False),
+            (["folder/.scr"], False),
+        ]:
+            with self.subTest(paths=paths):
+                status = torrent(num_files=len(paths), files=[{"path": p} for p in paths])
+                self.assertEqual(self.run_pass(status).paused, ["torrent-id"] if expected else [])
+        for change in ({"private": True}, {"progress": 100}, {"is_seed": True},
+                       {"trackers": []}, {"state": "Paused"}):
+            with self.subTest(change=change):
+                status = torrent(files=[{"path": "movie.scr"}], **change)
+                self.assertEqual(self.run_pass(status).paused, [])
+
     def test_queued_torrent_is_contained_and_second_pass_is_idle(self):
         core = self.run_pass(torrent(state="Queued"))
         self.assertEqual(core.paused, ["torrent-id"])
