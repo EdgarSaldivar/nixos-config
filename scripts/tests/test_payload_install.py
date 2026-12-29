@@ -307,7 +307,8 @@ class InstallerTests(unittest.TestCase):
 
     def test_prefetch_reports_operational_errors_without_private_details(self):
         for error, expected in (
-            (AddTorrentError("duplicate"), "duplicate"),
+            (AddTorrentError("duplicate private"), "Duplicate torrent"),
+            (AddTorrentError("private"), "Magnet metadata prefetch failed"),
             (RuntimeError("torrent already exists private"), "Duplicate torrent"),
             (RuntimeError("duplicate torrent private"), "Duplicate torrent"),
             (OSError(28, "private"), "Magnet metadata storage failure"),

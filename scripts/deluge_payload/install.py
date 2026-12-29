@@ -75,13 +75,11 @@ MAGNET_BODY = """        from deluge.error import AddTorrentError
 
         try:
             torrent_id, encoded_info = await self.torrentmanager.prefetch_payload_metadata(uri, 25)
-        except AddTorrentError:
-            raise
         except TimeoutError:
             raise AddTorrentError("Magnet metadata could not be validated") from None
         except OSError:
             raise AddTorrentError("Magnet metadata storage failure") from None
-        except RuntimeError as error:
+        except (RuntimeError, AddTorrentError) as error:
             # libtorrent may include private tracker details in native errors.
             if "duplicate" in str(error).lower() or "already exists" in str(error).lower():
                 raise AddTorrentError("Duplicate torrent") from None
