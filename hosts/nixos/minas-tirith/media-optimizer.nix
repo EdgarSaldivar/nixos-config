@@ -60,12 +60,10 @@ let
 in
 {
   system.build.mediaOptimizationUnits = pkgs.linkFarm "media-optimization-units" (
-    map
-      (name: {
-        inherit name;
-        path = "${config.systemd.units.${name}.unit}/${name}";
-      })
-      [ "media-optimizer.service" ]
+    map (name: {
+      inherit name;
+      path = "${config.systemd.units.${name}.unit}/${name}";
+    }) [ "media-optimizer.service" ]
   );
   environment.systemPackages = [ control ];
   environment.etc."media-optimizer.json".source = configFile;
