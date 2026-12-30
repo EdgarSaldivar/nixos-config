@@ -1,4 +1,4 @@
-# Pocket ID production deployment candidate
+# Pocket ID household sign-in
 
 This directory declares a separate `pocket-id` namespace, a dedicated 5 GiB
 `pocket-id-data` claim using `local-path-retain`, one SQLite writer on Minas,
@@ -8,7 +8,10 @@ Signup, email login codes, SMTP, LDAP, telemetry and external metadata fetches
 are disabled. Egress is denied. Only Traefik pods in the traefik namespace may reach port 1411.
 
 The household catalog installs the namespace and deny policy first.
-Enable `pocketIdEnabled` only after both are present. The HTTPS operator route requires separate HTTP Basic authentication on every path. Authentik's namespace, storage, clients, routes and passkeys stay intact.
+Enable `pocketIdEnabled` only after both are present. The public HTTPS route at
+`id.saldivar.io` presents Pocket ID's own passkey login with the existing
+`pocket-operator-limit` rate limit, without edge BasicAuth.
+Authentik's namespace, storage, clients, routes and passkeys stay intact.
 Verify network policy enforcement before enrolling users.
 
 ## Render and check offline
@@ -55,9 +58,10 @@ The test hostname is synthetic input only. Rendering never creates a route.
    missing Secret/key must block startup. Preserve the key across upgrades and
    restores; replacing it is not routine rotation. Changes require a separately
    approved process and a Pod restart to ensure the application loads the value.
-4. Arrange operator-only trusted TLS at the **same final origin**, with a reviewed
-   access path and explicit, narrow NetworkPolicy changes if a proxy is needed.
-   Check the Traefik-only policy and the operator middleware before enrollment. Do not expose an unclaimed instance publicly. Verify
+4. Arrange trusted TLS for private bootstrap at the **same final origin**, with a
+   reviewed access path and explicit, narrow NetworkPolicy changes if a proxy is
+   needed. Check the Traefik-only policy and route rate limit before enrollment.
+   Do not expose an unclaimed instance publicly. Verify
    denied ingress/egress from unrelated pods and confirm any API port-forward
    bypass is limited by operator RBAC. A ClusterIP alone is not an access control.
    Keep `TRUST_PROXY=false` until exact trusted proxy ranges and header handling
@@ -68,7 +72,7 @@ The test hostname is synthetic input only. Rendering never creates a route.
    investigate. Register two passkeys on separate authenticators, then sign out
    and verify each. Verify effective signup remains disabled after restart.
    Preserve Authentik as the existing services' login and recovery path.
-6. Before a separate public routing review, verify the returned discovery
+6. Before publishing the public route, verify the returned discovery
    `issuer` equals `APP_URL` exactly, health probes pass, signup is closed, and
    backup/restore and admin recovery work. Create any future OIDC clients with
    individual secrets, exact HTTPS callback allowlists and explicit group access.
@@ -121,10 +125,14 @@ email-code access to work around recovery.
   the previous pinned image; do not assume an older binary accepts a migrated
   database. Start one writer, verify login/discovery, then reopen approved access.
   A database restore can discard accounts or passkeys created since the backup.
-- To abandon this candidate, there is nothing to undo on hosts until it is
-  integrated. After a future deployment, disable only Pocket ID's workload and
-  access through reviewed source changes. Retain its namespace, claim, volume,
-  key and backups. Do not delete a namespace, PVC or AddOn as a rollback shortcut;
+- To suspend public sign-in, restore the edge BasicAuth definition and route
+  attachment through a reviewed source change and approved deployment. Confirm
+  anonymous requests are challenged and operator access still works. Keep the
+  Pocket ID data and key intact; the gate also blocks household passkey login
+  and OIDC clients until public access is restored.
+- To retire Pocket ID, disable only its workload and access through reviewed
+  source changes. Retain its namespace, claim, volume, key and backups. Do not
+  delete a namespace, PVC or AddOn as a rollback shortcut;
   do not rely on removing an auto-deploy file to remove its objects. Leave
   Authentik and existing gateway routes unchanged.
 
@@ -145,19 +153,14 @@ contract, including unsafe mutation rejection and issuer/CLI failure cases.
 They do not prove image availability, Kubernetes admission, storage permissions,
 CNI behavior, live passkeys, export/import success or current upstream support.
 Those checks, the full flake suites on both required platforms, host evaluations,
-formatting and closure comparison belong to the controller before integration.
+formatting and closure comparison belong to the controller before delivery.
 
-## Restricted HTTPS enrollment
+## Public HTTPS sign-in verification
 
-Before activating the Minas route, run `scripts/pocket-operator/provision.py`
-as root on Minas from the merged archive with Apache htpasswd on a trusted
-PATH. The operator password stays in `/var/lib/pocket-operator/password`.
-The read-only Traefik mount exposes only its bcrypt entry. Re-running verifies
-the existing credential. Keep the separate password out of browser sync.
-
-Verify the unauthenticated HTTPS root, setup and discovery paths return 401.
-Verify authenticated discovery returns the exact issuer. Use the code form at
-`https://id.saldivar.io/login/alternative/code` for enrollment. Keep one-time
-codes out of URL paths and access logs. The edge strips Authorization, so
-this route is for operator browser access only. Before onboarding clients,
-review a separate route change and recheck enrollment and recovery.
+At `https://id.saldivar.io`, verify the root and discovery paths have no edge
+BasicAuth challenge, and discovery returns the exact configured issuer. Sign out
+and sign in with each enrolled passkey; confirm signup remains disabled. Test a
+lost-passkey recovery with the second administrator, then verify the replacement
+passkey after signing out. Keep one-time codes out of URL paths and access logs.
+Before onboarding OIDC clients, recheck allowed and denied users, callbacks and
+the recovery path.
