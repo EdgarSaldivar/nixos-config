@@ -2,10 +2,12 @@
 
 import json
 from pathlib import Path
+import sys
 import unittest
 
 
 MANIFEST = json.loads((Path(__file__).parent / "bookorbit.json").read_text())
+ROUTE_CATALOG = (Path(__file__).parents[2] / "traefik-routes" / "catalog.nix").read_text()
 ITEMS = MANIFEST["items"]
 OBJECTS = {(item["kind"], item["metadata"]["name"]): item for item in ITEMS}
 APP_IMAGE = "ghcr.io/bookorbit/bookorbit:3.14.0@sha256:7311c33f36776d505b85e865b7a79e34590bfc9bdba1c02e2b87ee817ea067e4"
@@ -24,7 +26,22 @@ def env(container):
     return {entry["name"]: entry for entry in container["env"]}
 
 
+def setup_status_safe(status):
+    return (isinstance(status, dict)
+            and status.get("needsSetup") is False
+            and status.get("allowRegistration") is False)
+
+
 class BookOrbitContract(unittest.TestCase):
+    def test_setup_status_requires_both_flags_false(self):
+        self.assertTrue(setup_status_safe({"needsSetup": False, "allowRegistration": False}))
+        for status in ({"needsSetup": True, "allowRegistration": False},
+                       {"needsSetup": False, "allowRegistration": True},
+                       {"needsSetup": False}, {"allowRegistration": False},
+                       {"needsSetup": "false", "allowRegistration": False},
+                       []):
+            self.assertFalse(setup_status_safe(status))
+
     def test_object_inventory_and_private_exposure(self):
         self.assertEqual(MANIFEST["apiVersion"], "v1")
         self.assertEqual(MANIFEST["kind"], "List")
@@ -34,6 +51,7 @@ class BookOrbitContract(unittest.TestCase):
             ("NetworkPolicy", "default-deny"),
             ("NetworkPolicy", "allow-dns"),
             ("NetworkPolicy", "allow-app-to-db"),
+            ("NetworkPolicy", "allow-traefik-to-app"),
             ("NetworkPolicy", "allow-db-from-app"),
             ("PersistentVolumeClaim", "bookorbit-db-data"),
             ("PersistentVolumeClaim", "bookorbit-app-data"),
@@ -122,7 +140,8 @@ class BookOrbitContract(unittest.TestCase):
         self.assertEqual(env(app)["BOOKORBIT_FIX_PERMISSIONS"]["value"], "true")
         self.assertEqual(env(app)["DATABASE_URL"]["value"], "")
         self.assertEqual(env(app)["POSTGRES_HOST"]["value"], "bookorbit-db.bookorbit.svc.cluster.local")
-        self.assertEqual(env(app)["APP_URL"]["value"], "http://bookorbit.bookorbit.svc.cluster.local:3000")
+        self.assertEqual(env(app)["APP_URL"]["value"], "https://library.saldivar.io")
+        self.assertEqual(env(app)["CLIENT_URL"]["value"], "https://library.saldivar.io")
         self.assertEqual(env(db)["PGDATA"]["value"], "/var/lib/postgresql/data/pgdata")
         self.assertEqual(pod("StatefulSet", "bookorbit-db")["terminationGracePeriodSeconds"], 120)
         self.assertFalse(app["securityContext"]["allowPrivilegeEscalation"])
@@ -139,9 +158,10 @@ class BookOrbitContract(unittest.TestCase):
                                  {"name": name, "valueFrom": {"secretKeyRef":
                                   {"name": "bookorbit-runtime", "key": key}}})
 
-    def test_only_dns_and_app_database_network_edges(self):
+    def test_only_dns_database_and_traefik_network_edges(self):
         policies = {name: obj("NetworkPolicy", name)["spec"] for name in
-                    ("default-deny", "allow-dns", "allow-app-to-db", "allow-db-from-app")}
+                    ("default-deny", "allow-dns", "allow-app-to-db",
+                     "allow-traefik-to-app", "allow-db-from-app")}
         self.assertEqual(policies["default-deny"],
                          {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
                           "ingress": [], "egress": []})
@@ -158,11 +178,40 @@ class BookOrbitContract(unittest.TestCase):
             "podSelector": app_selector, "policyTypes": ["Egress"],
             "egress": [{"to": [{"podSelector": db_selector}],
                         "ports": [{"protocol": "TCP", "port": 5432}]}]})
+        self.assertEqual(policies["allow-traefik-to-app"], {
+            "podSelector": app_selector, "policyTypes": ["Ingress"],
+            "ingress": [{"from": [{"namespaceSelector": {"matchLabels":
+                          {"kubernetes.io/metadata.name": "traefik"}},
+                          "podSelector": {"matchLabels": {"app": "traefik"}}}],
+                         "ports": [{"protocol": "TCP", "port": 3000}]}]})
         self.assertEqual(policies["allow-db-from-app"], {
             "podSelector": db_selector, "policyTypes": ["Ingress"],
             "ingress": [{"from": [{"podSelector": app_selector}],
                          "ports": [{"protocol": "TCP", "port": 5432}]}]})
 
+    def test_public_route_uses_native_login_and_independent_limit(self):
+        route = ROUTE_CATALOG.split("    bookorbit = {", 1)[1].split("\n    };", 1)[0]
+        self.assertIn('hosts = [ "library.saldivar.io" ];', route)
+        self.assertIn('namespace = "bookorbit";', route)
+        self.assertIn("port = 3000;", route)
+        self.assertIn('middlewares = [ "bookorbit-login-limit@file" ];', route)
+        self.assertIn("dynamic.middlewares.bookorbit-login-limit.rateLimit = {", route)
+        self.assertIn("average = 15;", route)
+        self.assertIn("burst = 80;", route)
+        self.assertNotIn("basic-auth", route.lower())
+        self.assertNotIn("headers", route.lower())
+        self.assertNotIn('"bookorbit"', ROUTE_CATALOG.split("  routes = {", 1)[0])
+
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:] == ["--check-setup-status"]:
+        try:
+            status = json.load(sys.stdin)
+        except json.JSONDecodeError:
+            status = None
+        if not setup_status_safe(status):
+            print("BookOrbit setup-status is unsafe or unavailable", file=sys.stderr)
+            sys.exit(1)
+        print("BookOrbit setup-status: setup and registration disabled")
+    else:
+        unittest.main(verbosity=2)

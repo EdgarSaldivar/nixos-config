@@ -116,6 +116,48 @@
       "apiVersion": "networking.k8s.io/v1",
       "kind": "NetworkPolicy",
       "metadata": {
+        "name": "allow-traefik-to-app",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "bookorbit"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "traefik"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "traefik"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 3000
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
         "name": "allow-db-from-app",
         "namespace": "bookorbit"
       },
@@ -288,11 +330,11 @@
                   },
                   {
                     "name": "APP_URL",
-                    "value": "http://bookorbit.bookorbit.svc.cluster.local:3000"
+                    "value": "https://library.saldivar.io"
                   },
                   {
                     "name": "CLIENT_URL",
-                    "value": "http://bookorbit.bookorbit.svc.cluster.local:3000"
+                    "value": "https://library.saldivar.io"
                   },
                   {
                     "name": "TZ",
