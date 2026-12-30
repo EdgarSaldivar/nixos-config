@@ -18,6 +18,7 @@
     ./networking.nix
     ./hardware-health.nix
     ./backup-root-data.nix
+    ./household/backup
     ./zfs.nix
     ./power.nix
     ./containers.nix
