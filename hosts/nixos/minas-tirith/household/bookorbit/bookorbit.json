@@ -116,6 +116,48 @@
       "apiVersion": "networking.k8s.io/v1",
       "kind": "NetworkPolicy",
       "metadata": {
+        "name": "allow-app-to-pocket-id-issuer",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "bookorbit"
+          }
+        },
+        "policyTypes": [
+          "Egress"
+        ],
+        "egress": [
+          {
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "pocket-id"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "bookorbit-issuer"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 8443
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
         "name": "allow-traefik-to-app",
         "namespace": "bookorbit"
       },
@@ -291,6 +333,14 @@
             }
           },
           "spec": {
+            "hostAliases": [
+              {
+                "ip": "10.43.0.42",
+                "hostnames": [
+                  "id.saldivar.io"
+                ]
+              }
+            ],
             "nodeSelector": {
               "kubernetes.io/hostname": "minas-tirith"
             },
@@ -425,7 +475,7 @@
                   },
                   {
                     "name": "OIDC_ALLOW_LOCAL_ISSUERS",
-                    "value": "false"
+                    "value": "true"
                   },
                   {
                     "name": "PUBLIC_DEMO",
