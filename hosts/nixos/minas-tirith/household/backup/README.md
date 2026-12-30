@@ -22,7 +22,7 @@ completed archive and is not automatically removed by subsequent runs.
 Capture requires exactly one running `bookorbit/bookorbit-db-0` container named
 `postgres` and exactly one local-path directory for each expected PVC. PostgreSQL
 is dumped with `pg_dump -Fc -U bookorbit -d bookorbit`, then fed to `pg_restore
---list` in that same container. Pocket ID must have exactly two top-level `.db`
+--file=/dev/null` in that same container. Pocket ID must have exactly two top-level `.db`
 files, `francis.db` and `pocket-id.db`; both use Python's SQLite online backup API and
 pass `integrity_check`. Missing/ambiguous inputs fail the whole run. Plaintext
 database captures live only in the systemd runtime directory on tmpfs; allow

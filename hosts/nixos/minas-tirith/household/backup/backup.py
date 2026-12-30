@@ -119,10 +119,11 @@ def capture(work):
     with dump.open("xb") as stream:
         run(CRI + ["exec", cid, "pg_dump", "-Fc", "-U", "bookorbit", "-d", "bookorbit"],
             stdin=subprocess.DEVNULL, stdout=stream)
-    with dump.open("rb") as stream:
+    # pg_restore inherits the OS offset. Buffered seek can leave it past the header.
+    with dump.open("rb", buffering=0) as stream:
         require(stream.read(5) == b"PGDMP", "invalid PostgreSQL dump")
         stream.seek(0)
-        run(CRI + ["exec", "-i", cid, "pg_restore", "--list"],
+        run(CRI + ["exec", "-i", cid, "pg_restore", "--file=/dev/null"],
             stdin=stream, stdout=subprocess.DEVNULL)
     pocket = claim("pocket-id", "pocket-id-data")
     # The v3 data directory holds two DBs. Discover names, but never accept a

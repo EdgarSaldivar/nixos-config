@@ -142,13 +142,13 @@ class BackupTests(unittest.TestCase):
             if args[4] == "pg_dump":
                 kwargs["stdout"].write(b"PGDMPfixture")
             else:
-                self.assertEqual(kwargs["stdin"].read(), b"PGDMPfixture")
+                self.assertEqual(os.read(kwargs["stdin"].fileno(), 32), b"PGDMPfixture")
 
         with patch.object(b, "output", return_value=json.dumps({"containers": [container()]}).encode()), \
                 patch.object(b, "run", side_effect=command), patch.object(b, "claim", return_value=pocket):
             replacements, trees = b.capture(work)
         self.assertEqual(calls, [b.CRI + ["exec", "exact-id", "pg_dump", "-Fc", "-U", "bookorbit", "-d", "bookorbit"],
-                                 b.CRI + ["exec", "-i", "exact-id", "pg_restore", "--list"]])
+                                 b.CRI + ["exec", "-i", "exact-id", "pg_restore", "--file=/dev/null"]])
         self.assertEqual(len(replacements), 3)
         self.assertEqual(len(trees[-1][2]), 8)
         self.assertEqual([name for _, name, _ in trees], ["bookorbit/app-data", "bookorbit/dock",
