@@ -5,7 +5,12 @@ This directory declares a separate `pocket-id` namespace, a dedicated 5 GiB
 and a ClusterIP Service. The image is pinned by version and digest. The runtime
 Secret `pocket-id-runtime` must supply `encryption-key`; no Secret is generated.
 Signup, email login codes, SMTP, LDAP, telemetry and external metadata fetches
-are disabled. Egress is denied. Only Traefik pods in the traefik namespace may reach port 1411.
+are disabled. Egress is denied. Ingress on TCP 1411 is limited to Traefik in its own namespace and the
+dedicated BookOrbit issuer proxy in this namespace. The proxy accepts only
+BookOrbit on TCP 8443. It terminates TLS for `id.saldivar.io` using a dedicated
+cert-manager certificate and forwards only discovery, JWKS, userinfo and token
+requests. The browser continues to use public Traefik. Verify the
+[private connection](../bookorbit/README.md) before adding a client.
 
 The household catalog installs the namespace and deny policy first.
 Enable `pocketIdEnabled` only after both are present. The public HTTPS route at
@@ -60,7 +65,7 @@ The test hostname is synthetic input only. Rendering never creates a route.
    approved process and a Pod restart to ensure the application loads the value.
 4. Arrange trusted TLS for private bootstrap at the **same final origin**, with a
    reviewed access path and explicit, narrow NetworkPolicy changes if a proxy is
-   needed. Check the Traefik-only policy and route rate limit before enrollment.
+   needed. Check both ingress policies and route rate limit before enrollment.
    Do not expose an unclaimed instance publicly. Verify
    denied ingress/egress from unrelated pods and confirm any API port-forward
    bypass is limited by operator RBAC. A ClusterIP alone is not an access control.

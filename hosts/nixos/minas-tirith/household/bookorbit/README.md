@@ -12,11 +12,49 @@ Four independent `local-path-retain` claims hold PostgreSQL data, app state,
 library inside `/books/library`; the dock is its sibling and must not be selected
 as a library. There are no mounts of existing media, download clients, sources,
 or automation. Services remain cluster-only. Default-deny policy admits app DNS,
-app-to-database traffic, and ingress from only `app=traefik` Pods in the
-`traefik` namespace to the BookOrbit app on TCP 3000. The HTTPS route for
+app-to-database traffic, app egress only to `app=bookorbit-issuer` Pods in the
+`pocket-id` namespace on TCP 8443, and ingress from only `app=traefik` Pods in
+the `traefik` namespace to the BookOrbit app on TCP 3000. The HTTPS route for
 `library.saldivar.io` uses BookOrbit's own login and an independent Traefik rate
 limit of average 15, burst 80. It has no Basic Auth, injected identity headers,
 or OIDC gate. Both `APP_URL` and `CLIENT_URL` use that public origin.
+
+## Private OIDC transport and account linking
+
+The BookOrbit Pod maps `id.saldivar.io` to `10.43.0.42`, the fixed ClusterIP of
+the dedicated `bookorbit-issuer` Service supplied separately in `pocket-id`.
+Keep the issuer URL exactly `https://id.saldivar.io`; the Service receives HTTPS
+on port 443 and forwards it to the selected proxy Pods on TCP 8443 after DNAT.
+`OIDC_ALLOW_LOCAL_ISSUERS=true` permits the private endpoint IP; it does not
+disable certificate or hostname validation. Do not set
+`NODE_TLS_REJECT_UNAUTHORIZED=0`, use an insecure TLS option, or switch to an IP
+literal, HTTP, or a different issuer hostname. The dedicated Service, proxy,
+certificate chain, and matching NetworkPolicy ingress must be delivered and
+checked before enabling a BookOrbit OIDC provider.
+
+After the normal reviewed deployment, verify the Service has ClusterIP
+`10.43.0.42`, its endpoints are `app=bookorbit-issuer` Pods, and BookOrbit's
+`/etc/hosts` maps the issuer hostname to that IP. From the BookOrbit Pod, make
+a request to `https://id.saldivar.io/.well-known/openid-configuration` with a
+TLS-validating client and confirm HTTP 200 and the exact discovery `issuer`
+`https://id.saldivar.io`. Node's default `fetch` uses certificate and hostname
+validation; this command fails on an untrusted or mismatched certificate:
+
+```sh
+kubectl -n bookorbit exec deploy/bookorbit -- node -e 'fetch("https://id.saldivar.io/.well-known/openid-configuration").then(async r => { if (!r.ok || (await r.json()).issuer !== "https://id.saldivar.io") process.exit(1); console.log("TLS and issuer OK") }).catch(e => { console.error(e); process.exit(1) })'
+```
+
+Keep BookOrbit local authentication enabled. In Pocket ID, create a client
+restricted to the intended group, with the single exact redirect URI
+`https://library.saldivar.io/oauth2-callback`; do not permit wildcard callbacks.
+In BookOrbit, configure the issuer and client with `autoProvision` disabled and
+automatic username matching disabled. First sign in to the existing BookOrbit
+admin through its local login, then explicitly link the Pocket ID identity from
+that signed-in account's settings. Do not start an OIDC login as the unlinked
+admin or rely on a matching username to attach an identity. Test the linked admin
+after signing out, a denied user outside the allowed group, and local admin
+recovery. Do not enable automatic account creation during these checks. Keep
+client secrets out of git, command output, and notes.
 
 The workloads require a separately managed runtime Secret named
 `bookorbit-runtime` in the `bookorbit` namespace with nonempty
@@ -31,8 +69,9 @@ claims. It never walks or imports another library.
 
 Run `python3 hosts/nixos/minas-tirith/household/bookorbit/test_contract.py`
 from the repository root. This checks exact object inventory, image pins,
-secret references, storage isolation, startup probes, network edges, route
-declaration, and the setup-status acceptance rule without cluster or registry
+secret references, storage isolation, startup probes, the pinned private issuer
+alias, exact network edges, route declaration, and the setup-status acceptance
+rule without cluster or registry
 access. It does not prove provisioning or live policy enforcement.
 
 ## Login publication and rollback

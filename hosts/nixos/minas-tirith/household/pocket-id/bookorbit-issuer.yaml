@@ -1,0 +1,229 @@
+# Append to the existing Pocket ID AddOn; never replace its identity objects.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bookorbit-issuer
+  namespace: pocket-id
+data:
+  default.conf.template: |
+    # Variable certificate paths make nginx reopen the rotated Secret on each
+    # handshake. Both map results are constants, never request-derived paths.
+    map $ssl_server_name $issuer_cert {
+        default /run/secrets/bookorbit-issuer/tls.crt;
+    }
+    map $ssl_server_name $issuer_key {
+        default /run/secrets/bookorbit-issuer/tls.key;
+    }
+
+    server {
+        listen 8443 ssl default_server;
+        server_name _;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_reject_handshake on;
+        return 421;
+        access_log off;
+    }
+    server {
+        listen 8443 ssl;
+        server_name id.saldivar.io;
+        ssl_certificate $issuer_cert;
+        ssl_certificate_key $issuer_key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        server_tokens off;
+        access_log off;
+        if ($http_host != "id.saldivar.io") { return 421; }
+
+        # Require the literal allowlisted path, with no query or alternate encoding.
+        if ($request_uri != $uri) { return 404; }
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_set_header Host id.saldivar.io;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Accept $http_accept;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 30s;
+        client_max_body_size 1m;
+
+        location = /.well-known/openid-configuration {
+            if ($request_method != GET) { return 405; }
+            proxy_pass http://${POCKET_ID_SERVICE_HOST}:1411;
+        }
+        location = /.well-known/jwks.json {
+            if ($request_method != GET) { return 405; }
+            proxy_pass http://${POCKET_ID_SERVICE_HOST}:1411;
+        }
+        location = /api/oidc/userinfo {
+            if ($request_method != GET) { return 405; }
+            proxy_pass http://${POCKET_ID_SERVICE_HOST}:1411;
+        }
+        location = /api/oidc/token {
+            if ($request_method != POST) { return 405; }
+            proxy_pass http://${POCKET_ID_SERVICE_HOST}:1411;
+        }
+        location / { return 404; }
+    }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: bookorbit-issuer
+  namespace: pocket-id
+spec:
+  secretName: bookorbit-issuer-tls
+  dnsNames: [id.saldivar.io]
+  issuerRef:
+    name: letsencrypt
+    kind: ClusterIssuer
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bookorbit-issuer
+  namespace: pocket-id
+spec:
+  type: ClusterIP
+  clusterIP: 10.43.0.42
+  selector:
+    app: bookorbit-issuer
+  ports:
+    - { name: https, port: 443, targetPort: 8443, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bookorbit-issuer-ingress
+  namespace: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app: bookorbit-issuer
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bookorbit
+          podSelector:
+            matchLabels:
+              app: bookorbit
+      ports:
+        - { protocol: TCP, port: 8443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bookorbit-issuer-egress
+  namespace: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app: bookorbit-issuer
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: pocket-id
+      ports:
+        - { protocol: TCP, port: 1411 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pocket-id-bookorbit-issuer-ingress
+  namespace: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app: pocket-id
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: bookorbit-issuer
+      ports:
+        - { protocol: TCP, port: 1411 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bookorbit-issuer
+  namespace: pocket-id
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bookorbit-issuer
+  template:
+    metadata:
+      labels:
+        app: bookorbit-issuer
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: minas-tirith
+      automountServiceAccountToken: false
+      enableServiceLinks: true # Supplies POCKET_ID_SERVICE_HOST without DNS egress.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.29.3-alpine@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: https, containerPort: 8443, protocol: TCP }
+          env:
+            - { name: NGINX_ENVSUBST_FILTER, value: '^POCKET_ID_SERVICE_HOST$' }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/nginx/templates, readOnly: true }
+            - { name: rendered-config, mountPath: /etc/nginx/conf.d }
+            - { name: tls, mountPath: /run/secrets/bookorbit-issuer, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          startupProbe:
+            exec:
+              command: [nginx, -t]
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 250m, memory: 128Mi }
+      volumes:
+        - name: config
+          configMap:
+            name: bookorbit-issuer
+            items:
+              - { key: default.conf.template, path: default.conf.template }
+        - name: rendered-config
+          emptyDir: {}
+        - name: tls
+          secret:
+            secretName: bookorbit-issuer-tls
+            optional: false
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        - name: tmp
+          emptyDir: {}

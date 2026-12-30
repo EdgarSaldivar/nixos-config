@@ -51,6 +51,7 @@ class BookOrbitContract(unittest.TestCase):
             ("NetworkPolicy", "default-deny"),
             ("NetworkPolicy", "allow-dns"),
             ("NetworkPolicy", "allow-app-to-db"),
+            ("NetworkPolicy", "allow-app-to-pocket-id-issuer"),
             ("NetworkPolicy", "allow-traefik-to-app"),
             ("NetworkPolicy", "allow-db-from-app"),
             ("PersistentVolumeClaim", "bookorbit-db-data"),
@@ -142,6 +143,12 @@ class BookOrbitContract(unittest.TestCase):
         self.assertEqual(env(app)["POSTGRES_HOST"]["value"], "bookorbit-db.bookorbit.svc.cluster.local")
         self.assertEqual(env(app)["APP_URL"]["value"], "https://library.saldivar.io")
         self.assertEqual(env(app)["CLIENT_URL"]["value"], "https://library.saldivar.io")
+        self.assertEqual(app_workload["template"]["spec"]["hostAliases"],
+                         [{"ip": "10.43.0.42", "hostnames": ["id.saldivar.io"]}])
+        self.assertNotIn("hostAliases", pod("StatefulSet", "bookorbit-db"))
+        self.assertEqual([entry for entry in app["env"] if entry["name"] == "OIDC_ALLOW_LOCAL_ISSUERS"],
+                         [{"name": "OIDC_ALLOW_LOCAL_ISSUERS", "value": "true"}])
+        self.assertNotIn("NODE_TLS_REJECT_UNAUTHORIZED", env(app))
         self.assertEqual(env(db)["PGDATA"]["value"], "/var/lib/postgresql/data/pgdata")
         self.assertEqual(pod("StatefulSet", "bookorbit-db")["terminationGracePeriodSeconds"], 120)
         self.assertFalse(app["securityContext"]["allowPrivilegeEscalation"])
@@ -158,10 +165,11 @@ class BookOrbitContract(unittest.TestCase):
                                  {"name": name, "valueFrom": {"secretKeyRef":
                                   {"name": "bookorbit-runtime", "key": key}}})
 
-    def test_only_dns_database_and_traefik_network_edges(self):
+    def test_only_dns_database_issuer_and_traefik_network_edges(self):
         policies = {name: obj("NetworkPolicy", name)["spec"] for name in
                     ("default-deny", "allow-dns", "allow-app-to-db",
-                     "allow-traefik-to-app", "allow-db-from-app")}
+                     "allow-app-to-pocket-id-issuer", "allow-traefik-to-app",
+                     "allow-db-from-app")}
         self.assertEqual(policies["default-deny"],
                          {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
                           "ingress": [], "egress": []})
@@ -178,6 +186,12 @@ class BookOrbitContract(unittest.TestCase):
             "podSelector": app_selector, "policyTypes": ["Egress"],
             "egress": [{"to": [{"podSelector": db_selector}],
                         "ports": [{"protocol": "TCP", "port": 5432}]}]})
+        self.assertEqual(policies["allow-app-to-pocket-id-issuer"], {
+            "podSelector": app_selector, "policyTypes": ["Egress"],
+            "egress": [{"to": [{"namespaceSelector": {"matchLabels":
+                         {"kubernetes.io/metadata.name": "pocket-id"}},
+                         "podSelector": {"matchLabels": {"app": "bookorbit-issuer"}}}],
+                        "ports": [{"protocol": "TCP", "port": 8443}]}]})
         self.assertEqual(policies["allow-traefik-to-app"], {
             "podSelector": app_selector, "policyTypes": ["Ingress"],
             "ingress": [{"from": [{"namespaceSelector": {"matchLabels":
