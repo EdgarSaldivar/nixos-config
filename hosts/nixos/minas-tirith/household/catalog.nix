@@ -31,6 +31,7 @@ let
     lib.replaceStrings [ "@@ISSUER_JSON@@" ] [ (builtins.toJSON release.issuer) ] pocketTemplate
   );
   isolation = lib.take 2 pocket;
+  operatorIngress = builtins.readFile ./pocket-id/traefik-ingress.yaml;
 in
 assert release.issuer == "https://id.saldivar.io";
 assert builtins.length (lib.splitString "@@ISSUER_JSON@@" pocketTemplate) == 2;
@@ -47,7 +48,10 @@ assert lib.hasInfix "\nkind: NetworkPolicy\n" (builtins.elemAt isolation 1);
   {
     name = "minas-household-pocket-id.yaml";
     path = pkgs.writeText "pocket-id.yaml" (
-      lib.concatStringsSep "\n---\n" (if release.pocketIdEnabled then pocket else isolation) + "\n"
+      lib.concatStringsSep "\n---\n" (
+        if release.pocketIdEnabled then pocket ++ [ operatorIngress ] else isolation
+      )
+      + "\n"
     );
   }
 ]
