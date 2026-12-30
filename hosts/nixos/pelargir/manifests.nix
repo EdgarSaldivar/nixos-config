@@ -33,16 +33,18 @@ let
     }
     {
       owner = "minas-tirith";
-      entries = import ./manifest-catalog/minas-tirith.nix {
-        inherit (rendered)
-          delugeVpnManifest
-          dungeonScriberManifest
-          minasTraefik
-          pinCollectorManifest
-          pinCollectorGarageManifest
-          pinCollectorServerManifest
-          ;
-      };
+      entries =
+        (import ./manifest-catalog/minas-tirith.nix {
+          inherit (rendered)
+            delugeVpnManifest
+            dungeonScriberManifest
+            minasTraefik
+            pinCollectorManifest
+            pinCollectorGarageManifest
+            pinCollectorServerManifest
+            ;
+        })
+        ++ (import ../minas-tirith/household/catalog.nix { inherit lib pkgs; });
     }
     {
       owner = "osgiliath";

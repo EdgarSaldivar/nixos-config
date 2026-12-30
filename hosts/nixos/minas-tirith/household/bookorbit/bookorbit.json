@@ -1,0 +1,742 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "bookorbit",
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "baseline"
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "default-deny",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "podSelector": {},
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ],
+        "ingress": [],
+        "egress": []
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "allow-dns",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "bookorbit"
+          }
+        },
+        "policyTypes": [
+          "Egress"
+        ],
+        "egress": [
+          {
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "k8s-app": "kube-dns"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "UDP",
+                "port": 53
+              },
+              {
+                "protocol": "TCP",
+                "port": 53
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "allow-app-to-db",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "bookorbit"
+          }
+        },
+        "policyTypes": [
+          "Egress"
+        ],
+        "egress": [
+          {
+            "to": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "bookorbit-db"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 5432
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "allow-db-from-app",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "bookorbit-db"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "bookorbit"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 5432
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "bookorbit-db-data",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "storageClassName": "local-path-retain",
+        "resources": {
+          "requests": {
+            "storage": "20Gi"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "bookorbit-app-data",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "storageClassName": "local-path-retain",
+        "resources": {
+          "requests": {
+            "storage": "10Gi"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "bookorbit-dock",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "storageClassName": "local-path-retain",
+        "resources": {
+          "requests": {
+            "storage": "20Gi"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "bookorbit-managed-library",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "storageClassName": "local-path-retain",
+        "resources": {
+          "requests": {
+            "storage": "100Gi"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "bookorbit",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "bookorbit"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "bookorbit"
+            }
+          },
+          "spec": {
+            "nodeSelector": {
+              "kubernetes.io/hostname": "minas-tirith"
+            },
+            "enableServiceLinks": false,
+            "automountServiceAccountToken": false,
+            "securityContext": {
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              },
+              "fsGroup": 1000,
+              "fsGroupChangePolicy": "OnRootMismatch"
+            },
+            "containers": [
+              {
+                "name": "bookorbit",
+                "image": "ghcr.io/bookorbit/bookorbit:3.14.0@sha256:7311c33f36776d505b85e865b7a79e34590bfc9bdba1c02e2b87ee817ea067e4",
+                "imagePullPolicy": "IfNotPresent",
+                "ports": [
+                  {
+                    "name": "http",
+                    "containerPort": 3000,
+                    "protocol": "TCP"
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "NODE_ENV",
+                    "value": "production"
+                  },
+                  {
+                    "name": "HOST",
+                    "value": "0.0.0.0"
+                  },
+                  {
+                    "name": "PORT",
+                    "value": "3000"
+                  },
+                  {
+                    "name": "APP_URL",
+                    "value": "http://bookorbit.bookorbit.svc.cluster.local:3000"
+                  },
+                  {
+                    "name": "CLIENT_URL",
+                    "value": "http://bookorbit.bookorbit.svc.cluster.local:3000"
+                  },
+                  {
+                    "name": "TZ",
+                    "value": "America/Los_Angeles"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": ""
+                  },
+                  {
+                    "name": "POSTGRES_HOST",
+                    "value": "bookorbit-db.bookorbit.svc.cluster.local"
+                  },
+                  {
+                    "name": "POSTGRES_PORT",
+                    "value": "5432"
+                  },
+                  {
+                    "name": "POSTGRES_USER",
+                    "value": "bookorbit"
+                  },
+                  {
+                    "name": "POSTGRES_DB",
+                    "value": "bookorbit"
+                  },
+                  {
+                    "name": "POSTGRES_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "bookorbit-runtime",
+                        "key": "postgres-password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "JWT_SECRET",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "bookorbit-runtime",
+                        "key": "jwt-secret"
+                      }
+                    }
+                  },
+                  {
+                    "name": "SETUP_BOOTSTRAP_TOKEN",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "bookorbit-runtime",
+                        "key": "setup-bootstrap-token"
+                      }
+                    }
+                  },
+                  {
+                    "name": "PUID",
+                    "value": "1000"
+                  },
+                  {
+                    "name": "PGID",
+                    "value": "1000"
+                  },
+                  {
+                    "name": "APP_DATA_PATH",
+                    "value": "/data"
+                  },
+                  {
+                    "name": "HOME",
+                    "value": "/tmp"
+                  },
+                  {
+                    "name": "BOOKORBIT_FIX_PERMISSIONS",
+                    "value": "true"
+                  },
+                  {
+                    "name": "NODE_MAX_OLD_SPACE_SIZE",
+                    "value": "1024"
+                  },
+                  {
+                    "name": "BOOK_DOCK_PATH",
+                    "value": "/books/dock"
+                  },
+                  {
+                    "name": "LIBRARY_BROWSE_ROOT",
+                    "value": "/books/library"
+                  },
+                  {
+                    "name": "DISABLE_LOCAL_AUTH",
+                    "value": "false"
+                  },
+                  {
+                    "name": "OIDC_ALLOW_LOCAL_ISSUERS",
+                    "value": "false"
+                  },
+                  {
+                    "name": "PUBLIC_DEMO",
+                    "value": "false"
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ],
+                    "add": [
+                      "CHOWN",
+                      "DAC_OVERRIDE",
+                      "FOWNER",
+                      "SETGID",
+                      "SETUID"
+                    ]
+                  }
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "100m",
+                    "memory": "512Mi"
+                  },
+                  "limits": {
+                    "memory": "2Gi"
+                  }
+                },
+                "startupProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "wget -q -T 4 -O /dev/null http://127.0.0.1:3000/api/v1/health"
+                    ]
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 5,
+                  "failureThreshold": 60
+                },
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "wget -q -T 4 -O /dev/null http://127.0.0.1:3000/api/v1/health"
+                    ]
+                  },
+                  "periodSeconds": 10,
+                  "timeoutSeconds": 5,
+                  "failureThreshold": 3
+                },
+                "livenessProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "wget -q -T 4 -O /dev/null http://127.0.0.1:3000/api/v1/health"
+                    ]
+                  },
+                  "periodSeconds": 30,
+                  "timeoutSeconds": 5,
+                  "failureThreshold": 3
+                },
+                "volumeMounts": [
+                  {
+                    "name": "app-data",
+                    "mountPath": "/data"
+                  },
+                  {
+                    "name": "dock",
+                    "mountPath": "/books/dock"
+                  },
+                  {
+                    "name": "tmp",
+                    "mountPath": "/tmp"
+                  },
+                  {
+                    "name": "managed-library",
+                    "mountPath": "/books/library"
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "app-data",
+                "persistentVolumeClaim": {
+                  "claimName": "bookorbit-app-data"
+                }
+              },
+              {
+                "name": "dock",
+                "persistentVolumeClaim": {
+                  "claimName": "bookorbit-dock"
+                }
+              },
+              {
+                "name": "tmp",
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "256Mi"
+                }
+              },
+              {
+                "name": "managed-library",
+                "persistentVolumeClaim": {
+                  "claimName": "bookorbit-managed-library"
+                }
+              }
+            ],
+            "initContainers": [
+              {
+                "name": "prepare-book-volumes",
+                "image": "ghcr.io/bookorbit/bookorbit:3.14.0@sha256:7311c33f36776d505b85e865b7a79e34590bfc9bdba1c02e2b87ee817ea067e4",
+                "imagePullPolicy": "IfNotPresent",
+                "command": [
+                  "/bin/sh",
+                  "-c"
+                ],
+                "args": [
+                  "chown 1000:1000 /books/dock /books/library && chmod 0770 /books/dock /books/library"
+                ],
+                "securityContext": {
+                  "runAsUser": 0,
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ],
+                    "add": [
+                      "CHOWN",
+                      "FOWNER",
+                      "DAC_OVERRIDE"
+                    ]
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "dock",
+                    "mountPath": "/books/dock"
+                  },
+                  {
+                    "name": "managed-library",
+                    "mountPath": "/books/library"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "StatefulSet",
+      "metadata": {
+        "name": "bookorbit-db",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "bookorbit-db"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "bookorbit-db"
+            }
+          },
+          "spec": {
+            "nodeSelector": {
+              "kubernetes.io/hostname": "minas-tirith"
+            },
+            "enableServiceLinks": false,
+            "automountServiceAccountToken": false,
+            "securityContext": {
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "postgres",
+                "image": "pgvector/pgvector:pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d",
+                "imagePullPolicy": "IfNotPresent",
+                "ports": [
+                  {
+                    "name": "postgres",
+                    "containerPort": 5432,
+                    "protocol": "TCP"
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "POSTGRES_USER",
+                    "value": "bookorbit"
+                  },
+                  {
+                    "name": "POSTGRES_DB",
+                    "value": "bookorbit"
+                  },
+                  {
+                    "name": "POSTGRES_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "bookorbit-runtime",
+                        "key": "postgres-password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "PGDATA",
+                    "value": "/var/lib/postgresql/data/pgdata"
+                  },
+                  {
+                    "name": "TZ",
+                    "value": "America/Los_Angeles"
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ],
+                    "add": [
+                      "CHOWN",
+                      "DAC_OVERRIDE",
+                      "FOWNER",
+                      "SETGID",
+                      "SETUID"
+                    ]
+                  }
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "256Mi"
+                  },
+                  "limits": {
+                    "memory": "1Gi"
+                  }
+                },
+                "startupProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "pg_isready -U bookorbit -d bookorbit"
+                    ]
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 5,
+                  "failureThreshold": 60
+                },
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "pg_isready -U bookorbit -d bookorbit"
+                    ]
+                  },
+                  "periodSeconds": 10,
+                  "timeoutSeconds": 5,
+                  "failureThreshold": 3
+                },
+                "livenessProbe": {
+                  "exec": {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "pg_isready -U bookorbit -d bookorbit"
+                    ]
+                  },
+                  "periodSeconds": 30,
+                  "timeoutSeconds": 5,
+                  "failureThreshold": 3
+                },
+                "volumeMounts": [
+                  {
+                    "name": "db-data",
+                    "mountPath": "/var/lib/postgresql/data"
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "db-data",
+                "persistentVolumeClaim": {
+                  "claimName": "bookorbit-db-data"
+                }
+              }
+            ],
+            "terminationGracePeriodSeconds": 120
+          }
+        },
+        "serviceName": "bookorbit-db"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "bookorbit",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "selector": {
+          "app": "bookorbit"
+        },
+        "ports": [
+          {
+            "name": "tcp",
+            "port": 3000,
+            "targetPort": 3000,
+            "protocol": "TCP"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "bookorbit-db",
+        "namespace": "bookorbit"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "selector": {
+          "app": "bookorbit-db"
+        },
+        "ports": [
+          {
+            "name": "tcp",
+            "port": 5432,
+            "targetPort": 5432,
+            "protocol": "TCP"
+          }
+        ],
+        "clusterIP": "None"
+      }
+    }
+  ]
+}
