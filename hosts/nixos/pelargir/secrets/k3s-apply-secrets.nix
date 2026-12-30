@@ -9,6 +9,7 @@ let
   household = import ./household.nix {
     inherit lib config;
     inherit (import ../../minas-tirith/household/release.nix) bookorbitEnabled pocketIdEnabled;
+    komgaOidcEnabled = (import ../../minas-tirith/household/release.nix).komgaOidcEnabled or false;
   };
   pinCollectorRelease = import ../../minas-tirith/pin-collector-release.nix;
   # Suggest details' outside lookups (PinCollector Step 3). Off, these add nothing: the
