@@ -116,25 +116,18 @@ in
       port = 9000;
       enabled = authentikRollout.publish;
     };
-    # Operator enrollment only. Every path requires the edge credential.
-    # Remove this gate only in a separately reviewed household sign-in release.
+    # Household passkey sign-in uses Pocket ID's own login.
     pocket-id = {
       hosts = [ "id.saldivar.io" ];
       namespace = "pocket-id";
       port = 1411;
       middlewares = [
         "pocket-operator-limit@file"
-        "pocket-operator@file"
       ];
       dynamic.middlewares = {
         pocket-operator-limit.rateLimit = {
           average = 15;
           burst = 80;
-        };
-        pocket-operator.basicAuth = {
-          realm = "Minas operator access";
-          usersFile = "/etc/traefiks/pocket-operator/users";
-          removeHeader = true;
         };
       };
     };
