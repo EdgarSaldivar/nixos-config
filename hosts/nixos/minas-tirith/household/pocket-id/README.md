@@ -5,10 +5,10 @@ This directory declares a separate `pocket-id` namespace, a dedicated 5 GiB
 and a ClusterIP Service. The image is pinned by version and digest. The runtime
 Secret `pocket-id-runtime` must supply `encryption-key`; no Secret is generated.
 Signup, email login codes, SMTP, LDAP, telemetry and external metadata fetches
-are disabled. All pod ingress and egress is denied pending a reviewed access path.
+are disabled. Egress is denied. Only Traefik pods in the traefik namespace may reach port 1411.
 
 The household catalog installs the namespace and deny policy first.
-Enable `pocketIdEnabled` only after both are present. No public route is declared. Authentik's namespace, storage, clients, routes and passkeys stay intact.
+Enable `pocketIdEnabled` only after both are present. The HTTPS operator route requires separate HTTP Basic authentication on every path. Authentik's namespace, storage, clients, routes and passkeys stay intact.
 Verify network policy enforcement before enrolling users.
 
 ## Render and check offline
@@ -57,7 +57,7 @@ The test hostname is synthetic input only. Rendering never creates a route.
    approved process and a Pod restart to ensure the application loads the value.
 4. Arrange operator-only trusted TLS at the **same final origin**, with a reviewed
    access path and explicit, narrow NetworkPolicy changes if a proxy is needed.
-   None are supplied here. Do not expose an unclaimed instance publicly. Verify
+   Check the Traefik-only policy and the operator middleware before enrollment. Do not expose an unclaimed instance publicly. Verify
    denied ingress/egress from unrelated pods and confirm any API port-forward
    bypass is limited by operator RBAC. A ClusterIP alone is not an access control.
    Keep `TRUST_PROXY=false` until exact trusted proxy ranges and header handling
@@ -146,3 +146,18 @@ They do not prove image availability, Kubernetes admission, storage permissions,
 CNI behavior, live passkeys, export/import success or current upstream support.
 Those checks, the full flake suites on both required platforms, host evaluations,
 formatting and closure comparison belong to the controller before integration.
+
+## Restricted HTTPS enrollment
+
+Before activating the Minas route, run `scripts/pocket-operator/provision.py`
+as root on Minas from the merged archive with Apache htpasswd on a trusted
+PATH. The operator password stays in `/var/lib/pocket-operator/password`.
+The read-only Traefik mount exposes only its bcrypt entry. Re-running verifies
+the existing credential. Keep the separate password out of browser sync.
+
+Verify the unauthenticated HTTPS root, setup and discovery paths return 401.
+Verify authenticated discovery returns the exact issuer. Use the code form at
+`https://id.saldivar.io/login/alternative/code` for enrollment. Keep one-time
+codes out of URL paths and access logs. The edge strips Authorization, so
+this route is for operator browser access only. Before onboarding clients,
+review a separate route change and recheck enrollment and recovery.
