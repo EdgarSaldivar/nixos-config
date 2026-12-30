@@ -5,6 +5,10 @@
   ...
 }:
 let
+  household = import ./household.nix {
+    inherit lib config;
+    inherit (import ../../minas-tirith/household/release.nix) bookorbitEnabled pocketIdEnabled;
+  };
   # Through the contract's assertSecretsPresent: a release gate declared here before its secret is in
   # secrets/pin-collector.yaml fails evaluation, naming the key.
   pinCollectorRelease =
@@ -265,7 +269,8 @@ in
     // lib.optionalAttrs dungeonScriberRelease.registryPullSecretReady {
       dungeon_scriber_ghcr_dockerconfigjson = dungeonScriberSecret "ghcr_dockerconfigjson";
     }
-    // bigcapitalSecrets;
+    // bigcapitalSecrets
+    // household.secrets;
 
     # Keep this beside k3s: the k3s VPN provider consumes the rendered file
     # directly and owns the initial Tailscale login.

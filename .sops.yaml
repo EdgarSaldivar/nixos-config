@@ -118,6 +118,11 @@ creation_rules:
       - age:
           - *admin_edgar
           - *host_pelargir
+  - path_regex: secrets/household\.yaml$
+    key_groups:
+      - age:
+          - *admin_edgar
+          - *host_pelargir
   - path_regex: secrets/pelargir\.yaml$
     key_groups:
       - age:

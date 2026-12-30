@@ -6,6 +6,10 @@
   ...
 }:
 let
+  household = import ./household.nix {
+    inherit lib config;
+    inherit (import ../../minas-tirith/household/release.nix) bookorbitEnabled pocketIdEnabled;
+  };
   pinCollectorRelease = import ../../minas-tirith/pin-collector-release.nix;
   # Suggest details' outside lookups (PinCollector Step 3). Off, these add nothing: the
   # script renders byte for byte as without them.
@@ -295,7 +299,7 @@ in
         --type=Opaque \${bigcapitalFiles}
         --dry-run=client -o yaml \
         | k3s kubectl apply -f -
-      echo "applied Secret manifests from tmpfs (nothing written to persistent disk)"
+      ${household.script}echo "applied Secret manifests from tmpfs (nothing written to persistent disk)"
     '';
   };
 }
