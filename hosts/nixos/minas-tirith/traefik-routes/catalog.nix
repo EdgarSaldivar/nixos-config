@@ -131,6 +131,17 @@ in
         };
       };
     };
+    # BookOrbit uses its own login. Keep its limit independent of Pocket ID's.
+    bookorbit = {
+      hosts = [ "library.saldivar.io" ];
+      namespace = "bookorbit";
+      port = 3000;
+      middlewares = [ "bookorbit-login-limit@file" ];
+      dynamic.middlewares.bookorbit-login-limit.rateLimit = {
+        average = 15;
+        burst = 80;
+      };
+    };
     audiobookshelf = {
       hosts = [ "listen.saldivar.io" ];
       namespace = "books";
