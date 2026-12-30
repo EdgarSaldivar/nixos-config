@@ -1,4 +1,4 @@
-# komga — a standalone media reader with no cross-service dependency edges. It
+# komga — a media reader with optional Pocket ID sign-in. It
 # reads /storage/Media/manga and keeps its databases and index on a local hostPath.
 apiVersion: apps/v1
 kind: Deployment
@@ -95,6 +95,32 @@ spec:
             # in-app heap error because it kills the container mid-write to a SQLite WAL.
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=50"
+            # Optional Pocket ID login for existing Komga users. Preserve local
+            # password login for OPDS. Disable automatic account creation.
+            - name: KOMGA_OAUTH2ACCOUNTCREATION
+              value: "false"
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_PROVIDER
+              value: pocketid
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENTNAME
+              value: Pocket ID
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_SCOPE
+              value: openid,profile,email
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_AUTHORIZATIONGRANTTYPE
+              value: authorization_code
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_REDIRECTURI
+              value: https://komga.saldivar.io/login/oauth2/code/pocketid
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_POCKETID_ISSUERURI
+              value: https://id.saldivar.io
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENTID
+              valueFrom:
+                secretKeyRef:
+                  name: komga-oidc
+                  key: client-id
+            - name: SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_POCKETID_CLIENTSECRET
+              valueFrom:
+                secretKeyRef:
+                  name: komga-oidc
+                  key: client-secret
           # Sized from the resource sampler: 50 samples, anon 787 MB, working set
           # 797 MB. This is a JVM (Kotlin/Spring), which is why it is ~6x
           # audiobookshelf. The request covers the unreclaimable heap; the limit gives
