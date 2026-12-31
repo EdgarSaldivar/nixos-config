@@ -25,6 +25,8 @@
   profiles ? import ../lib/inference-profiles.nix,
   # Every GPU the menu shows, shared with modules/nixos/fleet/gpu-seats.nix.
   gpuSeats ? import ../lib/gpu-seats.nix,
+  # What the cards outside nardol can serve, shared with gpu-serve.nix.
+  seatModels ? import ../lib/seat-models.nix,
   # Overridable so the checks for the opencode sync and the card list can answer
   # every request. ⚠️ As a lexical binding it also wins over `with pkgs;` below, which
   # is the same package unless a check substitutes it.
@@ -123,7 +125,27 @@ let
           lib.escapeShellArg (builtins.toJSON (map (s: { inherit (s) id host card; }) gpuSeats.seats))
         } \
         --argjson labels ${
-          lib.escapeShellArg (builtins.toJSON (lib.mapAttrs (_: p: p.label) profiles.profiles))
+          lib.escapeShellArg (
+            builtins.toJSON (
+              lib.mapAttrs (_: p: p.label) (
+                lib.foldl' (all: s: all // s.models) profiles.profiles (lib.attrValues seatModels)
+              )
+            )
+          )
+        } \
+        --arg act ${amonDinSeat}/bin/amon-din-seat \
+        --argjson menus ${
+          lib.escapeShellArg (
+            builtins.toJSON (
+              lib.mapAttrs (
+                _: s:
+                map (name: {
+                  inherit name;
+                  inherit (s.models.${name}) label summary;
+                }) ([ s.default ] ++ lib.remove s.default (lib.attrNames s.models))
+              ) seatModels
+            )
+          )
         } '
         def clean: tostring | gsub("[^A-Za-z0-9 ._()-]"; "");
         def gb: . / 1024 * 10 | round / 10;
@@ -150,8 +172,39 @@ let
           if $r == null then
             "--\($s.host) is off, Tailscale is not connected, or its status service is down | color=secondaryLabelColor size=11"
           else
-            "--\($r | readings) | color=secondaryLabelColor size=11"
+            "--\($r | readings) | color=secondaryLabelColor size=11",
+            ($menus[$s.id] // empty | . as $models
+              | if ["serving", "loading", "failed", "free"] | index($r.mode) then
+                  ($models[] | "--\(.label)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
+                  (if $r.mode == "free" then empty else "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" end)
+                else "--Something else has this card, so it cannot serve now | color=secondaryLabelColor size=11" end)
           end'
+    '';
+  };
+
+  # Change what one card outside nardol serves. SSH, because a person clicked;
+  # the card list above never does.
+  amonDinSeat = pkgs.writeShellApplication {
+    name = "amon-din-seat";
+    runtimeInputs = wakeInputs;
+    text = ''
+      set -euo pipefail
+      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore}"; verb="''${2:?serve, free or restore}"; model="''${3:-}"
+      case "$seat" in
+      ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") (
+        lib.filter (s: seatModels ? ${s.id}) gpuSeats.seats
+      )}
+        *) echo "no such card: $seat" >&2; exit 2 ;;
+      esac
+      case "$verb" in serve | free | restore) ;; *) echo "bad action" >&2; exit 2 ;; esac
+      [[ "$model" =~ ^[a-z0-9.-]{0,40}$ ]] || { echo "bad model name" >&2; exit 2; }
+      ${wakeLib}
+      notify "$seat: $verb $model..."
+      if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $model" 2>&1); then
+        notify "$out"
+      else
+        alert "Could not change $seat" "''${out//\"/}"; exit 1
+      fi
     '';
   };
 
@@ -879,6 +932,7 @@ in
   amon-din-restore = amonDinRestore;
   amon-din-try = amonDinTry;
   amon-din-seats = amonDinSeats;
+  amon-din-seat = amonDinSeat;
   nardol-local-seat-probe = nardolLocalSeatProbe;
   amon-din-opencode-sync = amonDinOpencodeSync;
   inherit (localSeat) amon-din-local amon-din-local-serve;

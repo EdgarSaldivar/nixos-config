@@ -31,6 +31,7 @@
     ./power-cap.nix
     ../../../modules/nixos/fleet/nvidia-headless.nix
     ../../../modules/nixos/fleet/gpu-seats.nix
+    ../../../modules/nixos/fleet/gpu-serve.nix
     ../../../modules/nixos/fleet/disk-health.nix
     ../../../modules/nixos/fleet/vram-temp.nix
     ../../../users/edgar
@@ -51,6 +52,13 @@
 
   # Both cards' state for the Amon Dîn menu (lib/gpu-seats.nix), read-only.
   fleet.gpuSeats.enable = true;
+
+  # The 3090's model server, switchable from that menu (lib/seat-models.nix).
+  fleet.gpuServe = {
+    enable = true;
+    modelRoot = "/srv/vlm-temp/models";
+    after = [ "rtx3090-power-cap.service" ];
+  };
 
   # SMART into the fleet's Scrutiny on minas-tirith over the tailnet.
   fleet.diskHealth = {

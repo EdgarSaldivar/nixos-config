@@ -23,12 +23,17 @@ let
     || !open "tailscale0"
     || lib.any open (lib.remove "tailscale0" (lib.attrNames fw.interfaces));
 
-  # nardol answers normally, erelas sends a hostile name, edoras is down.
+  # nardol answers normally, erelas sends a hostile name, edoras is down. With
+  # ERELAS=serving, erelas's 3090 serves one of its models instead.
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
     case "''${!#}" in
       http://nardol:${toString data.port}/seats)
         echo '{"host":"nardol","seats":[{"id":"nardol-4090","card":"4090","mode":"serving","profile":"qwen4-35b-a3b","used_mib":22528,"total_mib":24564,"temp_c":61,"watts":310.4,"limit_w":320}]}' ;;
       http://erelas:${toString data.port}/seats)
+        if [ "''${ERELAS:-}" = serving ]; then
+          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"serving","profile":"qwen4-35b-a3b-fast","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288}]}'
+          exit 0
+        fi
         echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","name":"x | bash=/bin/evil","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288,"temp_c":59}]}' ;;
       *) exit 28 ;;
     esac
@@ -71,6 +76,16 @@ else
       # A name from the network cannot add SwiftBar parameters.
       ! grep -q 'bash=' rows || fail "a job name injected a menu action"
       grep -q '^erelas · 3090   Training · x  bashbinevil | ' rows || fail "hostile name not cleaned"
+      grep -q '^--Something else has this card' rows || fail "a busy card offered models"
+
+      # A card that serves offers its models, ticks the one it runs, and can be freed.
+      ERELAS=serving amon-din-seats > rows
+      grep -q '^erelas · 3090   Qwen4 35B text only (fastest) | ' rows || fail "a card's own model is not named"
+      grep -q '^--Qwen4 35B text only (fastest) ✓ | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-fast terminal=false' rows || fail "the served model is not ticked"
+      grep -q '^--Qwen4 35B with images (uncensored) | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-vision ' rows || fail "the other model is not offered"
+      grep -q '^--Free this card | .*param1=erelas-3090 param2=free ' rows || fail "no way to free the card"
+      # Only cards with a model list get actions: nardol has its own menu.
+      ! grep 'bash=' rows | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
       test -x "$seatd/bin/gpu-seatd"
       touch $out
     ''

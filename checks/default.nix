@@ -45,6 +45,7 @@ ctx: {
   nardol-inference-contract = import ./nardol-inference-contract.nix ctx;
   nardol-model-switch = import ./nardol-model-switch.nix ctx;
   gpu-seats-contract = import ./gpu-seats-contract.nix ctx;
+  gpu-serve-contract = import ./gpu-serve-contract.nix ctx;
   amon-din-local-contract = import ./amon-din-local-contract.nix ctx;
   amon-din-opencode-sync-contract = import ./amon-din-opencode-sync-contract.nix ctx;
   nardol-dungeon-scriber-worker-contract = import ./nardol-dungeon-scriber-worker-contract.nix ctx;

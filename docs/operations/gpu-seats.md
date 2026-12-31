@@ -28,13 +28,61 @@ A menu row that says **No answer** means the request failed: the host is off,
 Tailscale is not connected on the Mac, or the service is down
 (`systemctl status gpu-seatd` on the host).
 
+## Choose what a card serves
+
+nardol has its own commands ([inference profiles](../runbooks/nardol/inference-profiles.md)).
+On the other hosts, [`gpu-serve.nix`](../../modules/nixos/fleet/gpu-serve.nix) serves one
+model per card, picked from [`lib/seat-models.nix`](../../lib/seat-models.nix). Use the card's
+submenu in Amon Dîn, or on the host:
+
+```sh
+sudo seatctl                                       # cards, choices and models
+sudo seatctl erelas-3090 serve qwen4-35b-a3b-fast
+sudo seatctl erelas-3090 free                      # stop, and stay empty after a reboot
+sudo seatctl erelas-3090 restore                   # the default model
+```
+
+The choice survives reboots. It never takes a card from something else: a held job lock,
+or another program with more than 1.5 GB on the card, stops the command and the unit's own
+start, and the message names it. After that program ends, choose a model again.
+
+Each server listens on loopback and is offered to the tailnet on the same port, without a
+login: `http://erelas:8080/v1` for the 3090. A crash loop stops after five starts in ten
+minutes (`journalctl -u gpu-seat-erelas-3090`); choosing a model again clears it.
+
+To add a model, add an entry under its card in `lib/seat-models.nix`. The engine it names is
+a file in `lib/engines`, which lists the fields that engine needs. Measure it on that card
+first, with the context nearly full.
+
+### Files erelas's models need
+
+Under `/srv/vlm-temp/models`:
+
+| Model | Files |
+|---|---|
+| `qwen4-35b-a3b-vision` | the `.ninfer` checkpoint and the BF16 n-gram table named in its entry |
+| `qwen4-35b-a3b-fast` | `seppia/`: both parts of `Qwen4-35B-A3B-UD-IQ4_XS`, and the drafter folder `Qwen4-35B-A3B-dflash2` |
+
+Seppia publishes programs, not images. Build the image on erelas from
+[`pkgs/seppia-image`](../../pkgs/seppia-image/Dockerfile), then put its ID in the entry. A
+rebuild gets a new ID.
+
+```sh
+mkdir seppia-build && cd seppia-build
+curl -fL -o cu134.tar.gz https://github.com/sfumato-ai/seppia/releases/download/v0.8.7/seppia-linux-x86_64-cu134.tar.gz
+echo '51c64501ed3795880ee785c5069b2c08bc201f626eb0507a2f883c7908dead41  cu134.tar.gz' | sha256sum -c -
+cp <repository>/pkgs/seppia-image/Dockerfile .
+sudo docker build -t seppia:v0.8.7 . && sudo docker image inspect seppia:v0.8.7 --format '{{.Id}}'
+```
+
 ## Add a card
 
 1. Read its UUID on the host: `nvidia-smi --query-gpu=uuid,name --format=csv`.
 2. Add an entry to `lib/gpu-seats.nix`, with the lock files its jobs hold.
 3. On a new host, import the module and set `fleet.gpuSeats.enable = true`.
 4. If the host serves a model on it, describe that under
-   `fleet.gpuSeats.seats.<id>`, as edoras's `inference.nix` does.
+   `fleet.gpuSeats.seats.<id>`, as edoras's `inference.nix` does,
+   or give it a list in `lib/seat-models.nix` and set `fleet.gpuServe.enable = true`.
 5. Deploy the host as AGENTS.md describes, then update Amon Dîn on the Mac.
 
 ## Make a training job show up by name

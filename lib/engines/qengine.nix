@@ -24,9 +24,10 @@
   ];
 
   # `docker run` arguments after the ones every engine shares. modelRoot is the
-  # host folder that holds modelDir and draftDir.
+  # host folder that holds modelDir and draftDir; publish is docker's host side
+  # of the port, "8000" or "127.0.0.1:8080".
   containerArgs =
-    { port, modelRoot }:
+    { publish, modelRoot }:
     p:
     [
       "--ulimit"
@@ -39,7 +40,7 @@
       "no-new-privileges"
       # Its metrics page (9393) is deliberately not published.
       "-p"
-      "${toString port}:8080"
+      "${publish}:8080"
       "-v"
       "${modelRoot}:/models:ro"
       "-e"
