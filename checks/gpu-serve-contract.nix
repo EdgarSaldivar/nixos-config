@@ -272,7 +272,7 @@ else
       ctl $id may-start || fail "the model cannot come back after training"
 
       # A new run folder: complete, but not offered until it is filled in.
-      ctl new fresh && [ -f runs/fresh/seat_run.py ] && [ -f runs/fresh/run.sh ] && [ ! -x runs/fresh/run.sh ] || fail "could not make a run folder"
+      ctl new fresh && [ -f runs/fresh/seat_run.py ] && [ -f runs/fresh/run.sh ] && [ -f runs/fresh/prove.py ] && [ ! -x runs/fresh/try.sh ] && [ ! -x runs/fresh/run.sh ] || fail "could not make a run folder"
       ! ctl new fresh || fail "overwrote a run folder"; ! ctl new ../x || fail "made a folder outside the training folder"
       ! ctl $id train fresh || fail "queued a run nobody filled in"
 
@@ -298,6 +298,39 @@ else
       ctl $id resume && [ ! -e "$q/paused" ] || fail "could not resume a run that was hot"
       ctl $id pause && [ ! -s "$q/paused" ] || fail "a pause by hand claims to be about heat"
       ctl $id drop warm; rm -r heat
+
+      # Try a finished run: its own server takes the model's place, and only a
+      # try.sh that says so counts as ready.
+      trying() { run "$1" 'exit 0'; printf '#!${pkgs.runtimeShell}\n%s\n' "$2" > "runs/$1/try.sh"; chmod +x "runs/$1/try.sh"; }
+      good='echo "$SEAT_PUBLISH" > at; trap "echo bye > bye; exit 0" TERM; '"$real"'/sleep 0.3; echo x > ready; while :; do '"$real"'/sleep 0.05; done'
+      trying good "$good"; trying bad 'exit 1'; rm -f runs/bad/ready
+      # `systemctl start` of the queue is what runs it, so do that here.
+      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1 $*" in show*gpu-train*) cat '"$t"'/tunit ;; show*) cat '"$t"'/unit ;; stop*) echo inactive > '"$t"'/unit ;; start*start\ gpu-train*) echo active > '"$t"'/tunit; (bash '"$t"'/seatctl '"$id"' run-queue > '"$t"'/queue.log 2>&1; bash '"$t"'/seatctl '"$id"' after-train; echo inactive > '"$t"'/tunit) & ;; esac'
+      idle() { until_true grep -qx inactive tunit; }
+      begin active; echo inactive > tunit
+      ctl $id try good || fail "could not try a finished run"; grep -q 'trying good' out || fail "did not say it is ready"
+      grep -qx "127.0.0.1:$(sed -n 's/^ *port=//p' seatctl | head -1)" runs/good/at || fail "a tried model is not at the card's address"
+      grep -qx state=trying "$now" && grep -q "^stop gpu-seat-$id\$" calls && locked || fail "tried it beside the model, or without the lock"
+      ! ctl $id serve $other && ! ctl $id try good && ! ctl $id pause && ! ctl $id may-start || fail "took the card from a model being tried"
+      : > calls; ctl $id untry || fail "could not stop trying"; idle
+      grep -qx bye runs/good/bye && grep -q "^start --no-block gpu-seat-$id\$" calls || fail "the model does not come back after a try"
+      ! ctl $id untry || fail "stopped trying nothing"
+      ! ctl $id try bad || fail "a server that failed, or changed nothing, was called ready"; idle
+      [ ! -e "$q/try" ] || fail "a failed try stays"
+      ! ctl $id try fresh || fail "tried a run nobody filled in"
+      echo "$uuid, 1, 18000" > apps; echo inactive > unit; ! ctl $id try good || fail "took the card from another program"; : > apps
+      # Paused training stays paused. The next run waits while one is tried.
+      run next 'echo ran > ran'; ctl $id pause || true; mkdir -p "$q/queue"; echo "$t/runs/next" > "$q/queue/9-next"; : > "$q/paused"
+      ctl $id try good && ctl $id untry && idle || fail "could not try beside a paused queue"
+      [ ! -e runs/next/ran ] && [ -e "$q/paused" ] || fail "trying a run started a paused one"
+      # After a run that can be tried, the next one is held back.
+      rm "$q/paused"; echo "$t/runs/good" > "$q/queue/8-good"; fake sleep "exec $real/sleep 0.2"
+      bash ./seatctl $id train "$t/runs/first" > out 2>&1; until_true grep -qsx state=held "$now"
+      [ ! -e runs/next/ran ] || fail "the next run did not wait"
+      ctl $id try good || fail "could not try what just finished"; [ ! -e runs/next/ran ] || fail "trained and tried at once"
+      ctl $id untry; idle; [ -e runs/next/ran ] || fail "the queue did not go on after the try"
+      fake sleep "exec $real/sleep 0.05"
+      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1" in show) cat '"$t"'/unit ;; restart) echo active > '"$t"'/unit; bash '"$t"'/launcher ;; stop) echo inactive > '"$t"'/unit ;; esac'
 
       # Someone else's job has the card: wait, and leave the model alone.
       begin active; run late 'echo ran > ran'; exec 9>>locks/gpu.lock; flock -n 9 || fail "setup"

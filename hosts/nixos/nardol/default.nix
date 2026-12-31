@@ -102,6 +102,7 @@
     enable = true;
     external.nardol-4090 = {
       unit = "docker-${config.nardol.inference.containerName}";
+      publish = toString config.nardol.inference.port;
       gate = [
         "${pkgs.bash}/bin/bash"
         "${./inference-gaming-gate.sh}"

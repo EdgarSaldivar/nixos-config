@@ -19,6 +19,8 @@
 #   sudo seatctl erelas-3090 resume
 #   sudo seatctl erelas-3090 queue
 #   sudo seatctl erelas-3090 drop <name>      take a waiting or paused run out
+#   sudo seatctl erelas-3090 try <name>       serve that run's result, by its try.sh
+#   sudo seatctl erelas-3090 untry            stop that, and go on as before
 #
 # While a run is queued and not paused, the card's model server stays down. It
 # returns by itself when the queue is empty.
@@ -73,7 +75,15 @@ let
     cfg.external.${s.id} or {
       unit = "";
       gate = [ ];
+      publish = "";
     };
+  # Where a tried model listens: the card's usual address.
+  publishOf =
+    s:
+    if cfg.external ? ${s.id} then
+      (externalOf s).publish
+    else
+      "127.0.0.1:${toString models.${s.id}.port}";
   # What `docker run --device` calls this card. nardol names its one card "all";
   # the hosts with two name theirs by UUID.
   byUuid = config.hardware.nvidia-container-toolkit.device-name-strategy == "uuid";
@@ -170,6 +180,7 @@ let
             trains=${if models.${s.id}.train then "1" else "0"}
             watts=${toString models.${s.id}.trainWatts}
             heat=${lib.escapeShellArg (heatOf s)}
+            publish=${lib.escapeShellArg (publishOf s)}
             external=${lib.escapeShellArg (externalOf s).unit}
             gate=(${lib.escapeShellArgs (externalOf s).gate})
             locks=(${lib.escapeShellArgs s.locks})
@@ -197,8 +208,20 @@ let
       runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
       next_run() { runs | sort -n | head -n 1; }
       run_name() { echo "''${1#*-}"; }
+      # The folder whose finished model is being tried, or nothing.
+      trying() { cat "$tdir/try" 2>/dev/null || true; }
       # The run that has or is about to get this card, or nothing.
-      training() { [ -e "$tdir/paused" ] || run_name "$(next_run)"; }
+      training() { if [ -s "$tdir/try" ]; then basename "$(trying)"; elif [ ! -e "$tdir/paused" ]; then run_name "$(next_run)"; fi; }
+      not_trying() {
+        [ ! -s "$tdir/try" ] || { echo "$seat is trying $(training); stop that first. Nothing was changed." >&2; exit 1; }
+      }
+      # "$want" as a folder that has an executable $1. A bare name is one in
+      # RUNS, which is also what the menu offers.
+      run_folder() {
+        case "$want" in "" | . | .. | */*) ;; *) want=$RUNS/$want ;; esac
+        folder=$(realpath -e "''${want:-/nonexistent}" 2>/dev/null) || { echo "no such folder: '$want'" >&2; exit 2; }
+        [ -x "$folder/$1" ] || { echo "$folder has no executable $1" >&2; exit 2; }
+      }
 
       # Who else has this card, or nothing. Our own server is not "else".
       other_user() {
@@ -275,7 +298,7 @@ let
         [ ! -e "$RUNS/$name" ] || { echo "$RUNS/$name is already there" >&2; exit 1; }
         mkdir -p "$RUNS/$name"
         # Not executable yet: until it is, the menu does not offer the run.
-        install -m 644 ${../../../pkgs/seat-run}/run.sh ${../../../pkgs/seat-run}/seat_run.py "$RUNS/$name/"
+        for f in run.sh seat_run.py try.sh prove.py; do install -m 644 "${../../../pkgs/seat-run}/$f" "$RUNS/$name/"; done
         if [ "$(id -u)" = 0 ]; then
           group=$(id -g "$TRAIN_USER")
           chown "$TRAIN_USER:$group" "$RUNS"
@@ -293,15 +316,12 @@ let
       case "$verb" in
         serve | free)
           [ -n "$models" ] || { echo "$seat has no models to switch here" >&2; exit 2; } ;;
-        train | pause | resume | drop | queue)
+        train | pause | resume | drop | queue | try | untry)
           [ "$trains" = 1 ] || { echo "$seat does not take training runs" >&2; exit 2; } ;;
       esac
       case "$verb" in
         train)
-          # A bare name is a folder in RUNS, which is also what the menu offers.
-          case "$want" in "" | . | .. | */*) ;; *) want=$RUNS/$want ;; esac
-          folder=$(realpath -e "''${want:-/nonexistent}" 2>/dev/null) || { echo "no such folder: '$want'" >&2; exit 2; }
-          [ -x "$folder/run.sh" ] || { echo "$folder has no executable run.sh" >&2; exit 2; }
+          run_folder run.sh
           name=''${4:-$(basename "$folder")}
           [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]] || { echo "a run's name takes letters, digits, '.', '_' and '-', up to 48" >&2; exit 2; }
           for r in $(runs); do
@@ -320,7 +340,49 @@ let
             show_queue
           fi
           ;;
+        try)
+          run_folder try.sh
+          not_trying
+          case "$(systemctl show -P ActiveState "$tunit")/$(sed -n 's/^state=//p' "/run/$tunit/current" 2>/dev/null)" in
+            active/held) ;; # just finished a run, and holding the next one back for this
+            active/training) echo "$seat is training $(training); pause it first. Nothing was changed." >&2; exit 1 ;;
+            active/* | activating/* | deactivating/*) echo "$seat: the training queue is waiting for the card or letting go of it; try again later" >&2; exit 1 ;;
+            *)
+              gate_open || { echo "$seat: something that comes first, such as a game, has the card. Nothing was changed." >&2; exit 1; }
+              who=$(other_user)
+              if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
+              ;;
+          esac
+          mkdir -p "$tdir"
+          echo "$folder" > "$tdir/.new"
+          mv "$tdir/.new" "$tdir/try"
+          systemctl reset-failed "$tunit" 2>/dev/null || true
+          systemctl start "$tunit"
+          name=$(basename "$folder")
+          echo "$seat: loading $name..."
+          for _ in $(seq 900); do
+            if [ "$(trying)" != "$folder" ]; then
+              echo "$seat: $name did not load, or is no different from its base; see: journalctl -u $tunit" >&2
+              exit 1
+            fi
+            if grep -qsx state=trying "/run/$tunit/current"; then echo "$seat: trying $name"; exit 0; fi
+            sleep 2
+          done
+          echo "$seat: $name is still loading; see: journalctl -u $tunit" >&2; exit 1
+          ;;
+        untry)
+          [ -s "$tdir/try" ] || { echo "$seat: nothing is being tried" >&2; exit 1; }
+          name=$(training)
+          rm "$tdir/try"
+          # The queue sees that, stops it, and goes on with what is waiting.
+          for _ in $(seq 60); do
+            grep -qsxE 'state=(loading|trying)' "/run/$tunit/current" || break
+            sleep 1
+          done
+          echo "$seat: stopped trying $name"
+          ;;
         pause)
+          not_trying
           [ -n "$(next_run)" ] || { echo "$seat: nothing is training" >&2; exit 1; }
           : > "$tdir/paused" # a pause of its own says why in here
           echo "$seat: saving $(run_name "$(next_run)")..."
@@ -329,6 +391,7 @@ let
           echo "$seat: paused"
           ;;
         resume)
+          not_trying
           rm -f "$tdir/paused"
           [ -n "$(next_run)" ] || { echo "$seat: nothing is waiting"; exit 0; }
           systemctl reset-failed "$tunit" 2>/dev/null || true
@@ -360,7 +423,7 @@ let
         after-train)
           # systemd runs this after a skipped start too, when nothing was stopped.
           [ "''${SERVICE_RESULT:-}" != exec-condition ] || exit 0
-          rm -f "/run/$tunit/current"
+          rm -f "/run/$tunit/current" "$tdir/try"
           if [ -s "/run/$tunit/watts" ]; then
             ${nvidiaSmi} -i "$uuid" -pl "$(cat "/run/$tunit/watts")" || true
             rm -f "/run/$tunit/watts"
@@ -398,22 +461,64 @@ let
             ${nvidiaSmi} -i "$uuid" --query-gpu=power.limit --format=csv,noheader,nounits | cut -d. -f1 > "/run/$tunit/watts"
             ${nvidiaSmi} -i "$uuid" -pl "$watts" || true
           fi
-          while [ "$stopping" = 0 ] && r=$(next_run) && [ -n "$r" ]; do
+          # Starts a folder's script as the login user, and sets `child`. The
+          # locks are not inherited: a stray process of the run would hold them.
+          start_in() {
+            (
+              for fd in "''${held[@]}"; do exec {fd}<&-; done
+              cd "$1"
+              exec setpriv --reuid="$TRAIN_USER" --regid="$(id -g "$TRAIN_USER")" --init-groups \
+                env -i HOME="$TRAIN_HOME" USER="$TRAIN_USER" LOGNAME="$TRAIN_USER" \
+                PATH=/run/wrappers/bin:/run/current-system/sw/bin \
+                CUDA_VISIBLE_DEVICES="$uuid" SEAT_GPU="$uuid" SEAT_DEVICE="$device" SEAT_LOCK_HELD=1 SEAT_PUBLISH="$publish" "./$2"
+            ) &
+            child=$!
+            [ "$stopping" = 0 ] || kill -TERM "$child" 2>/dev/null || true
+          }
+          # Serves a finished run until it is told to stop or ends by itself. Its
+          # try.sh says `ready` only once the model has proved to be the new one.
+          try_model() {
+            folder=$(trying)
+            name=$(basename "$folder")
+            rm -f "$folder/ready"
+            echo "trying $name in $folder"
+            say "$name" loading "" ""
+            start_in "$folder" try.sh
+            while kill -0 "$child" 2>/dev/null; do
+              if [ "$stopping" = 1 ] || [ "$(trying)" != "$folder" ]; then kill -TERM "$child" 2>/dev/null || true
+              elif [ -e "$folder/ready" ]; then say "$name" trying "" ""; fi
+              pause_for 2
+            done
+            rc=0
+            wait "$child" || rc=$?
+            child=
+            if [ "$stopping" = 0 ] && [ "$(trying)" = "$folder" ]; then
+              echo "$name ended by itself with $rc" >&2
+              rm "$tdir/try"
+            fi
+          }
+          hold=
+          while [ "$stopping" = 0 ]; do
+            if [ -s "$tdir/try" ]; then hold=; try_model; continue; fi
+            [ ! -e "$tdir/paused" ] || break
+            r=$(next_run)
+            [ -n "$r" ] || break
+            # A run that can be tried just finished: ten minutes to do that
+            # before the next one takes the card.
+            if [ -n "$hold" ]; then
+              say "$hold" held 100 ""
+              hold=
+              for _ in $(seq 120); do
+                if [ "$stopping" = 1 ] || [ -s "$tdir/try" ] || [ -e "$tdir/paused" ]; then break; fi
+                pause_for 5
+              done
+              continue
+            fi
             folder=$(cat "$tdir/queue/$r")
             name=$(run_name "$r")
             echo "training $name in $folder"
             say "$name" training "" ""
-            # The locks are not inherited: a stray process of the run would hold them.
-            (
-              for fd in "''${held[@]}"; do exec {fd}<&-; done
-              cd "$folder"
-              exec setpriv --reuid="$TRAIN_USER" --regid="$(id -g "$TRAIN_USER")" --init-groups \
-                env -i HOME="$TRAIN_HOME" USER="$TRAIN_USER" LOGNAME="$TRAIN_USER" \
-                PATH=/run/wrappers/bin:/run/current-system/sw/bin \
-                CUDA_VISIBLE_DEVICES="$uuid" SEAT_GPU="$uuid" SEAT_DEVICE="$device" SEAT_LOCK_HELD=1 ./run.sh
-            ) &
-            child=$!
-            [ "$stopping" = 0 ] || kill -TERM "$child" 2>/dev/null || true
+            start_in "$folder" run.sh
             began=$(date +%s)
             first=
             hot=0
@@ -443,6 +548,7 @@ let
             if [ "$rc" = 0 ]; then
               mkdir -p "$tdir/done"; mv "$tdir/queue/$r" "$tdir/done/$r"
               echo "$name finished"
+              [ ! -x "$folder/try.sh" ] || hold=$name
             elif [ "$stopping" = 1 ]; then
               # Not finished, so it stays first in the queue.
               if [ "$rc" = 85 ]; then echo "$name saved"; else
@@ -459,6 +565,7 @@ let
             *" $want "*) [ -n "$want" ] ;;
             *) echo "$seat cannot serve '$want'; it has: $models" >&2; exit 2 ;;
           esac
+          not_trying
           who=$(training)
           if [ -n "$who" ]; then echo "$seat is training $who; pause it first. Nothing was changed." >&2; exit 1; fi
           who=$(other_user)
@@ -475,6 +582,7 @@ let
           wait_ready "$want"
           ;;
         free)
+          not_trying
           save free
           systemctl stop "$unit"
           systemctl reset-failed "$unit" 2>/dev/null || true
@@ -489,7 +597,7 @@ let
           who=$(other_user)
           if [ -n "$who" ]; then echo "not starting $seat: $who"; exit 1; fi
           ;;
-        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | train <folder> [name] | pause | resume | drop <name> | queue]" >&2; exit 2 ;;
+        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | train <folder> [name] | pause | resume | drop <name> | queue | try <folder> | untry]" >&2; exit 2 ;;
       esac
     '';
   };
@@ -526,6 +634,12 @@ in
               type = lib.types.listOf lib.types.str;
               default = [ ];
               description = "A command that fails while the card belongs to something that comes first.";
+            };
+            publish = lib.mkOption {
+              type = lib.types.str;
+              default = "";
+              example = "8000";
+              description = "The host side of `docker run -p` that a tried model takes, as the unit's own.";
             };
           };
         }
@@ -566,6 +680,10 @@ in
           lib.filter (s: cfg.external ? ${s.id}) seats
         );
         message = "fleet.gpuServe: a card with another module's unit can only list that unit's one model";
+      }
+      {
+        assertion = lib.all (s: publishOf s != "") trainers;
+        message = "fleet.gpuServe: a card that trains needs an address for the models tried on it (external.<card>.publish)";
       }
     ];
 

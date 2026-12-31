@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +70,8 @@ type seatStatus struct {
 	Waiting  int      `json:"waiting,omitempty"`    // runs behind the current one
 	Paused   string   `json:"paused,omitempty"`     // the run a pause holds
 	PausedBy string   `json:"paused_why,omitempty"` // when the queue paused it by itself
+	Loading  bool     `json:"loading,omitempty"`    // a finished run is being loaded to try
+	Try      []string `json:"try,omitempty"`        // finished runs that can be tried
 	Ready    []string `json:"ready,omitempty"`      // runs that can be started here
 	Failed   []string `json:"failed,omitempty"`     // those of them that failed last time
 	UsedMiB  *float64 `json:"used_mib,omitempty"`
@@ -238,6 +241,20 @@ func queue(h host, s seatConfig) (names []string, paused bool, why string) {
 // maxReady keeps the menu, and this answer, short.
 const maxReady = 12
 
+// tryable lists the runs in RunsDir whose result can be served: those with a
+// try.sh that are not waiting to train.
+func tryable(h host, s seatConfig, queued []string) (names []string) {
+	if s.RunsDir == "" {
+		return nil
+	}
+	for _, name := range h.list(s.RunsDir) {
+		if len(names) < maxReady && runName.MatchString(name) && !slices.Contains(queued, name) && h.canRun(filepath.Join(s.RunsDir, name, "try.sh")) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // ready lists the runs in RunsDir that are neither queued nor finished, and
 // which of those failed. A folder seatctl would refuse is not offered.
 func ready(h host, s seatConfig) (names, failed []string) {
@@ -310,6 +327,7 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 		st.Waiting = len(names)
 	}
 	st.Ready, st.Failed = ready(h, s)
+	st.Try = tryable(h, s, names)
 
 	// A game wins over everything, as it does on the host itself.
 	if s.GamingUnit != "" {
@@ -323,6 +341,11 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 	// While it waits for someone else's job, that job is what has the card.
 	if run := currentRun(h, s); run != nil && run["state"] != "waiting" {
 		st.Mode, st.Name = "training", safeName.ReplaceAllString(run["name"], "")
+		if state := run["state"]; state == "loading" || state == "trying" {
+			// Its queue is behind it, whole.
+			st.Mode, st.Loading = "trying", state == "loading"
+			return st
+		}
 		st.Percent, st.LeftS = number(run["percent"]), number(run["left_s"])
 		st.Managed, st.Waiting = true, max(len(names)-1, 0)
 		return st

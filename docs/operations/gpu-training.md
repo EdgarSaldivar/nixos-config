@@ -74,6 +74,31 @@ anything outside it, such as a base model, with another `-v`.
 A trainer that already pauses in its own way keeps it: `run.sh` turns its exit code into 85 and writes its
 step into `progress`. One that is not a PyTorch loop needs its own way to do what the table says.
 
+## Try the result
+
+A run folder with an executable `try.sh` is under **Try a finished run** in the card's menu, or
+`sudo seatctl <card> try recaps-v3`. The card's model stops, and the finished one answers at the same
+address. **Stop trying it** (`untry`) brings the old one back. When another run is waiting, the queue
+holds it back for ten minutes after one that can be tried, and for as long as it is being tried.
+
+`try.sh` runs like `run.sh` and must:
+
+| | |
+|---|---|
+| **Serve at the card's address** | `-p "$SEAT_PUBLISH:<its port>"` for `docker run`: an OpenAI-style server. |
+| **Prove it is the new model** | And only then create the file `ready`. A server can load an adapter without an error and not apply it. |
+| **Stop on SIGTERM** | With its container. |
+
+The one `seatctl new` writes serves a LoRA adapter beside its base with vLLM: set `IMAGE`, `BASE` and
+`chmod +x try.sh`. The finished model has the run's name in `/v1/models`, and the other one is `base`.
+[`prove.py`](../../pkgs/seat-run/prove.py) compares how likely the two find the same text, and the base
+with itself; put lines like the training data in `probe.txt`. It proves that the adapter is used, not that
+it is better. When it finds no difference, look at the adapter's layer names first. Trained on
+`AutoModelForCausalLM`, a Qwen3.5 adapter has `model.model.layers`, where vLLM, which loads the model with
+its image part, wants `model.model.language_model.layers`: it loads, and changes nothing. An engine that takes only merged models needs its own `try.sh` and its own proof.
+
+Trying changes nothing for good: a reboot, a game or a deploy that stops the queue ends it.
+
 ## When something is wrong
 
 - `journalctl -u gpu-train-<card>` has the run's own output and why it is waiting.

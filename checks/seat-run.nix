@@ -14,9 +14,10 @@ pkgs.runCommand "seat-run-ok"
     ];
   }
   ''
-    shellcheck ${../pkgs/seat-run/run.sh}
+    shellcheck ${../pkgs/seat-run/run.sh} ${../pkgs/seat-run/try.sh}
     cp ${../pkgs/seat-run}/*.py .
     python3 -m py_compile *.py
+    python3 test_prove.py
     ${lib.optionalString onLinux "HOME=$PWD USER=test python3 test_seat_run.py"}
     touch $out
   ''
