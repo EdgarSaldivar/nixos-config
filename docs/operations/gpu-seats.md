@@ -47,8 +47,15 @@ or another program with more than 1.5 GB on the card, stops the command and the 
 start, and the message names it. After that program ends, choose a model again.
 
 Each server listens on loopback and is offered to the tailnet on the same port, without a
-login: `http://erelas:8080/v1` for the 3090. A crash loop stops after five starts in ten
+login: `http://erelas:8080/v1` for erelas's 3090 and `http://edoras:8010/v1` for edoras's. A crash loop stops after five starts in ten
 minutes (`journalctl -u gpu-seat-erelas-3090`); choosing a model again clears it.
+
+Two cards differ:
+
+- **edoras's 3090** has `free` as its default, so it stays empty until a model is chosen.
+- **edoras's A4000** serves Pin Collector's sheet reader from its own unit, `docker-vllm`
+  ([`inference.nix`](../../hosts/nixos/edoras/inference.nix)). It has that one model, on port 8000, and
+  can only be freed and brought back. While it is free, Pin Collector cannot read sheets.
 
 To add a model, add an entry under its card in `lib/seat-models.nix`. The engine it names is
 a file in `lib/engines`, which lists the fields that engine needs. Measure it on that card

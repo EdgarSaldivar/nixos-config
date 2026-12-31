@@ -51,12 +51,14 @@ let
   seats = lib.filter (s: s.host == config.networking.hostName && models ? ${s.id}) (
     (import ../../../lib/gpu-seats.nix).seats
   );
-  servers = lib.filter (s: models.${s.id}.models != { }) seats;
+  # The cards this module runs a server on; an external one has its own unit.
+  servers = lib.filter (s: models.${s.id}.models != { } && !(cfg.external ? ${s.id})) seats;
   trainers = lib.filter (s: models.${s.id}.train) seats;
   engines = {
     ninfer = import ../../../lib/engines/ninfer.nix;
     qengine = import ../../../lib/engines/qengine.nix;
     seppia = import ../../../lib/engines/seppia.nix;
+    vllm = import ../../../lib/engines/vllm.nix;
   };
   stateDir = "/var/lib/gpu-seats";
   runsDir = "${config.users.users.${cfg.trainUser}.home}/training";
@@ -99,6 +101,7 @@ let
     in
     ''
       choice=$(cat ${stateDir}/${s.id} 2>/dev/null || true)
+      # `free` never gets here: the unit's ExecCondition skips that start.
       fell=0
       case "''${choice:=${mine.default}}" in
         ${lib.concatStringsSep " | " (lib.attrNames mine.models)}) ;;
@@ -163,9 +166,15 @@ let
         tunit=gpu-train-$1
         tdir=$STATE/$1.train
       }
-      chosen() { local c; c=$(cat "$STATE/$seat" 2>/dev/null || true); echo "''${c:-$default}"; }
+      # A saved name that left the list counts as no choice, as in the launcher.
+      chosen() {
+        local c
+        c=$(cat "$STATE/$seat" 2>/dev/null || true)
+        case " $models free " in *" ''${c:-?} "*) echo "$c" ;; *) echo "$default" ;; esac
+      }
       save() { mkdir -p "$STATE"; echo "$1" > "$STATE/$seat"; }
-      serving() { sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; }
+      # An external unit with a model list has just the one, and records nothing.
+      serving() { if [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
 
       # The queue is one file per run, named <number>-<name>, holding its folder.
       runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
@@ -247,6 +256,7 @@ let
       verb=''${2:-}
       want=''${3:-}
       [ "$verb" != restore ] || { verb=serve; want=$default; }
+      [ "$verb/$want" != serve/free ] || verb=free
       case "$verb" in
         serve | free)
           [ -n "$models" ] || { echo "$seat has no models to switch here" >&2; exit 2; } ;;
@@ -457,7 +467,11 @@ in
     };
     external = lib.mkOption {
       default = { };
-      description = "Cards whose model server is another module's, for the training queue.";
+      description = ''
+        Cards whose model server is another module's unit. The training queue stops and starts it,
+        and `free` and `restore` do too when lib/seat-models.nix lists its model. That unit then
+        needs `<command> <card> may-start` as an ExecCondition, to stay empty after a reboot.
+      '';
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
@@ -481,6 +495,12 @@ in
       defaultText = lib.literalMD "the `seatctl` command for this host";
       description = "seatctl, for the units of other modules.";
     };
+    command = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "/run/current-system/sw/bin/seatctl";
+      description = "seatctl for a model server's ExecCondition: a path that stays the same when seatctl changes.";
+    };
     after = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -493,6 +513,12 @@ in
       {
         assertion = seats != [ ];
         message = "fleet.gpuServe: ${config.networking.hostName} has no card in lib/seat-models.nix";
+      }
+      {
+        assertion = lib.all (s: lib.length (lib.attrNames models.${s.id}.models) <= 1) (
+          lib.filter (s: cfg.external ? ${s.id}) seats
+        );
+        message = "fleet.gpuServe: a card with another module's unit can only list that unit's one model";
       }
     ];
 
@@ -527,7 +553,9 @@ in
             startLimitBurst = 5;
             startLimitIntervalSec = 600;
             serviceConfig = {
-              ExecCondition = "${seatctl}/bin/seatctl ${s.id} may-start";
+              # By its installed path, so that a change to seatctl alone does not
+              # restart, and so unload, every model at the next deploy.
+              ExecCondition = "${cfg.command} ${s.id} may-start";
               Restart = "on-failure";
               RestartSec = "30s";
               TimeoutStartSec = 0;
@@ -605,7 +633,7 @@ in
       map (
         s:
         lib.nameValuePair s.id (
-          lib.optionalAttrs (models.${s.id}.models != { }) {
+          lib.optionalAttrs (lib.elem s servers) {
             inferenceUnit = "${unitOf s}.service";
             healthUrl = "http://127.0.0.1:${toString models.${s.id}.port}/v1/models";
             servingFile = "/run/${unitOf s}/serving";

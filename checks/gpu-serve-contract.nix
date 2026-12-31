@@ -13,7 +13,26 @@ let
   seats = (import ../lib/gpu-seats.nix).seats;
   allModels = import ../lib/seat-models.nix;
   # A card can be for training only; the rest of the serving rules skip it.
-  models = lib.filterAttrs (_: s: s.models != { }) allModels;
+  # So is a card whose one model is another module's unit: it names no engine.
+  external = lib.filterAttrs (
+    _: s: s.models != { } && lib.any (m: !(m ? engine)) (lib.attrValues s.models)
+  ) allModels;
+  models = lib.filterAttrs (id: s: s.models != { } && !(external ? ${id})) allModels;
+  # Its unit must be named, ask before it starts, and by a path that does not
+  # change with seatctl: Pin Collector's model would restart at every deploy.
+  badExternal = lib.filter (
+    id:
+    let
+      cfg = nixosConfigurations.${hostOf id}.config;
+      unit = cfg.fleet.gpuServe.external.${id}.unit or "";
+    in
+    unit == ""
+    || lib.attrNames external.${id}.models != [ external.${id}.default ]
+    ||
+      cfg.systemd.services.${unit}.serviceConfig.ExecCondition or ""
+      != "/run/current-system/sw/bin/seatctl ${id} may-start"
+    || cfg.fleet.gpuSeats.seats.${id}.inferenceUnit != "${unit}.service"
+  ) (lib.attrNames external);
   engineFile = m: ../lib/engines + "/${m.engine}.nix";
   each = lib.concatLists (
     lib.mapAttrsToList (
@@ -26,9 +45,9 @@ let
   bad = f: map (e: "${e.id}/${e.name}") (lib.filter f each);
 
   unknownCards = lib.filter (id: !lib.any (s: s.id == id) seats) (lib.attrNames allModels);
-  badDefaults = lib.filter (id: !(models.${id}.models ? ${models.${id}.default})) (
-    lib.attrNames models
-  );
+  badDefaults = lib.filter (
+    id: models.${id}.default != "free" && !(models.${id}.models ? ${models.${id}.default})
+  ) (lib.attrNames models);
   badNames = bad (e: builtins.match "[a-z0-9][a-z0-9.-]{0,39}" e.name == null || e.name == "free");
   noEngine = bad (e: !builtins.pathExists (engineFile e.m));
   incomplete = bad (
@@ -41,7 +60,9 @@ let
   portClash = lib.any (
     host:
     let
-      ports = lib.mapAttrsToList (_: s: s.port) (lib.filterAttrs (id: _: hostOf id == host) models);
+      ports = lib.mapAttrsToList (_: s: s.port) (
+        lib.filterAttrs (id: _: hostOf id == host) (models // external)
+      );
     in
     lib.length (lib.unique ports) != lib.length ports
   ) (lib.unique (map hostOf (lib.attrNames models)));
@@ -70,6 +91,7 @@ let
 
   erelas = nixosConfigurations.erelas.config;
   nardol = nixosConfigurations.nardol.config;
+  edoras = nixosConfigurations.edoras.config;
   id = "erelas-3090";
   mine = models.${id};
   other = lib.head (lib.remove mine.default (lib.attrNames mine.models));
@@ -100,6 +122,8 @@ else if incomplete != [ ] then
   throw "gpu-serve: ${toString incomplete} misses a field its engine requires"
 else if unpinned != [ ] then
   throw "gpu-serve: ${toString unpinned} must pin its image by digest or image ID"
+else if badExternal != [ ] then
+  throw "gpu-serve: the unit behind ${toString badExternal} is not the one its card names, or does not ask before it starts"
 else if portClash then
   throw "gpu-serve: two cards of one host share a port"
 else if badQueues != [ ] then
@@ -128,6 +152,8 @@ else
       nardolScript = text nardol.fleet.gpuServe.package.text;
       nardolSmi = text "${nardol.hardware.nvidia.package.bin}/bin/nvidia-smi";
       nardolLocks = (lib.findFirst (s: s.id == "nardol-4090") null seats).locks;
+      edorasScript = text edoras.fleet.gpuServe.package.text;
+      edorasSmi = text "${edoras.hardware.nvidia.package.bin}/bin/nvidia-smi";
       default = mine.default;
       defaultImage = mine.models.${mine.default}.image;
       otherImage = mine.models.${other}.image;
@@ -135,6 +161,7 @@ else
         "script"
         "launcher"
         "nardolScript"
+        "edorasScript"
       ];
     }
     ''
@@ -147,10 +174,10 @@ else
           -e "s|$smi|$t/bin/nvidia-smi|g" -e "s|$lock|$t/locks/gpu.lock|g" "$1"
       }
       # The host builds lint it, and this check does not build it for the host.
-      shellcheck "$scriptPath" "$nardolScriptPath" || fail "seatctl would not build"
+      shellcheck "$scriptPath" "$nardolScriptPath" "$edorasScriptPath" || fail "seatctl would not build"
       local_paths "$scriptPath" > seatctl; local_paths "$launcherPath" > launcher
       ! grep -qF -e /var/lib/gpu-seats -e "$lock" -e "$smi" seatctl launcher || fail "a host path survived"
-      case "$condition" in */seatctl\ $id\ may-start) ;; *) fail "the unit starts without asking whether the card is taken" ;; esac
+      case "$condition" in /run/current-system/sw/bin/seatctl\ $id\ may-start) ;; *) fail "the unit starts without asking whether the card is taken, or reloads its model whenever seatctl changes" ;; esac
 
       fake() { printf '#!${pkgs.runtimeShell}\n%s\n' "$2" > "bin/$1"; chmod +x "bin/$1"; }
       fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1" in show) cat '"$t"'/unit ;; restart) echo active > '"$t"'/unit; bash '"$t"'/launcher ;; stop) echo inactive > '"$t"'/unit ;; esac'
@@ -285,6 +312,23 @@ else
       : > calls; fake gate 'exit 1'; nctl $n after-train; ! grep -q '^start' calls || fail "asked for the model back during a game"
       fake gate 'exit 0'; nctl $n after-train; grep -q '^start --no-block docker-ikllama$' calls || fail "nardol's model does not come back"
       ! nctl $n free || fail "nardol's models are not switched here"
+
+      # edoras: a card that starts empty, and one whose model is another module's unit.
+      sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$unit|$t/run/\$unit|g" \
+        -e "s|/run/\$tunit|$t/run/\$tunit|g" -e "s|$edorasSmi|$t/bin/nvidia-smi|g" \
+        -e "s|/home/[^ )]*\.lock|$t/locks/none|g" "$edorasScriptPath" > edorasctl
+      ectl() { bash ./edorasctl "$@" > out 2>&1; }
+      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1" in show) cat '"$t"'/unit ;; restart) echo active > '"$t"'/unit ;; stop) echo inactive > '"$t"'/unit ;; esac'
+      begin inactive; ! ectl edoras-3090 may-start || fail "a card that starts empty loaded a model"
+      echo gone > state/edoras-3090; ! ectl edoras-3090 may-start || fail "a model that left the list was loaded"
+      echo qwen3.5-9b > state/edoras-3090; ectl edoras-3090 may-start || fail "the chosen model would not start"
+      ectl edoras-3090 restore && grep -qx free state/edoras-3090 || fail "restore must empty a card whose default is free"
+      begin active; ectl edoras-a4000 may-start || fail "Pin Collector's model would not start"
+      ectl edoras-a4000 restore; ! grep -q '^restart' calls || fail "restarted Pin Collector's model while it was serving"
+      ectl edoras-a4000 free && grep -q '^stop docker-vllm$' calls || fail "could not free the A4000"
+      ! ectl edoras-a4000 may-start || fail "the freed A4000 would load its model at boot"
+      ectl edoras-a4000 restore && grep -q '^restart docker-vllm$' calls && ectl edoras-a4000 may-start || fail "could not bring Pin Collector's model back"
+      ! ectl edoras-a4000 train first || fail "the A4000 took a training run"
 
       # A server that dies must be reported, not waited for.
       fake sleep 'exit 0'

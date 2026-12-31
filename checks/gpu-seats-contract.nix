@@ -39,6 +39,9 @@ let
           exit 0
         fi
         echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","name":"x | bash=/bin/evil","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288,"temp_c":59}]}' ;;
+      http://edoras:${toString data.port}/seats)
+        [ -n "''${EDORAS:-}" ] || exit 28
+        echo '{"host":"edoras","seats":[{"id":"edoras-a4000","card":"A4000","mode":"serving","profile":"qwen3.5-9b-fp8-batch"},{"id":"edoras-3090","card":"3090","mode":"free"}]}' ;;
       *) exit 28 ;;
     esac
   '';
@@ -101,6 +104,14 @@ else
       grep -q '^----boards_R3 | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=train param3=boards_R3 terminal=false' rows || fail "a run is not offered"
       grep -q '^----notes-v1 (failed last time) | ' rows || fail "a failed run is not marked"
       [ "$(grep -c 'param2=train' rows)" = 2 ] || fail "offered a run with a hostile name"
+
+      # edoras: both cards can be switched, and the A4000 says who needs it.
+      EDORAS=up amon-din-seats > rows
+      grep -q '^--Qwen3.5-9B FP8 (many short requests) ✓ | .*param1=edoras-a4000 param2=serve ' rows || fail "the A4000's model is not ticked"
+      grep -q '^--Free this card | .*param1=edoras-a4000 param2=free ' rows || fail "no way to free the A4000"
+      grep -q '^--Pin Collector reads sheets with this model | ' rows || fail "the A4000 does not say who needs it"
+      grep -q '^--Qwen3.5-9B | .*param1=edoras-3090 param2=serve param3=qwen3.5-9b ' rows || fail "the 3090's model is not offered"
+      ! grep -q 'param1=edoras-3090 param2=free' rows || fail "offered to free an empty card"
       test -x "$seatd/bin/gpu-seatd"
       touch $out
     ''

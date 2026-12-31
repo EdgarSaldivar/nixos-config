@@ -1516,7 +1516,7 @@ in
         # The second is the training queue's claim.
         ExecCondition = [
           "${pkgs.bash}/bin/bash ${./inference-gaming-gate.sh} ${pkgs.systemd}/bin/systemctl"
-          "${config.fleet.gpuServe.package}/bin/seatctl nardol-4090 may-load"
+          "${config.fleet.gpuServe.command} nardol-4090 may-load"
         ];
         Restart = "on-failure";
         RestartSec = "30s";

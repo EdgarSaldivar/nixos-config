@@ -12,6 +12,12 @@
 # A card may have only that, and serve nothing. `trainWatts` lowers its power
 # limit while a run has the card.
 #
+# `default = "free"` is a card that stays empty until something is chosen for it.
+# `note` is a line the menu shows under the card's models.
+#
+# A card whose one model is another module's unit (`fleet.gpuServe.external`)
+# lists just that model's label and summary, to be stopped and brought back.
+#
 # Fields of a model: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
 # and what that engine's file lists as required. Paths are relative to the
 # host's fleet.gpuServe.modelRoot.
@@ -19,7 +25,68 @@
   # Pin Collector has first call on this card (owner, 2026-11-29).
   edoras-3090 = {
     train = true;
-    models = { };
+    port = 8010;
+    default = "free";
+    models = {
+      # The A4000's model, already on the host's disk. Measured on this card at
+      # 250 W, 2026-12-31: room for 234,168 tokens over all requests; a 126,437
+      # token prompt recalled facts from its start, middle and end in 60 s; 32
+      # requests at once filled the cache to 98.7% with none refused. Peak 22.6 GB,
+      # and three minutes to load. The model itself goes to 262k, which does not
+      # fit here.
+      "qwen3.5-9b" = {
+        label = "Qwen3.5-9B";
+        summary = "vLLM. Images, up to 128k context, up to 32 at once.";
+        engine = "vllm";
+        # The digest nardol and the A4000 run.
+        image = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40";
+        model = "Qwen/Qwen3.5-9B";
+        modelId = "qwen3.5-9b";
+        maxModelLen = 131072;
+        # Ampere has no FP8 hardware: see hosts/nixos/edoras/inference.nix.
+        env = [ "VLLM_DISABLED_KERNELS=CutlassFP8ScaledMMLinearKernel" ];
+        extraArgs = [
+          "--quantization"
+          "fp8"
+          "--kv-cache-dtype"
+          "auto"
+          "--gpu-memory-utilization"
+          "0.90"
+          "--max-num-seqs"
+          "32"
+          "--max-num-batched-tokens"
+          "8192"
+          "--enable-prefix-caching"
+          "--reasoning-parser"
+          "qwen3"
+          "--enable-auto-tool-choice"
+          "--tool-call-parser"
+          "qwen3_xml"
+          "--default-chat-template-kwargs"
+          ''{"enable_thinking": false}''
+          "--limit-mm-per-prompt"
+          ''{"image":16,"video":0}''
+          "--mm-processor-kwargs"
+          ''{"max_pixels":1048576}''
+          "--speculative-config"
+          ''{"method":"qwen3_next_mtp","num_speculative_tokens":2}''
+          "--override-generation-config"
+          ''{"temperature":0.7,"top_p":0.8,"top_k":20,"min_p":0.0}''
+        ];
+      };
+    };
+  };
+
+  # Pin Collector's sheet reader. The unit and its settings are
+  # hosts/nixos/edoras/inference.nix, and this file changes neither.
+  edoras-a4000 = {
+    port = 8000;
+    default = "qwen3.5-9b-fp8-batch";
+    note = "Pin Collector reads sheets with this model";
+    models."qwen3.5-9b-fp8-batch" = {
+      label = "Qwen3.5-9B FP8 (many short requests)";
+      summary = "Pin Collector's sheet reader: images up to 4 MP, four at once.";
+    };
   };
 
   # Dungeon Scriber has first call on this one. Its models are

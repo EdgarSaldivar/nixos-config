@@ -55,9 +55,10 @@
   # Both cards' state for the Amon Dîn menu (lib/gpu-seats.nix), read-only.
   fleet.gpuSeats.enable = true;
 
-  # The 3090's training queue (lib/seat-models.nix). It serves nothing yet.
+  # Both cards' models and the 3090's training queue (lib/seat-models.nix).
   fleet.gpuServe = {
     enable = true;
+    modelRoot = "/srv/inference";
     after = [ "rtx3090-power-cap.service" ];
   };
 
