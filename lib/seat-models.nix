@@ -8,11 +8,21 @@
 # measured on one card says nothing about another. A card with no entry here is
 # shown in the menu and serves nothing.
 #
-# Fields: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
+# `train = true` lets training runs queue for the card (`seatctl <card> train`).
+# A card may have only that, and serve nothing.
+#
+# Fields of a model: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
 # and what that engine's file lists as required. Paths are relative to the
 # host's fleet.gpuServe.modelRoot.
 {
+  # Pin Collector has first call on this card (owner, 2026-11-29).
+  edoras-3090 = {
+    train = true;
+    models = { };
+  };
+
   erelas-3090 = {
+    train = true;
     port = 8080;
     default = "qwen4-35b-a3b-vision";
     models = {

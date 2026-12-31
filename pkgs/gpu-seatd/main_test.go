@@ -24,6 +24,7 @@ type fake struct {
 	healthy    bool
 	files      map[string]string
 	locks      map[string]string
+	dirs       map[string][]string
 }
 
 func (f fake) host() host {
@@ -50,6 +51,7 @@ func (f fake) host() host {
 			}
 			return nil, os.ErrNotExist
 		},
+		list: func(d string) []string { return f.dirs[d] },
 		lockID: func(p string) (string, error) {
 			if s, ok := f.locks[p]; ok {
 				return s, nil
@@ -67,7 +69,7 @@ func idle() fake {
 }
 
 var testConfig = config{Host: "h", DockerRoot: "/d", Seats: []seatConfig{
-	{ID: "a", Card: "A", UUID: cardA, Locks: []string{"/a.lock"}, InferenceUnit: "model.service", HealthURL: "http://x", ServingFile: "/serving", GamingUnit: "game.target"},
+	{ID: "a", Card: "A", UUID: cardA, Locks: []string{"/a.lock"}, InferenceUnit: "model.service", HealthURL: "http://x", ServingFile: "/serving", GamingUnit: "game.target", TrainFile: "/train", TrainDir: "/q"},
 	{ID: "b", Card: "B", UUID: cardB},
 }}
 
@@ -131,6 +133,36 @@ func TestHeldLockNamesTheJobInItsContainer(t *testing.T) {
 	}
 	if out, _ := json.Marshal(s); strings.Contains(string(out), "hunter2") {
 		t.Fatalf("leaked an argument: %s", out)
+	}
+}
+
+func TestTheTrainingQueue(t *testing.T) {
+	f := idle()
+	f.locks["/a.lock"] = "fe:00:1"
+	f.files["/proc/locks"] = "1: FLOCK  ADVISORY  WRITE 9 fe:00:1 0 EOF\n"
+	f.files["/proc/9/cmdline"] = "bash\x00/x/other-job.sh\x00"
+	f.dirs = map[string][]string{"/q/queue": {"17-recaps-v2", "18-boards"}}
+
+	// While the queue waits for someone else's job, that job has the card.
+	f.files["/train"] = "name=recaps-v2\nstate=waiting\npercent=\nleft_s=\n"
+	if s := first(f); s.Mode != "job" || s.Name != "other-job.sh" || s.Managed || s.Waiting != 2 {
+		t.Fatalf("waiting: %+v", s)
+	}
+	f.files["/train"] = "name=recaps-v2\nstate=training\npercent=62\nleft_s=900\n"
+	if s := first(f); s.Mode != "training" || s.Name != "recaps-v2" || !s.Managed || s.Waiting != 1 || *s.Percent != 62 || *s.LeftS != 900 {
+		t.Fatalf("training: %+v", s)
+	}
+	f.files["/train"] = "name=recaps-v2\nstate=training\npercent=\nleft_s=\n"
+	if s := first(f); s.Percent != nil || s.LeftS != nil {
+		t.Fatalf("no progress yet: %+v", s)
+	}
+	// Paused: the card is back with its model, and the run is still named.
+	delete(f.files, "/train")
+	delete(f.files, "/proc/locks")
+	f.files["/q/paused"] = ""
+	f.units["model.service"], f.healthy = "active", true
+	if s := first(f); s.Mode != "serving" || s.Paused != "recaps-v2" || s.Waiting != 0 {
+		t.Fatalf("paused: %+v", s)
 	}
 }
 

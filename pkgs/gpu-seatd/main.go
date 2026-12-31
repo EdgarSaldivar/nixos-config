@@ -45,6 +45,8 @@ type seatConfig struct {
 	Profile       string `json:"profile"`     // fixed profile
 	ServingFile   string `json:"servingFile"` // or where the launcher records it
 	GamingUnit    string `json:"gamingUnit"`
+	TrainFile     string `json:"trainFile"` // the run that has the card, while one does
+	TrainDir      string `json:"trainDir"`  // the queue: queue/<number>-<name>, and paused
 }
 
 type config struct {
@@ -60,6 +62,11 @@ type seatStatus struct {
 	Mode     string   `json:"mode"`
 	Name     string   `json:"name,omitempty"`    // job or container
 	Profile  string   `json:"profile,omitempty"` // served profile
+	Percent  *float64 `json:"percent,omitempty"` // of the training run
+	LeftS    *float64 `json:"left_s,omitempty"`
+	Managed  bool     `json:"managed,omitempty"` // the training queue's own run, so it can be paused
+	Waiting  int      `json:"waiting,omitempty"` // runs behind the current one
+	Paused   string   `json:"paused,omitempty"`  // the run a pause holds
 	UsedMiB  *float64 `json:"used_mib,omitempty"`
 	TotalMiB *float64 `json:"total_mib,omitempty"`
 	TempC    *float64 `json:"temp_c,omitempty"`
@@ -83,6 +90,7 @@ type host struct {
 	healthy   func(url string) bool
 	readFile  func(path string) ([]byte, error)
 	lockID    func(path string) (string, error) // "maj:min:inode" as /proc/locks prints it
+	list      func(dir string) []string         // file names, sorted
 }
 
 func number(s string) *float64 {
@@ -206,6 +214,39 @@ func servedProfile(h host, s seatConfig) string {
 	return s.Profile
 }
 
+// queue reports the runs of a card's training queue, first to last, and whether
+// a pause holds them.
+func queue(h host, s seatConfig) (names []string, paused bool) {
+	if s.TrainDir == "" {
+		return nil, false
+	}
+	for _, f := range h.list(filepath.Join(s.TrainDir, "queue")) {
+		if _, name, ok := strings.Cut(f, "-"); ok {
+			names = append(names, safeName.ReplaceAllString(name, ""))
+		}
+	}
+	_, err := h.readFile(filepath.Join(s.TrainDir, "paused"))
+	return names, err == nil && len(names) > 0
+}
+
+// currentRun reads what the training queue says it is doing, as key=value lines.
+func currentRun(h host, s seatConfig) map[string]string {
+	if s.TrainFile == "" {
+		return nil
+	}
+	payload, err := h.readFile(s.TrainFile)
+	if err != nil {
+		return nil
+	}
+	run := map[string]string{}
+	for _, line := range strings.Split(string(payload), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			run[k] = v
+		}
+	}
+	return run
+}
+
 func running(state string) bool {
 	return state == "active" || state == "activating" || state == "reloading"
 }
@@ -227,6 +268,22 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 			st.Mode = "gaming"
 			return st
 		}
+	}
+
+	names, paused := queue(h, s)
+	if paused {
+		st.Paused = names[0]
+	}
+	// Our own queue says more about its run than the lock and the process do.
+	// While it waits for someone else's job, that job is what has the card.
+	if run := currentRun(h, s); run != nil && run["state"] != "waiting" {
+		st.Mode, st.Name = "training", safeName.ReplaceAllString(run["name"], "")
+		st.Percent, st.LeftS = number(run["percent"]), number(run["left_s"])
+		st.Managed, st.Waiting = true, max(len(names)-1, 0)
+		return st
+	}
+	if !paused {
+		st.Waiting = len(names)
 	}
 
 	// A held lock means a job owns the card, even between its steps when no
@@ -353,6 +410,14 @@ func realHost(smi string) host {
 			return resp.StatusCode == http.StatusOK
 		},
 		readFile: os.ReadFile,
+		list: func(dir string) []string {
+			entries, _ := os.ReadDir(dir) // sorted by name, which starts with the time
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			return names
+		},
 		lockID: func(path string) (string, error) {
 			var st syscall.Stat_t
 			if err := syscall.Stat(path, &st); err != nil {

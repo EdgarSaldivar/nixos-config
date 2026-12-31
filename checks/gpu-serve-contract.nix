@@ -11,7 +11,9 @@
 # most, never taking a card from something else, is behaviour and not text.
 let
   seats = (import ../lib/gpu-seats.nix).seats;
-  models = import ../lib/seat-models.nix;
+  allModels = import ../lib/seat-models.nix;
+  # A card can be for training only; the rest of the serving rules skip it.
+  models = lib.filterAttrs (_: s: s.models != { }) allModels;
   engineFile = m: ../lib/engines + "/${m.engine}.nix";
   each = lib.concatLists (
     lib.mapAttrsToList (
@@ -23,7 +25,7 @@ let
   );
   bad = f: map (e: "${e.id}/${e.name}") (lib.filter f each);
 
-  unknownCards = lib.filter (id: !lib.any (s: s.id == id) seats) (lib.attrNames models);
+  unknownCards = lib.filter (id: !lib.any (s: s.id == id) seats) (lib.attrNames allModels);
   badDefaults = lib.filter (id: !(models.${id}.models ? ${models.${id}.default})) (
     lib.attrNames models
   );
@@ -71,6 +73,18 @@ let
   mine = models.${id};
   other = lib.head (lib.remove mine.default (lib.attrNames mine.models));
   text = builtins.unsafeDiscardStringContext;
+  # Every card that trains has a queue, asks before it starts, lets a run save
+  # when it is told to stop, and is left alone by a deploy.
+  badQueues = lib.filter (
+    id:
+    let
+      u = nixosConfigurations.${hostOf id}.config.systemd.services."gpu-train-${id}" or null;
+    in
+    u == null
+    || !lib.hasSuffix "/seatctl ${id} may-train" u.serviceConfig.ExecCondition
+    || u.serviceConfig.KillMode != "mixed"
+    || u.restartIfChanged
+  ) (lib.attrNames (lib.filterAttrs (_: s: s.train or false) allModels));
   seatctl = lib.findFirst (p: lib.getName p == "seatctl") null erelas.environment.systemPackages;
 in
 if unknownCards != [ ] then
@@ -87,6 +101,8 @@ else if unpinned != [ ] then
   throw "gpu-serve: ${toString unpinned} must pin its image by digest or image ID"
 else if portClash then
   throw "gpu-serve: two cards of one host share a port"
+else if badQueues != [ ] then
+  throw "gpu-serve: the training queue of ${toString badQueues} is missing or could cut a run off unsaved"
 else if exposed != [ ] then
   throw "gpu-serve: a server on ${toString exposed} must use its own card by UUID and publish on loopback only"
 else
@@ -98,6 +114,7 @@ else
         gawk
         gnugrep
         gnused
+        shellcheck
       ];
       script = text seatctl.text;
       launcher = text erelas.systemd.services."gpu-seat-${id}".script;
@@ -120,8 +137,11 @@ else
       # Without its PATH line too: it names the host's own Linux programs.
       local_paths() {
         sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$unit|$t/run/\$unit|g" \
+          -e "s|/run/\$tunit|$t/run/\$tunit|g" \
           -e "s|$smi|$t/bin/nvidia-smi|g" -e "s|$lock|$t/locks/gpu.lock|g" "$1"
       }
+      # The host builds lint it, and this check does not build it for the host.
+      shellcheck "$scriptPath" || fail "seatctl would not build"
       local_paths "$scriptPath" > seatctl; local_paths "$launcherPath" > launcher
       ! grep -qF -e /var/lib/gpu-seats -e "$lock" -e "$smi" seatctl launcher || fail "a host path survived"
       case "$condition" in */seatctl\ $id\ may-start) ;; *) fail "the unit starts without asking whether the card is taken" ;; esac
@@ -133,7 +153,7 @@ else
       fake sleep 'exit 0'
       fake nvidia-smi 'cat '"$t"'/apps'
       export PATH="$t/bin:$PATH" RUNTIME_DIRECTORY="$t/run/gpu-seat-$id"
-      begin() { echo "$1" > unit; : > apps; : > calls; rm -f state/* run/gpu-seat-$id/serving; }
+      begin() { echo "$1" > unit; : > apps; : > calls; rm -rf state/* run/gpu-seat-$id/serving; }
       ctl() { bash ./seatctl "$@" > out 2>&1; }
       untouched() { ! grep -qE '^(restart|stop|docker)' calls || fail "$1: it touched the unit"; [ ! -e "state/$id" ] || fail "$1: it saved a choice"; }
 
@@ -171,7 +191,63 @@ else
       ! ctl $id may-start 9>&- || fail "the unit would start under a job"
       exec 9>&-; ctl $id may-start || fail "a released lock still blocks"
 
+      # The training queue. Runs are folders with a run.sh; these ones are fakes.
+      real=${pkgs.coreutils}/bin
+      fake sleep "exec $real/sleep 0.05"
+      fake setpriv 'while [ "$1" != env ]; do shift; done; exec "$@"'
+      q=$t/state/$id.train; now=$t/run/gpu-train-$id/current; mkdir -p "$t/run/gpu-train-$id"
+      run() { mkdir -p "runs/$1"; printf '#!${pkgs.runtimeShell}\n%s\n' "$2" > "runs/$1/run.sh"; chmod +x "runs/$1/run.sh"; }
+      until_true() { local i; for i in $(seq 200); do "$@" && return; $real/sleep 0.05; done; fail "timed out: $*"; }
+      queue_up() { bash ./seatctl $id run-queue > queue.log 2>&1 & qpid=$!; }
+      locked() { ! flock -n "$t/locks/gpu.lock" true; }
+
+      begin active; mkdir -p runs/empty
+      ! ctl $id train "$t/runs/empty" || fail "queued a folder without run.sh"
+      run first 'echo "$PWD $SEAT_GPU $CUDA_VISIBLE_DEVICES $SEAT_LOCK_HELD" > ran; echo secret >> ran; '"$real"'/sleep 4 & exit 0'
+      run second 'echo ran >> ran; exit 3'; run third 'echo ran > ran'
+      ! ctl $id train "$t/runs/first" 'a b' || fail "accepted a bad name"
+      [ ! -e "$q" ] || fail "a refused run was queued"
+      ctl $id train "$t/runs/first" || fail "could not queue"
+      grep -q "^start gpu-train-$id" calls || fail "did not start the queue"
+      ! ctl $id train "$t/runs/first" || fail "queued the same run twice"
+      ctl $id train "$t/runs/second" two && ctl $id train "$t/runs/third" || fail "could not queue more"
+      ctl $id may-train || fail "a queued run would not start"
+      ! ctl $id may-start || fail "a model would load on a card that is training"
+      : > calls; ! ctl $id serve $other || fail "took the card from training"; untouched "training"
+      grep -q 'is training first' out || fail "did not say what is training"
+      ! ctl $id drop first || fail "dropped the run that has the card"
+
+      queue_up; wait $qpid || fail "the queue failed: $(cat queue.log)"
+      grep -q "^stop gpu-seat-$id" calls || fail "trained beside a loaded model"
+      grep -qx "$t/runs/first $uuid $uuid 1" runs/first/ran || fail "the run was not told its folder and card"
+      ls "$q/done" | grep -q -- '-first$' && ls "$q/done" | grep -q -- '-third$' || fail "finished runs are not in done"
+      ls "$q/failed" | grep -q -- '-two$' && [ "$(wc -l < runs/second/ran)" = 1 ] || fail "a failed run must run once and move aside"
+      # The first run left a program behind for a while. It must not keep the lock.
+      ! locked || fail "a run inherited the card's lock"
+      ! ctl $id may-train || fail "an empty queue would start"
+      ctl $id may-start || fail "the model cannot come back after training"
+
+      # Pause: the run is told, saves, stays first, and the model may load again.
+      begin active; run long 'trap "echo saved > saved; exit 85" TERM; [ ! -e saved ] || exit 0; echo "50 200" > progress; while :; do '"$real"'/sleep 0.05; done'
+      ctl $id train "$t/runs/long"; queue_up
+      until_true grep -qs '^percent=25$' "$now"; locked || fail "training without the card's lock"
+      ctl $id pause || fail "could not pause"; kill -TERM $qpid; wait $qpid || fail "a pause is not a failure"
+      grep -qx saved runs/long/saved && grep -q 'long saved' queue.log || fail "the run could not save"
+      ls "$q/queue" | grep -q -- '-long$' || fail "a paused run left the queue"
+      ! ctl $id may-train || fail "a paused queue would start"; ctl $id may-start || fail "a pause must give the card back"
+      ctl $id resume && ctl $id may-train || fail "could not resume"
+      queue_up; wait $qpid; ls "$q/done" | grep -q -- '-long$' || fail "the run did not carry on"
+
+      # Someone else's job has the card: wait, and leave the model alone.
+      begin active; run late 'echo ran > ran'; exec 9>>locks/gpu.lock; flock -n 9 || fail "setup"
+      ctl $id train "$t/runs/late" 9>&-; : > calls; queue_up 9>&-; until_true grep -qs '^state=waiting$' "$now"; $real/sleep 0.3
+      [ ! -e runs/late/ran ] && ! grep -q '^stop' calls || fail "did not wait for the job"
+      kill -TERM $qpid; wait $qpid || fail "could not stop a waiting queue"; exec 9>&-
+      ctl $id pause && ctl $id drop late || fail "could not drop a paused run"
+      [ ! -e "$q/paused" ] && [ -e runs/late/run.sh ] || fail "drop left a pause behind, or touched the folder"
+
       # A server that dies must be reported, not waited for.
+      fake sleep 'exit 0'
       begin inactive; fake systemctl 'case "$1" in show) echo failed ;; esac'
       ! ctl $id serve $other || fail "a dead server was called serving"
       grep -q 'did not start' out || fail "a dead server was not reported"

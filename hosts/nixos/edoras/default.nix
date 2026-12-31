@@ -35,6 +35,7 @@
     ./inference.nix
     ../../../modules/nixos/fleet/nvidia-headless.nix
     ../../../modules/nixos/fleet/gpu-seats.nix
+    ../../../modules/nixos/fleet/gpu-serve.nix
     ../../../modules/nixos/fleet/disk-health.nix
     ../../../users/edgar
   ];
@@ -53,6 +54,12 @@
 
   # Both cards' state for the Amon Dîn menu (lib/gpu-seats.nix), read-only.
   fleet.gpuSeats.enable = true;
+
+  # The 3090's training queue (lib/seat-models.nix). It serves nothing yet.
+  fleet.gpuServe = {
+    enable = true;
+    after = [ "rtx3090-power-cap.service" ];
+  };
 
   # SMART into the fleet's Scrutiny on minas-tirith over the tailnet, as nardol
   # does: the 660p is QLC and its wear should be visible from home.

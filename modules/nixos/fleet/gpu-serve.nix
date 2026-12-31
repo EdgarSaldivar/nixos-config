@@ -9,6 +9,19 @@
 #   sudo seatctl erelas-3090 free             stop, and stay empty after a reboot
 #   sudo seatctl erelas-3090 restore          back to the default model
 #
+# Training runs wait in one queue per card. A run is a folder with a `run.sh`;
+# which trainer it uses is its own business. The contract is in
+# docs/operations/gpu-training.md.
+#
+#   sudo seatctl erelas-3090 train <folder> [name]
+#   sudo seatctl erelas-3090 pause            save, stop, and serve again
+#   sudo seatctl erelas-3090 resume
+#   sudo seatctl erelas-3090 queue
+#   sudo seatctl erelas-3090 drop <name>      take a waiting or paused run out
+#
+# While a run is queued and not paused, the card's model server stays down. It
+# returns by itself when the queue is empty.
+#
 # ⛔ IT NEVER TAKES A CARD FROM ANYTHING ELSE. A held job lock, or a program that
 # is not ours with more than 1.5 GB on the card, stops both the command and the
 # unit's own start (at boot, after a deploy, after a crash). It says who, and
@@ -24,10 +37,20 @@
 }:
 let
   cfg = config.fleet.gpuServe;
-  models = import ../../../lib/seat-models.nix;
+  models = lib.mapAttrs (
+    _: s:
+    {
+      default = "";
+      port = 0;
+      train = false;
+    }
+    // s
+  ) (import ../../../lib/seat-models.nix);
   seats = lib.filter (s: s.host == config.networking.hostName && models ? ${s.id}) (
     (import ../../../lib/gpu-seats.nix).seats
   );
+  servers = lib.filter (s: models.${s.id}.models != { }) seats;
+  trainers = lib.filter (s: models.${s.id}.train) seats;
   engines = {
     ninfer = import ../../../lib/engines/ninfer.nix;
     qengine = import ../../../lib/engines/qengine.nix;
@@ -35,6 +58,7 @@ let
   };
   stateDir = "/var/lib/gpu-seats";
   unitOf = s: "gpu-seat-${s.id}";
+  trainUnitOf = s: "gpu-train-${s.id}";
   nvidiaSmi = "${config.hardware.nvidia.package.bin}/bin/nvidia-smi";
 
   # The full `docker run` for one model on one card. Published on loopback only;
@@ -101,6 +125,8 @@ let
     ];
     text = ''
       STATE=${stateDir}
+      TRAIN_USER=${lib.escapeShellArg cfg.trainUser}
+      TRAIN_HOME=${lib.escapeShellArg config.users.users.${cfg.trainUser}.home}
       SEATS="${lib.concatMapStringsSep " " (s: s.id) seats}"
       load() {
         locks=()
@@ -111,20 +137,30 @@ let
             port=${toString models.${s.id}.port}
             default=${models.${s.id}.default}
             models="${lib.concatStringsSep " " (lib.attrNames models.${s.id}.models)}"
+            trains=${if models.${s.id}.train then "1" else "0"}
             locks=(${lib.escapeShellArgs s.locks})
             ;;'') seats}
-          *) echo "no card '$1' here that can serve; this host has: $SEATS" >&2; exit 2 ;;
+          *) echo "no card '$1' here to control; this host has: $SEATS" >&2; exit 2 ;;
         esac
         seat=$1
         unit=gpu-seat-$1
+        tunit=gpu-train-$1
+        tdir=$STATE/$1.train
       }
       chosen() { local c; c=$(cat "$STATE/$seat" 2>/dev/null || true); echo "''${c:-$default}"; }
       save() { mkdir -p "$STATE"; echo "$1" > "$STATE/$seat"; }
       serving() { sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; }
 
+      # The queue is one file per run, named <number>-<name>, holding its folder.
+      runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
+      next_run() { runs | sort -n | head -n 1; }
+      run_name() { echo "''${1#*-}"; }
+      # The run that has or is about to get this card, or nothing.
+      training() { [ -e "$tdir/paused" ] || run_name "$(next_run)"; }
+
       # Who else has this card, or nothing. Our own server is not "else".
       other_user() {
-        local l pid
+        local l
         for l in "''${locks[@]}"; do
           # Shared and instant: it fails only while a job holds the lock. Never
           # on a missing file, which flock would create as root's.
@@ -134,6 +170,10 @@ let
           fi
         done
         [ "$(systemctl show -P ActiveState "$unit")" = active ] && return
+        foreign_program
+      }
+      foreign_program() {
+        local pid
         pid=$(${nvidiaSmi} --query-compute-apps=gpu_uuid,pid,used_memory --format=csv,noheader,nounits 2>/dev/null |
           awk -F', *' -v u="$uuid" '$1 == u && $3 + 0 >= 1536 { print $2; exit }') || true
         [ -z "$pid" ] || echo "another program is using it: $(cat "/proc/$pid/comm" 2>/dev/null || echo unknown) (pid $pid)"
@@ -154,11 +194,26 @@ let
         return 1
       }
 
+      show_queue() {
+        local r state=waiting
+        [ "$(systemctl show -P ActiveState "$tunit")" != active ] || state=training
+        [ ! -e "$tdir/paused" ] || state=paused
+        for r in $(runs | sort -n); do
+          echo "  $state: $(run_name "$r") ($(cat "$tdir/queue/$r"))"
+          state=waiting
+        done
+      }
+
       if [ $# = 0 ]; then
         for s in $SEATS; do
           load "$s"
-          echo "$seat: $(chosen) ($(systemctl show -P ActiveState "$unit"))"
-          for m in $models; do echo "  $m"; done
+          if [ -n "$models" ]; then
+            echo "$seat: $(chosen) ($(systemctl show -P ActiveState "$unit"))"
+            for m in $models; do echo "  $m"; done
+          else
+            echo "$seat: training only"
+          fi
+          show_queue
         done
         exit 0
       fi
@@ -168,11 +223,146 @@ let
       want=''${3:-}
       [ "$verb" != restore ] || { verb=serve; want=$default; }
       case "$verb" in
+        serve | free)
+          [ -n "$models" ] || { echo "$seat serves no models" >&2; exit 2; } ;;
+        train | pause | resume | drop | queue)
+          [ "$trains" = 1 ] || { echo "$seat does not take training runs" >&2; exit 2; } ;;
+      esac
+      case "$verb" in
+        train)
+          folder=$(realpath -e "''${want:-/nonexistent}" 2>/dev/null) || { echo "no such folder: '$want'" >&2; exit 2; }
+          [ -x "$folder/run.sh" ] || { echo "$folder has no executable run.sh" >&2; exit 2; }
+          name=''${4:-$(basename "$folder")}
+          [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]] || { echo "a run's name takes letters, digits, '.', '_' and '-', up to 48" >&2; exit 2; }
+          for r in $(runs); do
+            if [ "$(run_name "$r")" = "$name" ] || [ "$(cat "$tdir/queue/$r")" = "$folder" ]; then
+              echo "$seat: $name is already queued" >&2; exit 1
+            fi
+          done
+          mkdir -p "$tdir/queue"
+          echo "$folder" > "$tdir/.new"
+          mv "$tdir/.new" "$tdir/queue/$(date +%s%N)-$name"
+          if [ -e "$tdir/paused" ]; then
+            echo "$seat: $name is queued; training here is paused (resume to start)"
+          else
+            systemctl start "$tunit"
+            echo "$seat: $name is queued"
+            show_queue
+          fi
+          ;;
+        pause)
+          [ -n "$(next_run)" ] || { echo "$seat: nothing is training" >&2; exit 1; }
+          touch "$tdir/paused"
+          echo "$seat: saving $(run_name "$(next_run)")..."
+          # Waits for the run to save. The unit's last step brings the model back.
+          systemctl stop "$tunit"
+          echo "$seat: paused"
+          ;;
+        resume)
+          rm -f "$tdir/paused"
+          [ -n "$(next_run)" ] || { echo "$seat: nothing is waiting"; exit 0; }
+          systemctl reset-failed "$tunit" 2>/dev/null || true
+          systemctl start "$tunit"
+          echo "$seat: $(run_name "$(next_run)") carries on"
+          ;;
+        drop)
+          for r in $(runs); do
+            [ "$(run_name "$r")" = "$want" ] || continue
+            if [ "$r" = "$(next_run)" ] && [ ! -e "$tdir/paused" ]; then
+              echo "$seat: $want has the card; pause it first" >&2; exit 1
+            fi
+            rm "$tdir/queue/$r"
+            [ -n "$(next_run)" ] || rm -f "$tdir/paused"
+            echo "$seat: $want is out of the queue; its folder was not touched"
+            exit 0
+          done
+          echo "$seat: no run '$want' in the queue" >&2; exit 1
+          ;;
+        queue) show_queue ;;
+        may-train) [ -n "$(training)" ] ;;
+        after-train)
+          # The card goes back to its model, unless it is free or still queued for.
+          rm -f "/run/$tunit/current"
+          [ -z "$models" ] || systemctl start --no-block "$unit" || true
+          ;;
+        run-queue)
+          # The training unit's main process. It holds the card's locks for the
+          # whole queue, so nothing slips in between two runs.
+          stopping=0
+          child=
+          trap 'stopping=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || true' TERM
+          say() { printf 'name=%s\nstate=%s\npercent=%s\nleft_s=%s\n' "$1" "$2" "$3" "$4" > "/run/$tunit/.new" && mv "/run/$tunit/.new" "/run/$tunit/current"; }
+          pause_for() { sleep "$1" & wait $! || true; }
+          say "$(training)" waiting "" ""
+          held=()
+          for l in "''${locks[@]}"; do
+            [ -e "$l" ] || continue
+            exec {fd}< "$l"
+            until flock -n "$fd"; do
+              [ "$stopping" = 0 ] || exit 0
+              pause_for 5
+            done
+            held+=("$fd")
+          done
+          # Only now does the model leave: until here someone else had the card.
+          [ -z "$models" ] || systemctl stop "$unit"
+          while [ -n "$(foreign_program)" ]; do
+            [ "$stopping" = 0 ] || exit 0
+            pause_for 5
+          done
+          while [ "$stopping" = 0 ] && r=$(next_run) && [ -n "$r" ]; do
+            folder=$(cat "$tdir/queue/$r")
+            name=$(run_name "$r")
+            echo "training $name in $folder"
+            say "$name" training "" ""
+            # The locks are not inherited: a stray process of the run would hold them.
+            (
+              for fd in "''${held[@]}"; do exec {fd}<&-; done
+              cd "$folder"
+              exec setpriv --reuid="$TRAIN_USER" --regid="$(id -g "$TRAIN_USER")" --init-groups \
+                env -i HOME="$TRAIN_HOME" USER="$TRAIN_USER" LOGNAME="$TRAIN_USER" \
+                PATH=/run/wrappers/bin:/run/current-system/sw/bin \
+                CUDA_VISIBLE_DEVICES="$uuid" SEAT_GPU="$uuid" SEAT_LOCK_HELD=1 ./run.sh
+            ) &
+            child=$!
+            [ "$stopping" = 0 ] || kill -TERM "$child" 2>/dev/null || true
+            began=$(date +%s)
+            first=
+            while kill -0 "$child" 2>/dev/null; do
+              # `progress` holds "<step> <steps>". The time left is judged from
+              # the steps made since this start, so a resumed run is not off.
+              if read -r step all _ 2>/dev/null < "$folder/progress" && [[ "$step $all" =~ ^[0-9]{1,9}\ [1-9][0-9]{0,8}$ ]]; then
+                : "''${first:=$step}"
+                left=
+                [ "$step" -le "$first" ] || left=$(( ($(date +%s) - began) * (all - step) / (step - first) ))
+                say "$name" "$([ "$stopping" = 0 ] && echo training || echo saving)" $(( step * 100 / all )) "$left"
+              fi
+              pause_for 5
+            done
+            rc=0
+            wait "$child" || rc=$?
+            child=
+            if [ "$rc" = 0 ]; then
+              mkdir -p "$tdir/done"; mv "$tdir/queue/$r" "$tdir/done/$r"
+              echo "$name finished"
+            elif [ "$stopping" = 1 ]; then
+              # Not finished, so it stays first in the queue.
+              if [ "$rc" = 85 ]; then echo "$name saved"; else
+                echo "$name stopped with $rc, not 85: it may go back to an earlier save" >&2
+              fi
+            else
+              mkdir -p "$tdir/failed"; mv "$tdir/queue/$r" "$tdir/failed/$r"
+              echo "$name failed with $rc; the queue goes on" >&2
+            fi
+          done
+          ;;
         serve)
           case " $models " in
             *" $want "*) [ -n "$want" ] ;;
             *) echo "$seat cannot serve '$want'; it has: $models" >&2; exit 2 ;;
           esac
+          who=$(training)
+          if [ -n "$who" ]; then echo "$seat is training $who; pause it first. Nothing was changed." >&2; exit 1; fi
           who=$(other_user)
           if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
           if [ "$(systemctl show -P ActiveState "$unit")" = active ] && [ "$(serving profile)" = "$want" ]; then
@@ -190,15 +380,18 @@ let
           save free
           systemctl stop "$unit"
           systemctl reset-failed "$unit" 2>/dev/null || true
-          echo "$seat: free"
+          who=$(training)
+          if [ -n "$who" ]; then echo "$seat: no model will load here; $who keeps training (pause stops it)"; else echo "$seat: free"; fi
           ;;
         may-start)
           # The unit's ExecCondition: 1 skips the start without failing it.
           if [ "$(chosen)" = free ]; then echo "$seat is set to free"; exit 1; fi
+          who=$(training)
+          if [ -n "$who" ]; then echo "not starting $seat: $who has the card for training"; exit 1; fi
           who=$(other_user)
           if [ -n "$who" ]; then echo "not starting $seat: $who"; exit 1; fi
           ;;
-        *) echo "usage: seatctl [<card> serve <model> | free | restore]" >&2; exit 2 ;;
+        *) echo "usage: seatctl [<card> serve <model> | free | restore | train <folder> [name] | pause | resume | drop <name> | queue]" >&2; exit 2 ;;
       esac
     '';
   };
@@ -208,8 +401,14 @@ in
     enable = lib.mkEnableOption "switchable model serving on this host's GPUs";
     modelRoot = lib.mkOption {
       type = lib.types.str;
+      default = "/srv/models";
       example = "/srv/models";
       description = "The host folder every model path in lib/seat-models.nix is relative to.";
+    };
+    trainUser = lib.mkOption {
+      type = lib.types.str;
+      default = "edgar";
+      description = "Who training runs run as.";
     };
     after = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -267,9 +466,42 @@ in
               SuccessExitStatus = "143 137";
             };
           }
-        ) seats
+        ) servers
       )
-      // {
+      // lib.listToAttrs (
+        map (
+          s:
+          lib.nameValuePair (trainUnitOf s) {
+            description = "Training queue of the ${s.card}";
+            # At boot too: a run that was going carries on from its last save.
+            wantedBy = [ "multi-user.target" ];
+            wants = [ "network-online.target" ];
+            after = [
+              "docker.service"
+              "network-online.target"
+              "nvidia-persistenced.service"
+              "nvidia-container-toolkit-cdi-generator.service"
+            ]
+            ++ cfg.after;
+            # A deploy must not interrupt hours of work.
+            restartIfChanged = false;
+            startLimitBurst = 5;
+            startLimitIntervalSec = 600;
+            serviceConfig = {
+              ExecCondition = "${seatctl}/bin/seatctl ${s.id} may-train";
+              ExecStart = "${seatctl}/bin/seatctl ${s.id} run-queue";
+              ExecStopPost = "${seatctl}/bin/seatctl ${s.id} after-train";
+              # Only the queue is told to stop; it tells the run, which saves.
+              KillMode = "mixed";
+              TimeoutStopSec = "15min";
+              Restart = "on-failure";
+              RestartSec = "30s";
+              RuntimeDirectory = trainUnitOf s;
+            };
+          }
+        ) trainers
+      )
+      // lib.optionalAttrs (servers != [ ]) {
         # The same shape as edoras's vllm-tailnet-serve: plain HTTP inside
         # WireGuard, on the tailnet addresses only. The engines have no login.
         gpu-serve-tailnet = {
@@ -285,10 +517,10 @@ in
               port = toString models.${s.id}.port;
             in
             "tailscale serve --bg --tcp=${port} tcp://127.0.0.1:${port}"
-          ) seats;
+          ) servers;
           preStop = lib.concatMapStringsSep "\n" (
             s: "tailscale serve --tcp=${toString models.${s.id}.port} off || true"
-          ) seats;
+          ) servers;
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
@@ -301,11 +533,17 @@ in
     fleet.gpuSeats.seats = lib.listToAttrs (
       map (
         s:
-        lib.nameValuePair s.id {
-          inferenceUnit = "${unitOf s}.service";
-          healthUrl = "http://127.0.0.1:${toString models.${s.id}.port}/v1/models";
-          servingFile = "/run/${unitOf s}/serving";
-        }
+        lib.nameValuePair s.id (
+          lib.optionalAttrs (models.${s.id}.models != { }) {
+            inferenceUnit = "${unitOf s}.service";
+            healthUrl = "http://127.0.0.1:${toString models.${s.id}.port}/v1/models";
+            servingFile = "/run/${unitOf s}/serving";
+          }
+          // lib.optionalAttrs models.${s.id}.train {
+            trainFile = "/run/${trainUnitOf s}/current";
+            trainDir = "${stateDir}/${s.id}.train";
+          }
+        )
       ) seats
     );
   };
