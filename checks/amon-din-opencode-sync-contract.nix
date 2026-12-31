@@ -1,8 +1,4 @@
-{
-  lib,
-  pkgs,
-  ...
-}:
+{ lib, pkgs, ... }:
 
 # opencode's context limit for nardol follows whatever nardol serves
 # (amonDinOpencodeSync in pkgs/amon-din.nix). Each assertion guards a way to
@@ -18,7 +14,7 @@ let
     url="''${!#}"
     printf '%s\n' "$url" >> "$FAKE_LOG"
     case "$url" in
-      */v1/models) printf '{"data":[{"id":%s,"max_model_len":%s,"modalities":{"vision":%s}}]}\n' "''${FAKE_ID:-\"default\"}" "''${FAKE_CTX:-null}" "''${FAKE_VISION:-true}" ;;
+      */v1/models) printf '{"data":[{"id":%s,"%s":%s,"modalities":{"vision":%s}}]}\n' "''${FAKE_ID:-\"default\"}" "''${FAKE_CTX_FIELD:-max_model_len}" "''${FAKE_CTX:-null}" "''${FAKE_VISION:-true}" ;;
       *) echo "unexpected request $url" >&2; exit 7 ;;
     esac
   '';
@@ -37,8 +33,8 @@ let
   sharedProfiles = import ../lib/inference-profiles.nix;
   changedProfiles = sharedProfiles // {
     profiles = sharedProfiles.profiles // {
-      "qwen4-35b-a3b" = sharedProfiles.profiles."qwen4-35b-a3b" // {
-        maxModelLen = sharedProfiles.profiles."qwen4-35b-a3b".maxModelLen + 1;
+      "qwen4-35b-a3b-fast" = sharedProfiles.profiles."qwen4-35b-a3b-fast" // {
+        maxModelLen = sharedProfiles.profiles."qwen4-35b-a3b-fast".maxModelLen + 1;
       };
     };
   };
@@ -117,7 +113,7 @@ else
       # Simulate a client with the old text-only Qwen capability.
       sed -i 's/"input": \["text", "image"\]/"input": ["text"]/' $OC
       export FAKE_VISION=true
-      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b-fast
       [ "$(grep -c '"context": 262144' $OC)" = 2 ] || fail "a switch was not followed"
       [ "$(grep -c '"modelID": "qwen4-35b-a3b"' $OC)" = 2 ] || fail "model switch was not followed"
       [ "$(grep -c '"output": 32768' $OC)" = 2 ] || fail "qwen long-context reserve was not raised"
@@ -126,29 +122,30 @@ else
 
       # A name-only stamp from an older package must be queried once, even
       # when the served limit has not changed, then replaced with the new stamp.
-      printf 'qwen4-35b-a3b\n' > "$STAMP"
-      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      printf 'qwen4-35b-a3b-fast\n' > "$STAMP"
+      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b-fast
       expect 4 3 "legacy stamp"
-      case "$(cat "$STAMP")" in qwen4-35b-a3b:*) ;; *) fail "legacy stamp was not replaced" ;; esac
-      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b
+      case "$(cat "$STAMP")" in qwen4-35b-a3b-fast:*) ;; *) fail "legacy stamp was not replaced" ;; esac
+      FAKE_CTX=262144 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b-fast
       expect 4 3 "unchanged current stamp"
 
       # The same serving name with changed shared profile data is queried once.
       cp "$STAMP" old-stamp
-      FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b
+      FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b-fast
       [ "$(grep -c '"context": 140000' $OC)" = 2 ] || fail "changed profile data was not followed"
       [ "$(grep -c '"output": 16384' $OC)" = 2 ] || fail "ordinary qwen context did not restore the legacy output reserve"
       cmp -s "$STAMP" old-stamp && fail "profile data did not change the stamp"
       expect 5 4 "changed profile data"
-      FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b
+      FAKE_CTX=140000 FAKE_ID='"qwen4-35b-a3b"' "$CHANGED_SYNC" qwen4-35b-a3b-fast
       expect 5 4 "unchanged changed-profile stamp"
 
       # Nothing usable from nardol: an error, the file untouched, and the stamp
       # not advanced, so the next poll retries the same profile.
       cp $OC before
-      if FAKE_CTX=null FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.5-9b-fp8-batch; then fail "no context must be an error"; fi
+      if FAKE_CTX=null FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b-vision; then fail "no context must be an error"; fi
       cmp -s $OC before || fail "the file changed without a context"
-      FAKE_CTX=155648 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.5-9b-fp8-batch
+      # Basalt names the field differently.
+      FAKE_CTX_FIELD=context_length FAKE_CTX=155648 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen4-35b-a3b-vision
       [ "$(grep -c '"context": 155648' $OC)" = 2 ] || fail "did not retry after a failure"
       expect 7 5 "retry"
 

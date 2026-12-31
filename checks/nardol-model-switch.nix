@@ -12,9 +12,10 @@
 # and a temporary serving file, and asserts it restarts unless the serving file says the wanted
 # profile started without a fallback, keeping the tried-profile staleness rule.
 #
-# It also runs the unit's own start and post-stop steps against a fake docker, to assert that a
-# profile's fallback serves after two failed starts, that a clean stop clears the count, and that a
-# start skipped because a game owns the GPU is not counted as a failure.
+# It also runs the unit's own start and post-stop steps against a fake docker, to assert that a tried
+# model hands over to the default after two failed starts, that a profile of ours never hands over,
+# that a clean stop clears the count, and that a start skipped because a game owns the GPU is not
+# counted as a failure.
 let
   nardol = nixosConfigurations.nardol.config;
   nardolModel = lib.findFirst (
@@ -28,10 +29,6 @@ let
   unit = nardol.systemd.services.docker-ikllama;
   launcher = builtins.unsafeDiscardStringContext unit.script;
   postStop = builtins.unsafeDiscardStringContext unit.postStop;
-  paired = lib.head (lib.attrNames (lib.filterAttrs (_: p: p.fallback != null) profileData.profiles));
-  pairedImage = profileData.profiles.${paired}.image;
-  pairedFallback = profileData.profiles.${paired}.fallback;
-  pairedFallbackImage = profileData.profiles.${pairedFallback}.image;
   fallbackProfile = profileData.default;
   want = lib.head (lib.filter (n: n != fallbackProfile) (lib.attrNames profileData.profiles));
 in
@@ -52,11 +49,8 @@ pkgs.runCommand "nardol-model-switch"
       fallbackProfile
       launcher
       postStop
-      paired
-      pairedImage
-      pairedFallback
-      pairedFallbackImage
       ;
+    wantImage = profileData.profiles.${want}.image;
     defaultImage = profileData.profiles.${fallbackProfile}.image;
     wantEngine = profileData.profiles.${want}.engine;
     fallbackEngine = profileData.profiles.${fallbackProfile}.engine;
@@ -75,6 +69,7 @@ pkgs.runCommand "nardol-model-switch"
     # The script with its PATH line dropped and its two host paths pointed at the scratch dir.
     sed -e '1d' -e '/^export PATH=/d' \
       -e "s|/run/nardol-inference/serving|$tmp/run/serving|g" \
+      -e "s|[^ (]*/bin/seatctl|$tmp/bin/seatctl|g" \
       -e "s|$stateDir|$tmp/state|g" "$scriptPath" > "$tmp/nardol-model"
     grep -q 'already serving' "$tmp/nardol-model" || fail "the script has no already-serving guard"
     ! grep -q -e /run/nardol-inference -e "$stateDir" "$tmp/nardol-model" || fail "a host path survived the rewrite"
@@ -91,13 +86,15 @@ pkgs.runCommand "nardol-model-switch"
           nardol-gaming.target) [ "\''${GAMING:-0}" = 1 ] ;;
           *) exit 3 ;;
         esac ;;
-      is-failed) exit 1 ;;
+      is-failed) [ "\''${FAILED:-0}" = 1 ] ;;
       restart|reset-failed|start|stop) exit 0 ;;
       *) exit 2 ;;
     esac
     EOF
     printf '#!%s\nexit 0\n' "${pkgs.runtimeShell}" > "$tmp/bin/curl"
-    chmod +x "$tmp/bin/systemctl" "$tmp/bin/curl"
+    # What has the card for training: nothing, or the run in TRAINS.
+    printf '#!%s\nif [ -n "''${TRAINS:-}" ]; then echo "$TRAINS"; fi\n' "${pkgs.runtimeShell}" > "$tmp/bin/seatctl"
+    chmod +x "$tmp/bin/systemctl" "$tmp/bin/curl" "$tmp/bin/seatctl"
     export PATH="$tmp/bin:$PATH"
 
     now=$(date +%s)
@@ -133,6 +130,17 @@ pkgs.runCommand "nardol-model-switch"
     grep -q '^recorded ' "$tmp/out" || fail "stopped unit: $(cat "$tmp/out")"
     ! grep -q '^restart ' "$tmp/calls" || fail "stopped unit: restarted"
 
+    # Five failed starts: nothing serves, and the switch must lift systemd's limit and start.
+    setup "$want"; UNIT_ACTIVE=0 FAILED=1 switch "$want"
+    restarted "$want" "failed unit"
+    grep -B1 -x 'restart docker-ikllama' "$tmp/calls" | grep -q '^reset-failed docker-ikllama' \
+      || fail "failed unit: restarted without lifting the start limit"
+    setup "$want"; UNIT_ACTIVE=0 FAILED=1 GAMING=1 switch "$want"
+    ! grep -q '^restart ' "$tmp/calls" || fail "failed unit: restarted during a game"
+    setup "$want"; UNIT_ACTIVE=0 FAILED=1 TRAINS=recaps switch "$want"
+    ! grep -q '^restart ' "$tmp/calls" || fail "failed unit: restarted during training"
+    grep -q '^recorded .*recaps' "$tmp/out" || fail "failed unit: did not name the training: $(cat "$tmp/out")"
+
     # Tried profiles keep the staleness rule: tweaked after it started means restart.
     tried=switch-test
     setup "$tried"; echo '{}' > "$tmp/state/profiles.d/$tried.json"
@@ -142,10 +150,10 @@ pkgs.runCommand "nardol-model-switch"
     serving "$tried" vllm "$((now - 100))" 0; switch "$tried"
     restarted "$tried" "tried, tweaked since it started"
 
-    # The endpoint answers, but the launcher had to serve the fallback: not a successful switch.
+    # The endpoint answers, but the launcher served the default: not a successful switch.
     setup "$want"; serving "$fallbackProfile" "$fallbackEngine" "$now" 1
     ! bash "$tmp/nardol-model" switch "$want" > "$tmp/out" 2>&1 || fail "a fallback was reported as a switch"
-    grep -q "$want failed to start" "$tmp/out" || fail "a fallback was not named: $(cat "$tmp/out")"
+    grep -q "$want did not start; $fallbackProfile is serving" "$tmp/out" || fail "a fallback was not named: $(cat "$tmp/out")"
 
     # The unit's own start and post-stop steps, on the scratch dirs, against a fake docker.
     for step in launcher postStop; do
@@ -165,22 +173,29 @@ pkgs.runCommand "nardol-model-switch"
       grep -qx "fallback=$3" "$tmp/run/serving" || fail "$4: fallback is not $3"
     }
 
-    setup "$paired"
-    start; ran "$paired" "$pairedImage" 0 "first start"
-    ended exit-code
-    start; ran "$paired" "$pairedImage" 0 "after one failure"
-    ended exit-code
-    start; ran "$pairedFallback" "$pairedFallbackImage" 1 "after two failures"
-    # The fallback stays through its own restart, and a clean stop tries the first choice again.
-    ended exit-code
-    start; ran "$pairedFallback" "$pairedFallbackImage" 1 "the fallback restarted"
+    # A profile of ours that keeps failing is started again, never replaced.
+    setup "$want"
+    for _ in 1 2 3; do start; ran "$want" "$wantImage" 0 "one of ours that failed"; ended exit-code; done
     ended success
-    start; ran "$paired" "$pairedImage" 0 "after a clean stop"
 
-    # Starts skipped for a game are not failures.
+    # A tried model hands over to the default after two failed starts in a row.
+    setup "$tried"
+    echo '{"engine":"vllm","model":"org/tried","ctx":32768,"kv":"fp8","gpu":0.9,"seqs":4}' \
+      > "$tmp/state/profiles.d/$tried.json"
+    start; ran "$tried" org/tried 0 "tried, first start"
+    ended exit-code
+    start; ran "$tried" org/tried 0 "tried, after one failure"
+    ended exit-code
+    start; ran "$fallbackProfile" "$defaultImage" 1 "tried, after two failures"
+    ended success
+    # A clean stop clears the count, and starts skipped for a game are not failures.
+    start; ended exit-code; start; ended success
+    start; ended exit-code
+    start; ran "$tried" org/tried 0 "tried, one failure after a clean stop"
     ended success
     for _ in 1 2 3; do ended exec-condition; done
-    start; ran "$paired" "$pairedImage" 0 "after skipped starts"
+    start; ran "$tried" org/tried 0 "tried, after skipped starts"
+    ended success
 
     # An unknown saved choice serves the default.
     setup no-such-profile

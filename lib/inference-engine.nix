@@ -1,5 +1,6 @@
-# Pure renderers for serving one inference profile (lib/inference-profiles.nix)
-# with vLLM in Docker, shared by every host that serves one:
+# Pure renderers for serving one inference profile (lib/inference-profiles.nix,
+# hosts/nixos/edoras/sheet-reader.nix) with vLLM in Docker, shared by every host
+# that serves one:
 #   nardol  menu-switched profiles     hosts/nixos/nardol/inference.nix
 #   edoras  one fixed profile          hosts/nixos/edoras/inference.nix
 #
@@ -67,7 +68,9 @@ rec {
     # omitting the flag left it enabled — found 2026-10-08 when a deployed
     # "off" profile still logged Mamba align mode, and every "off" arm of that
     # day's first A/B had in fact run with it on.
-    ++ [ (if cfg.enablePrefixCaching then "--enable-prefix-caching" else "--no-enable-prefix-caching") ]
+    ++ [
+      (if cfg.enablePrefixCaching then "--enable-prefix-caching" else "--no-enable-prefix-caching")
+    ]
     ++ p.extraArgs
     ++ cfg.extraArgs;
 

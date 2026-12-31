@@ -16,7 +16,8 @@
 # `note` is a line the menu shows under the card's models.
 #
 # A card whose one model is another module's unit (`fleet.gpuServe.external`)
-# lists just that model's label and summary, to be stopped and brought back.
+# lists just that model's label, summary and `shownEngine` (for the menu), to be
+# stopped and brought back. Naming no `engine` is what marks it.
 #
 # Fields of a model: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
 # and what that engine's file lists as required. Paths are relative to the
@@ -35,8 +36,8 @@
       # and three minutes to load. The model itself goes to 262k, which does not
       # fit here.
       "qwen3.5-9b" = {
-        label = "Qwen3.5-9B";
-        summary = "vLLM. Images, up to 128k context, up to 32 at once.";
+        label = "Many small jobs: Qwen3.5-9B";
+        summary = "Images but no video, up to 128k context, up to 32 at once from one shared pool.";
         engine = "vllm";
         # The digest nardol and the A4000 run.
         image = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40";
@@ -84,8 +85,9 @@
     default = "qwen3.5-9b-fp8-batch";
     note = "Pin Collector reads sheets with this model";
     models."qwen3.5-9b-fp8-batch" = {
-      label = "Qwen3.5-9B FP8 (many short requests)";
-      summary = "Pin Collector's sheet reader: images up to 4 MP, four at once.";
+      label = "Pin Collector: Qwen3.5-9B";
+      summary = "Reads its sheets. Images up to 4 MP but no video, 16k context, 4 at once.";
+      shownEngine = "vllm";
     };
   };
 
@@ -104,19 +106,21 @@
     port = 8080;
     default = "qwen4-35b-a3b-vision";
     models = {
-      # The settings of `vlm-arm`, the container started by hand that this
-      # replaces (2026-12-31), except its spare cache volumes. Four requests
-      # share the card; the experts and the n-gram table stay in RAM (~58 GB).
+      # One request at a time, for one video stream at full speed, since
+      # 2026-12-31; it was four at once with 32k each. The experts and the n-gram
+      # table stay in RAM (~50 GB). Measured with 262k: 160 / 258 / 290 tok/s for
+      # prose, code and JSON, the same as with 131k; peak 19.8 GB. A 12-second clip
+      # answers in 3.7 s and a minute in 19 s, because the larger window keeps
+      # more detail (53k tokens; at 32k it was cut to 25k and took 10 s).
       "qwen4-35b-a3b-vision" = {
-        label = "Qwen4 35B with images and video (uncensored)";
-        summary = "Small cut on NInfer. Images and video, 32k context, four at once.";
+        label = "Video: Qwen4 35B";
+        summary = "Uncensored. Images and video, 262k context, one at a time.";
         engine = "ninfer";
         image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
         modelId = "qwen4-35b-a3b";
         ninferFile = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Uncensored-ninfer-v3.ninfer";
         kvType = "int8";
-        maxModelLen = 32768;
-        defaultMaxTokens = 1024;
+        maxModelLen = 262144;
         extraArgs = [
           "--vision-max-merged"
           "8192"
@@ -138,30 +142,49 @@
           "--max-request-mib"
           "1024"
           "--max-concurrency"
-          "4"
+          "1"
         ];
       };
 
-      # Not uncensored: no such file exists in a format Seppia reads yet.
+      # The same model and settings as nardol's (lib/inference-profiles.nix),
+      # measured on this card: lib/engines/qengine.nix. Seppia served it before.
       "qwen4-35b-a3b-fast" = {
-        label = "Qwen4 35B text only (fastest)";
-        summary = "Seppia. No images, 262k context, one at a time. The official model, not uncensored.";
-        engine = "seppia";
-        # v0.8.7, built from pkgs/seppia-image on erelas.
-        image = "sha256:5d5c079a9f4c586eb4ebfef1981deb925e2a94c9f64a735ffc78869302effdc2";
+        label = "Coding: Qwen4 35B (fastest)";
+        summary = "The official model, not uncensored. Images but no video, 262k context, up to 4 at once from one shared pool.";
+        engine = "qengine";
+        # 2.7.3-vision
+        image = "ghcr.io/bpx03/qengine@sha256:63267e63ef406d1bf6c740f025c95ad47e8231f08b96994133eb7ed83ba06db4";
         modelId = "qwen4-35b-a3b";
-        ggufFile = "seppia/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf";
-        drafterDir = "seppia/Qwen4-35B-A3B-dflash2";
-        kvType = "int8";
+        modelDir = "qwen4-35b-a3b-kf4";
+        draftDir = "seppia/Qwen4-35B-A3B-dflash2";
+        draftOption = "--drafts";
+        idleRam = 16;
         maxModelLen = 262144;
         extraArgs = [
+          "--max-seqs"
+          "4"
           "--vision"
-          "off"
-          "--ple-io"
-          "ram"
-          "--max-batch"
           "1"
         ];
+      };
+
+      # Measured on this card: 127 / 279 / 332 tok/s for prose, code and JSON,
+      # 376 with four at once, a 12-second clip in 4.1 s, peak 23.9 GB.
+      "muse-glimmer-1.5-30b-uncensored" = {
+        label = "Coding + video: Muse 30B";
+        summary = "Uncensored. Images and video, 262k context, up to 16 at once from one shared pool.";
+        engine = "qengine";
+        # 2.7.3
+        image = "ghcr.io/bpx03/qengine@sha256:74eb84c2baf362848938cc76526f76a0985bcae684f89dd969f189b8ca33719a";
+        modelId = "muse-glimmer-1.5";
+        modelDir = "muse-glimmer-1.5-30b-uncensored-int4";
+        draftDir = "muse-glimmer-1.5-30b-int4-assistant";
+        maxModelLen = 262144;
+        # ⛔ TWO OF THIS CARD'S 82 CORES ARE OFF (pkgs/skipcore), and this model's
+        # code waits for all of them at once: without this it hangs for ten
+        # seconds and the driver resets it (Xid 43, 2026-12-31).
+        env = [ "GLIMMER_TEST_SMS=80" ];
+        extraArgs = [ ];
       };
     };
   };

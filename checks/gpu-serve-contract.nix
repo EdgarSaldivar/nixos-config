@@ -304,8 +304,9 @@ else
       trying() { run "$1" 'exit 0'; printf '#!${pkgs.runtimeShell}\n%s\n' "$2" > "runs/$1/try.sh"; chmod +x "runs/$1/try.sh"; }
       good='echo "$SEAT_PUBLISH" > at; trap "echo bye > bye; exit 0" TERM; '"$real"'/sleep 0.3; echo x > ready; while :; do '"$real"'/sleep 0.05; done'
       trying good "$good"; trying bad 'exit 1'; rm -f runs/bad/ready
-      # `systemctl start` of the queue is what runs it, so do that here.
-      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1 $*" in show*gpu-train*) cat '"$t"'/tunit ;; show*) cat '"$t"'/unit ;; stop*) echo inactive > '"$t"'/unit ;; start*start\ gpu-train*) echo active > '"$t"'/tunit; (bash '"$t"'/seatctl '"$id"' run-queue > '"$t"'/queue.log 2>&1; bash '"$t"'/seatctl '"$id"' after-train; echo inactive > '"$t"'/tunit) & ;; esac'
+      # `systemctl start` of the queue is what runs it, so do that here; like
+      # systemd, it starts nothing when the queue is already running.
+      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1 $*" in show*gpu-train*) cat '"$t"'/tunit ;; show*) cat '"$t"'/unit ;; stop*) echo inactive > '"$t"'/unit ;; start*start\ gpu-train*) grep -qx active '"$t"'/tunit && exit 0; echo active > '"$t"'/tunit; (bash '"$t"'/seatctl '"$id"' run-queue > '"$t"'/queue.log 2>&1; bash '"$t"'/seatctl '"$id"' after-train; echo inactive > '"$t"'/tunit) & ;; esac'
       idle() { until_true grep -qx inactive tunit; }
       begin active; echo inactive > tunit
       ctl $id try good || fail "could not try a finished run"; grep -q 'trying good' out || fail "did not say it is ready"

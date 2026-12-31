@@ -48,16 +48,17 @@ let
     toolCallParser = null; # null: the module's toolCallParser
     # NInfer-all uses the CUDA 13.4 image and a checkpoint relative to ggufRoot.
     ninferFile = null;
-    modelId = null; # the API model ID, nInfer and QEngine
+    modelId = null; # the API model ID, for every engine but vLLM and the GGUF ones
     # QEngine (lib/engines/qengine.nix): folders relative to ggufRoot.
     modelDir = null;
     draftDir = null;
+    draftOption = null; # how the drafter is named; null: --assistant
+    idleRam = null; # GB of host RAM for waiting conversations; null: 32
+    # Basalt-Ada (lib/engines/basalt.nix): a pack relative to ggufRoot.
+    basaltFile = null;
     # All engines.
     maxModelLen = null;
     extraArgs = [ ];
-    # The profile to serve after two failed starts in a row. Give it the same
-    # model ID and window, so clients do not notice which one answers.
-    fallback = null;
   };
 in
 {
@@ -67,134 +68,69 @@ in
 
   profiles = builtins.mapAttrs (_: p: fields // p) {
     # chibifire/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-QEngine, with Meta's
-    # own drafter. The measurements are in lib/engines/qengine.nix. It is a
-    # different uncensoring edit from the NInfer file below; its author reports
-    # 0 of 50 refusals and HumanEval 163/164 (official model 161/164).
+    # own drafter. The measurements are in lib/engines/qengine.nix. Its author
+    # reports 0 of 50 refusals and HumanEval 163/164 (official model 161/164).
     #
-    # ⚠️ This name was the NInfer profile until 2026-12-31. It was kept so the
-    # choice saved on nardol, and a rollback to an older generation, both still
-    # name a profile that exists.
+    # ⚠️ KEEP THIS NAME WHEN THE ENGINE OR FILE CHANGES. It is the choice saved on
+    # nardol, and older generations know it too. A saved name that no longer
+    # exists serves the default.
     "muse-glimmer-1.5-30b-uncensored" = {
       engine = "qengine";
-      label = "Muse-Glimmer 1.5 30B (uncensored)";
-      summary = "INT4 on QEngine with images and video, up to 16 requests, 262k context.";
+      label = "Coding + video: Muse 30B";
+      summary = "Uncensored. Images and video, 262k context, up to 16 at once from one shared pool.";
       modelDir = "muse-glimmer-1.5-30b-uncensored-int4";
       draftDir = "muse-glimmer-1.5-30b-int4-assistant";
       # 2.7.3
       image = "ghcr.io/bpx03/qengine@sha256:74eb84c2baf362848938cc76526f76a0985bcae684f89dd969f189b8ca33719a";
       modelId = "muse-glimmer-1.5";
       maxModelLen = 262144;
-      fallback = "muse-glimmer-1.5-30b-uncensored-ninfer";
     };
 
-    # WaveCut/Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all. The .ninfer
-    # checkpoint is stored under ggufRoot and served by its own pinned image.
-    "muse-glimmer-1.5-30b-uncensored-ninfer" = {
-      engine = "ninfer";
-      label = "Muse-Glimmer 1.5 30B (uncensored, fallback)";
-      summary = "Slower fallback for the one above. NVFP4 vision, four requests, 262k context.";
-      ninferFile = "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer";
-      image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
-      modelId = "muse-glimmer-1.5";
-      maxModelLen = 262144;
-      kvType = "sk4v4";
-      extraArgs = [
-        "--nvfp4-w4a8-int"
-        "--vision"
-        "--vision-residency"
-        "overlay"
-        "--kv-capacity"
-        "auto"
-        "--max-concurrency"
-        "4"
-      ];
-    };
-
-    "qwen4-35b-a3b" = {
-      engine = "ninfer";
-      label = "Qwen4 35B A3B (uncensored)";
-      summary = "DealignAI Q4_K_M Qwen4 35B A3B with vision, MTP speculative decoding and 262k context.";
-      ninferFile = "Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer";
-      image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
+    # bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine, the official model, with its
+    # DFlash2 drafter. Measured against Seppia in lib/engines/qengine.nix.
+    # Images cost no speed. The n-gram table and the experts that do not fit the
+    # card take about 37 GB of host RAM.
+    "qwen4-35b-a3b-fast" = {
+      engine = "qengine";
+      label = "Coding: Qwen4 35B (fastest)";
+      summary = "The official model, not uncensored. Images but no video, 262k context, up to 4 at once from one shared pool.";
+      modelDir = "qwen4-35b-a3b-kf4";
+      draftDir = "qwen4-35b-a3b-dflash2";
+      draftOption = "--drafts";
+      idleRam = 16;
+      # 2.7.3-vision: the plain image has no PyTorch, which Qwen4's images need.
+      image = "ghcr.io/bpx03/qengine@sha256:63267e63ef406d1bf6c740f025c95ad47e8231f08b96994133eb7ed83ba06db4";
       modelId = "qwen4-35b-a3b";
       maxModelLen = 262144;
-      kvType = "int8";
       extraArgs = [
-        # Keep the routed experts in RAM and cache hot experts on the 24 GiB GPU.
-        "--expert-residency"
-        "host"
-        "--ngram-table"
-        "/models/Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer"
-        "--ngram-residency"
-        "ram"
-        "--spec"
-        "mtp"
-        "--draft-tokens"
-        "3"
-        "--lm-head-draft"
+        "--max-seqs"
+        "4"
         "--vision"
-        "--vision-residency"
-        "overlay"
-        "--max-concurrency"
         "1"
       ];
     };
 
-    # ── QWEN3.5-9B, FP8 AT LOAD, MANY SHORT REQUESTS ──────────────────────
-    #
-    # Qwen/Qwen3.5-9B (official; 9.7B dense hybrid with vision and an MTP head), FP8 weights
-    # quantized at load (Ada runs FP8 natively), fp8 KV, on the stock pinned image. Measured
-    # 2026-11-11 for PinCollector's two jobs against the 27B heretic on ik-llama (report:
-    # starlight-handoff reports/qwen-serving-bench.md, setup D1b; same harness for both):
-    #
-    #                                   this profile          qwen3.8-27b-heretic
-    #   release sheets, 693 fields      683, 0 wrong silently  693, 0
-    #   seconds per sheet               41                     49
-    #   Suggest details reader, 52      0 failures, 0.9 s      1 failure, 2.0 s
-    #   8 / 16 lookups at once, p95     1.6 s / 2.3 s          15.8 s / -
-    #   lookups a minute at 8 / 16      298 / 412              30 (one at a time)
-    #   4 lookups during a sheet read   waited 1.1-1.3 s       up to 8.2 s
-    #   decode, one stream              107 tok/s              72 tok/s
-    #   peak 23,908 MiB; startup 175 s from a warm download.
-    #
-    # The ten sheet misses are series positions ("11 of 12") and "N Pins On A Card" left off a
-    # name, all flagged for the admin. The 27B column is a model no longer offered here; it stays
-    # as the bar this one was measured against.
-    #
-    # 16k per request: a lookup is 2-3k tokens, a sheet panel ~1.7k in and up to 6,000 out.
-    # ⚠️ PREFIX CACHING ON, AGAINST THE MODULE DEFAULT (the flag below comes after the module's
-    # --no-enable-prefix-caching, and the last one wins): every lookup repeats the same system
-    # prompt and series list. It is the trigger in the open hybrid-model corruption reports, so
-    # watch for garbled answers; the measured accuracy equals the same model with it off (8x64k).
-    # 8192-token prefill chunks at 0.90 were measured clean. vLLM's startup profile skips the
-    # GDN prefill transient, so a bigger chunk or utilisation is unmeasured. Images only (video
-    # 0), capped at 1 MP. The checkpoint must already be in the HF cache
-    # under /srv/inference (HF_HUB_OFFLINE); it is, since the 2026-11-11 benchmark.
-    "qwen3.5-9b-fp8-batch" = {
-      engine = "vllm";
-      label = "Qwen3.5-9B FP8 (many short requests)";
-      summary = "9B with vision, 32 at once, 16k each, prefix cache: ~400 lookups/min. Stock image.";
-      model = "Qwen/Qwen3.5-9B";
-      quantization = "fp8";
-      maxModelLen = 16384;
-      gpuMemoryUtilization = 0.90;
-      enforceEager = false;
+    # SC117/Qwen4-35B-A3B-abliterated-Basalt. The measurements are in
+    # lib/engines/basalt.nix. One request at a time: this is for one video
+    # stream at full speed. A clip is cut down to 32k tokens; the model's own
+    # default is 12k, which reads a minute in 2.3 s instead of 5 but sees less.
+    "qwen4-35b-a3b-vision" = {
+      engine = "basalt";
+      label = "Video: Qwen4 35B";
+      summary = "Uncensored. Images and video, 262k context, one at a time.";
+      basaltFile = "Qwen4-35B-A3B-abliterated-NVFP4.basalt";
+      # v0.12.0-ada.2, built from pkgs/basalt-image on nardol.
+      image = "sha256:951d7409d0b1bf4e159e8a26a5349bb2867bbd1d587261a7ebbc99c5fc609f23";
+      modelId = "qwen4-35b-a3b";
+      kvType = "int8";
+      maxModelLen = 262144;
       extraArgs = [
-        "--max-num-seqs"
-        "32"
-        "--max-num-batched-tokens"
-        "8192"
-        "--enable-prefix-caching"
-        "--limit-mm-per-prompt"
-        ''{"image":16,"video":0}''
-        "--mm-processor-kwargs"
-        ''{"max_pixels":1048576}''
-        "--speculative-config"
-        ''{"method":"qwen3_next_mtp","num_speculative_tokens":2}''
-        # Qwen's non-thinking preset, for requests that send no
-        # sampling (vLLM otherwise takes the checkpoint's thinking preset).
-        "--override-generation-config"
-        ''{"temperature":0.7,"top_p":0.8,"top_k":20,"min_p":0.0}''
+        "--ple-io"
+        "ram"
+        "--vision"
+        "dynamic"
+        "--video-max-tokens"
+        "32768"
       ];
     };
   };

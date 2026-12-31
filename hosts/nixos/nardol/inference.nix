@@ -28,6 +28,7 @@ let
   engines = {
     ninfer = import ../../../lib/engines/ninfer.nix;
     qengine = import ../../../lib/engines/qengine.nix;
+    basalt = import ../../../lib/engines/basalt.nix;
   };
   place = {
     publish = toString cfg.port;
@@ -235,6 +236,7 @@ let
 
       ninfer = engines.ninfer.containerArgs place p;
       qengine = engines.qengine.containerArgs place p;
+      basalt = engines.basalt.containerArgs place p;
 
       vllm = engine.vllmContainerArgs cfg (toString cfg.port) p;
     }
@@ -377,23 +379,8 @@ let
         ;;
     esac
 
-    # A profile that names a fallback hands over to it after two failed starts
-    # in a row, for the same reason a tried one does (see user_profile). The
-    # count stays, so the fallback keeps serving until a clean stop or a switch.
-    FALLBACK=
-    case "$PROFILE" in
-    ${lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (name: p: "  ${name}) FALLBACK=${p.fallback} ;;") (
-        lib.filterAttrs (_: p: p.fallback != null) profileData.profiles
-      )
-    )}
-    esac
-    if [ -n "$FALLBACK" ] && [ "$(cat "${userFailDir}/$PROFILE" 2>/dev/null || echo 0)" -ge 2 ]; then
-      echo "inference: profile $PROFILE failed twice in a row; serving $FALLBACK" >&2
-      PROFILE=$FALLBACK
-      FELL=1
-    fi
-
+    # These have no stand-in (owner, 2026-12-31): one that cannot start shows as
+    # failed in the menu, and another is picked there.
     case "$PROFILE" in
     ${lib.concatStringsSep "\n" (
       lib.mapAttrsToList (name: p: ''
@@ -524,6 +511,8 @@ let
             exit 0
           fi
           profile=$(current)
+          # Without this, systemd refuses the start after five failed ones.
+          systemctl reset-failed docker-ikllama.service || true
           systemctl start docker-ikllama
           wait_ready "$profile"
           ;;
@@ -571,7 +560,17 @@ let
             exit 0
           fi
 
-          if ! systemctl is-active --quiet docker-ikllama; then
+          # ⛔ AFTER FIVE FAILED STARTS THIS IS THE WAY BACK. Nothing stands in for a
+          # model that cannot start, and systemd refuses every start until the
+          # limit is reset, so recording the choice would leave nothing serving.
+          if systemctl is-failed --quiet docker-ikllama; then
+            trains=$(training)
+            if [ -n "$trains" ]; then
+              echo "recorded $want; $trains has the card for training, so it starts after that"
+              exit 0
+            fi
+            systemctl reset-failed docker-ikllama.service || true
+          elif ! systemctl is-active --quiet docker-ikllama; then
             echo "recorded $want; inference is not running, so it starts with the next start"
             exit 0
           fi
@@ -596,10 +595,10 @@ let
             fi
           else
             wait_ready "$want"
-            # Something answers, but it may be the profile's fallback.
+            # Something answers, but the launcher may have served the default.
             now=$(serving_now)
             if [ -n "$now" ] && [ "$now" != "$want" ]; then
-              echo "$want failed to start; its fallback is serving" >&2
+              echo "$want did not start; $now is serving" >&2
               exit 1
             fi
           fi
@@ -1478,7 +1477,7 @@ in
       preStop = "docker stop ${cfg.containerName} || true";
       postStop = ''
         docker rm -f ${cfg.containerName} || true
-        # Count failed starts for the launcher's fallbacks, against the profile it
+        # Count failed starts for user_profile's limit, against the profile it
         # actually started; a clean stop (a switch, a game, a deploy) resets them.
         # ⛔ COUNT ONLY WHAT THE LAUNCHER STARTED, NEVER THE SAVED CHOICE. This step
         # also runs for a start skipped because a game owns the GPU. That start

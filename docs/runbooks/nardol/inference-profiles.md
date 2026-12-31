@@ -1,7 +1,7 @@
 # Inference profiles on nardol
 
-A profile is a model plus the engine that serves it: ik-llama, vLLM, mainline
-llama.cpp, nInfer, or QEngine. Profiles are data in
+A profile is a model plus the engine that serves it: QEngine, Basalt, nInfer,
+vLLM, ik-llama or mainline llama.cpp. Profiles are data in
 [`lib/inference-profiles.nix`](../../../lib/inference-profiles.nix), and the
 measured reasons behind each one are written next to it there. Every profile
 runs in the same unit, `docker-ikllama.service`. The unit's launcher reads the
@@ -39,24 +39,6 @@ journalctl -u docker-ikllama -n 50 | grep 'inference: serving profile'
 curl -s localhost:8000/health
 ```
 
-## Qwen3.5-9B for many short requests
-
-`qwen3.5-9b-fp8-batch` serves the official Qwen3.5-9B with vision, quantized to FP8 at load: 32
-requests at once, 16k each, prefix caching on. It was measured on 2026-11-11 for PinCollector's
-release-sheet reading and Suggest details reader. It answers about 400 lookups a minute (16 at
-once, p95 2.3 s). Sheet accuracy is 683 of 693 fields, with every miss flagged. edoras serves
-the same profile on its A4000. Switching is the owner's call:
-
-```sh
-sudo nardol-model switch qwen3.5-9b-fp8-batch
-sudo nardol-model switch muse-glimmer-1.5-30b-uncensored     # back
-```
-
-Its checkpoint must be in the Hugging Face cache first (`hf download Qwen/Qwen3.5-9B`, done for
-the benchmark). Prefix caching is on against the module default, so watch for garbled answers,
-the symptom in the open hybrid-model reports. The numbers and the reasoning are beside the
-profile in [`lib/inference-profiles.nix`](../../../lib/inference-profiles.nix).
-
 ## Model files
 
 The weights live on the host and are not in git.
@@ -65,7 +47,7 @@ The weights live on the host and are not in git.
 |---|---|---|
 | ik-llama, llama-cpp | `/srv/inference/gguf/` | `hf download <repo> <file> --local-dir ...` |
 | vLLM | Hugging Face cache under `/srv/inference/hub/` | `hf download <repo>` |
-| nInfer | `/srv/inference/gguf/` | the pinned file download below |
+| Basalt, nInfer | one file in `/srv/inference/gguf/` | the pinned download below |
 | QEngine | a folder each for model and drafter in `/srv/inference/gguf/` | the pinned download below |
 
 The launcher runs vLLM with `HF_HUB_OFFLINE=1`, so a missing checkpoint fails
@@ -78,101 +60,81 @@ sudo docker run --rm -v /srv/inference:/root/.cache/huggingface \
 
 ## When a profile will not start
 
-A profile can name a `fallback`. After two failed starts in a row the unit serves that
-profile instead, under the same model ID. Muse on QEngine falls back to Muse on NInfer.
-Missing model files count as a failed start. A start skipped during a game does not count.
-The fallback keeps serving until the unit is stopped cleanly (a game, a deploy) or the
-profile is chosen again. `nardol-model switch` reports a fallback as a failed switch.
+The unit tries five times in ten minutes, then stops, and the menu shows the card as failed.
+No other model takes its place: pick one, in the menu or here. Missing model files count as a
+failed start. A model added with `nardol-model try` is different: after two failed starts the
+default serves instead.
 
 ```sh
-cat /run/nardol-inference/serving        # fallback=1 when a fallback is serving
-journalctl -u docker-ikllama -n 100      # why the first choice failed
-sudo nardol-model switch muse-glimmer-1.5-30b-uncensored
+journalctl -u docker-ikllama -n 100         # which profile it started, and why that failed
+sudo nardol-model switch qwen4-35b-a3b-fast # also lifts the limit on failed starts
 ```
 
 ## Muse Glimmer and Qwen4
 
-Select one profile in Amon Dîn’s **Model** menu. Each accepts a 262144-token
-window including the reply and defaults to 32768 output tokens. If the full
-output budget is reserved, both profiles support 229376 prompt tokens,
-including chat templates.
+Select one in Amon Dîn’s **Model** menu, named by what it is for. Each accepts a 262144-token
+window including the reply.
 
-| Profile | OpenAI model ID | Requests | Cache |
-|---|---|---:|---|
-| `muse-glimmer-1.5-30b-uncensored` (QEngine, the default) | `muse-glimmer-1.5` | 16 | one pool, fills free memory |
-| `muse-glimmer-1.5-30b-uncensored-ninfer` (its fallback) | `muse-glimmer-1.5` | 4 | sk4v4, automatic capacity |
-| `qwen4-35b-a3b` | `qwen4-35b-a3b` | 1 | int8 |
+| Menu name | Profile | OpenAI model ID | Engine | Images | Video | At once |
+|---|---|---|---|---|---|---:|
+| Coding + video: Muse 30B (the default) | `muse-glimmer-1.5-30b-uncensored` | `muse-glimmer-1.5` | QEngine | yes | yes | 16 |
+| Coding: Qwen4 35B (fastest) | `qwen4-35b-a3b-fast` | `qwen4-35b-a3b` | QEngine | yes | no | 4 |
+| Video: Qwen4 35B | `qwen4-35b-a3b-vision` | `qwen4-35b-a3b` | Basalt | yes | yes | 1 |
 
-All three accept images. QEngine sets no default output limit: a request that names none
-can run to the end of the window. Its metrics page is not published. Its journal can
-quote a few dozen tokens of a reply that a client sent back changed.
+Requests at once share one pool of memory, so 16 or 4 of them cannot all be long. The coding
+Qwen4 is the official model; the other two are uncensored. Both Qwen4 profiles keep part of the
+model in host RAM: allow 50 GB for coding and 30 GB for video.
 
-The NInfer profiles enable vision with overlay residency. Qwen4 uses WaveCut’s
-uncensored DealignAI Q4_K_M checkpoint (22.31 GiB) with three MTP draft tokens.
-Allow about 18 GiB of host RAM for routed experts and 38.15 GiB for the BF16
-n-gram table, plus the engine’s working memory. NInfer caches frequently used
-experts on the GPU, as recommended for 24 GB cards in the
-[model card](https://huggingface.co/WaveCut/Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-NInfer-all).
+QEngine sets no default output limit: a request that names none can run to the end of the
+window. Its metrics page is not published. Its journal can quote a few dozen tokens of a reply
+that a client sent back changed.
 
-On nardol, stage each missing file and verify its SHA-256 before the container
-reads it under `/models`. The three files together need about 78.4 GiB.
+### Get the files
+
+Each comes from a pinned revision and is checked against the checksums Hugging Face publishes
+for it. Together they need about 97 GB.
 
 ```sh
 set -eu
-download_ninfer_file() {
-  dest=/srv/inference/gguf/$3
-  if ! sudo test -f "$dest"; then
-    sudo curl -fL -C - -o "$dest.part" "https://huggingface.co/WaveCut/$1/resolve/$2/$3"
-    printf '%s  %s\n' "$4" "$dest.part" | sudo sha256sum -c - || return 1
-    sudo mv "$dest.part" "$dest"
-  else
-    printf '%s  %s\n' "$4" "$dest" | sudo sha256sum -c -
-  fi
+root=/srv/inference/gguf
+fetch() { # repository, revision, folder under $root, optional single file
+  sudo docker run --rm -v "$root:$root" --entrypoint hf \
+    vllm/vllm-openai@sha256:<pinned digest> download "$1" ${4:+"$4"} --revision "$2" \
+    --local-dir "$root/$3"
+  curl -fsS "https://huggingface.co/api/models/$1/tree/$2?recursive=1" \
+    | nix run nixpkgs#jq -- -r --arg f "${4:-}" --arg d "$root/$3" \
+      '.[] | select(.lfs and ($f == "" or .path == $f)) | "\(.lfs.oid)  \($d)/\(.path)"' \
+    | sudo sha256sum -c -
 }
-download_ninfer_file Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all \
-  1597a638e32b4bdcc05945ce9aede96f578dbbf2 \
-  Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer \
-  6bebf193df6808a0d0d500f57deab196e4d1cd323c0e10bf76e2d8201deb934d
-download_ninfer_file Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-NInfer-all \
-  927c87af3f045215dc034ad470ec999088cb493c \
-  Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer \
-  93fc29af788c2e33fa3775e3bd52579a5576ebdc8a8f376bb684a97af8761bdc
-download_ninfer_file Qwen4-35B-A3B-ngram-table-NInfer-all \
-  4e81eccacbc8ce049b043784fd1207049b78e394 \
-  Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer \
-  2dae82829102881527d4f8401146638d121c784cdbd622dd7661d9a6ae3d5c7b
+fetch chibifire/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-QEngine \
+  6e157512eabd07998e56eb4fd71d7d9635f4e2b5 muse-glimmer-1.5-30b-uncensored-int4
+fetch meta-models/Muse-Glimmer-1.5-30B-INT4-assistant \
+  1966a87abdb368b106ae19d1382667ecf6d0b928 muse-glimmer-1.5-30b-int4-assistant
+fetch bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine \
+  93d42a4a509a2ef71987ef459be52c59ba9e51c9 qwen4-35b-a3b-kf4
+fetch RadixArk/Qwen4-35B-A3B-Dflash2 \
+  162f0a55c9d0649a91eaf7d4514df15f6c5c95c8 qwen4-35b-a3b-dflash2
+fetch SC117/Qwen4-35B-A3B-abliterated-Basalt \
+  b3eff43c0c4a8912881c4e31a07eef98a398e8de . Qwen4-35B-A3B-abliterated-NVFP4.basalt
 ```
 
-QEngine reads a model folder and a drafter folder. `SHA256SUMS` in the model repository
-covers its files. This needs about 17 GB:
+Basalt publishes programs, not images. Build its image on nardol from
+[`pkgs/basalt-image`](../../../pkgs/basalt-image/Dockerfile), then put its ID in the profile. A
+rebuild gets a new ID.
 
 ```sh
-set -eu
-fetch_folder() { # repository, revision, folder under /srv/inference/gguf
-  sudo docker run --rm -v /srv/inference:/srv/inference --entrypoint hf \
-    vllm/vllm-openai@sha256:<pinned digest> download "$1" --revision "$2" \
-    --local-dir "/srv/inference/gguf/$3"
-}
-fetch_folder chibifire/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-QEngine \
-  6e157512eabd07998e56eb4fd71d7d9635f4e2b5 muse-glimmer-1.5-30b-uncensored-int4
-fetch_folder meta-models/Muse-Glimmer-1.5-30B-INT4-assistant \
-  1966a87abdb368b106ae19d1382667ecf6d0b928 muse-glimmer-1.5-30b-int4-assistant
-cd /
-sudo sha256sum -c - <<'SUMS'
-3b7e60e562f010c5aa464db772ee2b3d1fc57d40bfe6f0cbfe50651d61b46667  /srv/inference/gguf/muse-glimmer-1.5-30b-uncensored-int4/model-00001-of-00004.safetensors
-9c2456ba0045418c615f36cb0ee0bc1f7ede24c35d6e75601d57dab285e9bc29  /srv/inference/gguf/muse-glimmer-1.5-30b-uncensored-int4/model-00002-of-00004.safetensors
-d84658f2c24006cfdabe8073a9f1356c00e8de4119718e431c302aa14c8b6836  /srv/inference/gguf/muse-glimmer-1.5-30b-uncensored-int4/model-00003-of-00004.safetensors
-6508c18bc571cbda27c20d9108741641b9ac0cf4bc180efc1cf032512650acd5  /srv/inference/gguf/muse-glimmer-1.5-30b-uncensored-int4/model-00004-of-00004.safetensors
-c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d  /srv/inference/gguf/muse-glimmer-1.5-30b-uncensored-int4/tokenizer.json
-65247c973f2469b9766c89d3792a57f58977aef0231b0509dab86810ba5d962e  /srv/inference/gguf/muse-glimmer-1.5-30b-int4-assistant/model.safetensors
-SUMS
+mkdir basalt-build && cd basalt-build
+curl -fL -o basalt.tar.gz https://github.com/KurrynDev13/Basalt-Ada/releases/download/v0.12.0-ada.2/basalt-v0.12.0-ada.2-linux-x64.tar.gz
+echo '39d426fdef8236a5df776a2a0f03ede21b3ea07e746180ec62b3c06f1974160b  basalt.tar.gz' | sha256sum -c -
+cp <repository>/pkgs/basalt-image/Dockerfile .
+sudo docker build -t basalt:v0.12.0-ada.2 . && sudo docker image inspect basalt:v0.12.0-ada.2 --format '{{.Id}}'
 ```
 
 To test Qwen4 on nardol, switch profiles and check the advertised ID before
 sending a chat request. For Muse use its profile and model ID from the table.
 
 ```sh
-sudo nardol-model switch qwen4-35b-a3b
+sudo nardol-model switch qwen4-35b-a3b-fast
 curl -fsS http://localhost:8000/health
 curl -fsS http://localhost:8000/v1/models
 curl -fsS http://localhost:8000/v1/chat/completions \
@@ -200,7 +162,7 @@ these fields from `/v1/models` when the serving profile changes. For example,
 
 ## Sampling and thinking
 
-`qwen3.5-9b-fp8-batch` and tried GGUF models serve Qwen's non-thinking sampling preset
+Tried GGUF models serve Qwen's non-thinking sampling preset
 unless a request sends its own values. Those servers keep thinking off because Home
 Assistant cannot turn it off per request. Coding clients should turn it on per request with
 `chat_template_kwargs: {"enable_thinking": true}` and Qwen's thinking preset
@@ -215,7 +177,6 @@ on `ikSampling` in `inference.nix`.
    - a field that belongs to another engine,
    - a profile without `maxModelLen`,
    - a vLLM profile without `model`, or a GGUF profile without `ggufFile`,
-   - a `fallback` on the same engine, or with another model ID or window.
 3. Find the context ceiling by filling the context, not by starting the server.
    A config that starts can still run out of memory at depth, and a vision
    profile can run out on its first multi-image request. Fill to about 97%

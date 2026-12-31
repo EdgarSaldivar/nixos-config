@@ -61,6 +61,7 @@ let
   servers = lib.filter (s: models.${s.id}.models != { } && !(cfg.external ? ${s.id})) seats;
   trainers = lib.filter (s: models.${s.id}.train) seats;
   engines = {
+    basalt = import ../../../lib/engines/basalt.nix;
     ninfer = import ../../../lib/engines/ninfer.nix;
     qengine = import ../../../lib/engines/qengine.nix;
     seppia = import ../../../lib/engines/seppia.nix;

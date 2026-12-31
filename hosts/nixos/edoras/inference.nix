@@ -3,12 +3,12 @@
 #
 # The profile is `qwen3.5-9b-fp8-batch` (D1b), the PinCollector benchmark pick
 # of 2026-11-11 (nixos-config #163; the measurements are recorded beside it in
-# lib/inference-profiles.nix): Qwen3.5-9B with vision, 32 requests at once
+# ./sheet-reader.nix): Qwen3.5-9B with vision, 32 requests at once
 # and 1 MP images (4 requests and 4 MP images on this host; see below),
 # 16k each, prefix caching. Unlike nardol there is no model menu, no gaming
 # arbitration and no wake lease: this card serves one thing and stays up, unless
 # it is set to free. The 3090's models are in lib/seat-models.nix.
-# Changing the model is editing `profileName` and measuring again.
+# Changing the model is editing that file and `profileName`, and measuring again.
 #
 # ⛔ NOTHING LISTENS ON THE LAN. Docker publishes on 127.0.0.1 only, and
 # `tailscale serve` terminates HTTPS for https://edoras.<tailnet>.ts.net and
@@ -60,7 +60,7 @@
 }:
 let
   profileName = "qwen3.5-9b-fp8-batch";
-  profile = (import ../../../lib/inference-profiles.nix).profiles.${profileName};
+  profile = import ./sheet-reader.nix;
   engine = import ../../../lib/inference-engine.nix { inherit lib; };
 
   a4000 = "GPU-e26e87e1-860f-0a89-7ff2-bb91cd5027a3";
