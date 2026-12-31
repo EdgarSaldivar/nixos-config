@@ -60,8 +60,11 @@ let
     ${point "$HW" n 2 (builtins.elemAt c.points 1).temp (builtins.elemAt c.points 1).pwm}
     ${point "$HW" n 3 (builtins.elemAt c.points 2).temp (builtins.elemAt c.points 2).pwm}
     ${point "$HW" n 4 (builtins.elemAt c.points 3).temp (builtins.elemAt c.points 3).pwm}
-    echo ${toString cfg.stepUpMs}   > $HW/pwm${toString n}_step_up_time
-    echo ${toString cfg.stepDownMs} > $HW/pwm${toString n}_step_down_time
+    # Read once before writing: the first write after boot was stored four times too long (3000/6000 ms
+    # read back as 12000/24000), presumably because the driver had not yet read the channel's mode.
+    cat $HW/pwm${toString n}_mode $HW/pwm${toString n}_step_up_time > /dev/null
+    echo ${toString c.stepUpMs}   > $HW/pwm${toString n}_step_up_time
+    echo ${toString c.stepDownMs} > $HW/pwm${toString n}_step_down_time
   '';
 in
 {
@@ -89,11 +92,11 @@ in
           }
           {
             temp = 70;
-            pwm = 110;
+            pwm = 90;
           }
           {
             temp = 80;
-            pwm = 180;
+            pwm = 150;
           }
           {
             temp = 88;
@@ -101,6 +104,8 @@ in
           }
         ];
         targetTemp = 75;
+        stepUpMs = 12000; # what the chip has really run since boot
+        stepDownMs = 6000; # was really 24000: a burst stayed audible for about ten minutes
       };
       description = ''
         ⛔ THE LAST POINT IS THE SAFETY FLOOR, NOT A PREFERENCE. 88 °C with a
@@ -108,8 +113,15 @@ in
         that is what makes the quiet region below it defensible. Lower the first
         three points freely; do not raise the last one.
 
-        Driven by the chip's SMBus reading of the CPU (Tctl). Measured under
-        sustained all-core load this curve settles at 71 °C and pwm 117.
+        ⚠️ THE CHIP HAS A FIFTH POINT, pwm2_auto_point5 (critical), still at its stock
+        80 °C -> 255 and not written here. Measured: at Tctl 80 °C the fan goes to
+        full speed at once, so the 80-88 °C stretch of this curve is never used.
+
+        Driven by the chip's SMBus reading of the CPU (Tctl). The middle points
+        were 70 °C -> 110 and 80 °C -> 180 until 2026-12-24; under sustained
+        all-core load that curve settled at 71 °C and pwm 117. With these points
+        and the limit in ./cpu-power-cap.nix, about 14 busy threads measured
+        about 105 W, 68 °C and about 1310 rpm.
       '';
     };
 
@@ -138,6 +150,9 @@ in
             pwm = 255;
           }
         ];
+        # The values really in force today, so the case fans do not change.
+        stepUpMs = 12000;
+        stepDownMs = 24000;
       };
       description = ''
         Driven by SYSTIN, which sat at 33-35 °C through every load measured here
@@ -152,21 +167,8 @@ in
       '';
     };
 
-    stepUpMs = lib.mkOption {
-      type = lib.types.int;
-      default = 3000;
-      description = ''
-        ⛔ THE STOCK 400 ms IS WHY THE FANS SURGE. Zen 3 Tctl spikes several
-        degrees constantly at idle, and at 400 ms the fan chases every spike.
-        Slowing the ascent is the single most audible change in this file.
-      '';
-    };
-
-    stepDownMs = lib.mkOption {
-      type = lib.types.int;
-      default = 6000;
-      description = "Slower than the ascent, so the fan settles rather than oscillating.";
-    };
+    # Step times now sit with each fan above. ⛔ THE STOCK 400 ms IS WHY THE FANS SURGE:
+    # Zen 3 Tctl spikes several degrees constantly at idle, and at 400 ms the fan chases every spike.
   };
 
   config = lib.mkIf cfg.enable {
