@@ -49,6 +49,39 @@ Authentik. Verify trusted TLS and the exact issuer before enrolling passkeys. Es
 administrators, recovery and a verified restore before adding relying parties.
 Test denied groups, logout and account continuity. Never link on email alone.
 
+## Add optional Pocket ID login to a reader
+
+Keep Plex and SeerrAI on native Plex login. Do not put an interactive gateway
+in front of reader APIs. Test one reader at a time with a separate confidential
+client, a single exact callback and a dedicated group. Start with no members.
+Keep local login enabled. Disable automatic account creation, permission sync
+and forced redirects. Verify the issuer and TLS from the reader container.
+
+| Reader | Web callback | Existing account check |
+| --- | --- | --- |
+| [Audiobookshelf](https://audiobookshelf.org/docs/documentation/server-management/oidc-authentication/) | `https://listen.saldivar.io/auth/openid/callback` | Check the local account and its listening progress. Stop if its username and email do not match the intended identity. Never rename the root account or create another profile to force a match. |
+| [Kavita](https://wiki.kavitareader.com/guides/admin-settings/open-id-connect/) | `https://books.saldivar.io/signin-oidc` | Require verified emails. Keep provisioning, role sync and auto-login off. Verify local sign-in and existing library grants. |
+| [Komga](https://komga.org/docs/installation/oauth2/) | `https://komga.saldivar.io/login/oauth2/code/pocketid` | Confirm the registration ID is `pocketid`. Keep account creation off and verify the retained local account and OPDS access. |
+
+Before granting group membership, confirm ownership independently through the
+existing reader login and the Pocket ID passkey. Verify the subject and the
+verified email claim for that client. An email match alone is insufficient.
+If these checks fail, leave the client closed. Preserve an authenticated local
+session during testing and use another browser session for OIDC.
+
+For Komga, provision the `media/komga-oidc` Secret through the fleet secret
+delivery path before deploying the registration. Confirm both `client-id` and
+`client-secret` keys are present without printing values. Verify discovery
+before restarting the single writer because Spring may fetch it at startup.
+Keep the direct reader port and Recreate strategy intact.
+
+Confirm the same local user ID, permissions, library and progress after login.
+Test an excluded user, logout, local recovery and the existing mobile or OPDS
+client. Verify Prologue progress and ReadMeABook API access separately.
+On failure close the affected client's group access, disable native OIDC in
+the reader and verify local access again. Revert any manifest changes through
+the reviewed master deployment path before retiring the associated Secret.
+
 ## Retire isolated resources
 
 Inventory deployments, claims, network policies, port forwards and shared
