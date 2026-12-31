@@ -120,7 +120,7 @@ both `x86_64-linux` and `aarch64-darwin`.
 `ingress-acceptance` runs 7 offline characterization tests,
 `backup-restore-objects` runs the PinCollector restore tool's 41 tests,
 `log-retention` runs the container-log age cap's 15 tests,
-`edoras-fan-curve` runs the RTX 3090 fan curve's 26 tests,
+`rtx3090-fan-curve` runs the RTX 3090 fan curve's 34 tests,
 `edoras-cpu-power-cap` and `edoras-cooler-watch` run the CPU power limit's and
 the cooler record's scripts against a stand-in for sysfs, and
 `minas-shell-fixtures` runs the backup and heartbeat bats suites — `--no-build`

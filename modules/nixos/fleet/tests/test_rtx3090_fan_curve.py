@@ -4,6 +4,7 @@ Importing pynvml loads no library (that happens at nvmlInit), so the module's pu
 functions run anywhere.
 """
 
+import dataclasses
 import importlib.util
 import pathlib
 
@@ -86,6 +87,29 @@ def test_idle_card_belongs_to_the_driver():
 
 def test_yields_to_a_hand_started_copy():
     assert run(foreign=True) == (None, "a hand-started fan curve is running", 0.0)
+
+
+@pytest.mark.parametrize(
+    "core, mem, holding, rests",
+    [
+        (45, 60, False, True),  # a loaded model doing nothing
+        (59, 79, False, True),
+        (60, 70, False, False),  # working: the core is warm
+        (50, 80, False, False),  # working: only the memory is
+        (53, 60, True, False),  # still held just below the start
+        (51, 71, True, True),
+        (51, 73, True, False),
+    ],
+)
+def test_rest_below_leaves_a_cool_card_to_the_driver(core, mem, holding, rests):
+    cfg = dataclasses.replace(CFG, rest_below=60)
+    speed, why, _ = fc.step(cfg, core, mem, 0, True, False, NOW, 0.0, holding)
+    assert (speed is None) == rests
+    assert why == ("cool" if rests else None)
+
+
+def test_without_rest_below_a_cool_busy_card_keeps_the_curve():
+    assert run(core=30, mem=40) == (55, None, 0.0)
 
 
 def test_cool_down_holds_then_ends():

@@ -1,4 +1,4 @@
-"""A quieter fan curve for the RTX 3090 while it is working; see ../fan-curve.nix.
+"""A quieter fan curve for the RTX 3090 while it is working; see ../rtx3090-fan-curve.nix.
 
 While the card has a compute or graphics process, every fan is set to the higher of two
 curves: one on the core temperature (NVML) and one on the GDDR6X junction temperature
@@ -10,6 +10,7 @@ The fans go back to the driver's own curve:
     reaches MEM_AUTO, or the card reports any thermal slowdown;
   - while the GDDR6X reading is missing or stale (fail safe: no memory reading, no curve);
   - while the card has no process (the driver's idle curve stops the fans);
+  - with --rest-below, while it is cool, for a card that always holds a loaded model;
   - while a hand-started copy of this curve (any process whose command line contains
     YIELD_TO) is running, so the two never fight over the fans;
   - on exit, and from `--release`, which the unit runs after every stop or crash.
@@ -37,6 +38,10 @@ THERMAL_REASONS = (
 
 STATUS_EVERY_S = 300
 
+# How far below the start temperatures the card must cool before the driver gets the fans
+# back, so that a card near them does not swap curves every few seconds.
+REST_MARGIN_C = 8
+
 
 @dataclass(frozen=True)
 class Config:
@@ -46,6 +51,7 @@ class Config:
     mem_auto: int
     cool_s: float
     mem_max_age_s: float
+    rest_below: int = 0  # core C; 0: hold the curve whenever the card has a process
 
 
 def parse_points(text):
@@ -69,11 +75,12 @@ def curve(points, temp):
     return points[-1][1]
 
 
-def step(cfg, core, mem, reasons, busy, foreign, now, cool_until):
+def step(cfg, core, mem, reasons, busy, foreign, now, cool_until, holding=False):
     """One decision. Returns (speed, why, cool_until).
 
     speed is a fan percent for the curve to hold, or None for the driver to have the
-    fans; why says why the driver has them (None when the curve does).
+    fans; why says why the driver has them (None when the curve does). holding says
+    whether the curve has them now.
     """
     if core >= cfg.core_auto:
         return None, f"core {core} C", now + cfg.cool_s
@@ -89,6 +96,9 @@ def step(cfg, core, mem, reasons, busy, foreign, now, cool_until):
         return None, "no process", cool_until
     if now < cool_until:
         return None, "cooling down", cool_until
+    margin = REST_MARGIN_C if holding else 0
+    if core < cfg.rest_below - margin and mem < cfg.mem_points[0][0] - margin:
+        return None, "cool", cool_until
     return max(curve(cfg.core_points, core), curve(cfg.mem_points, mem)), None, cool_until
 
 
@@ -157,6 +167,8 @@ def main():
     ap.add_argument("--mem-file", default="/run/vram-temp/rtx3090")
     ap.add_argument("--mem-max-age-s", type=float, default=60)
     ap.add_argument("--yield-to", default="fancurve.py")
+    ap.add_argument("--rest-below", type=int, default=0,
+                    help="leave the fans to the driver below this core temperature")
     ap.add_argument("--interval-s", type=float, default=2)
     a = ap.parse_args()
 
@@ -176,6 +188,7 @@ def main():
         mem_auto=a.mem_auto,
         cool_s=a.cool_s,
         mem_max_age_s=a.mem_max_age_s,
+        rest_below=a.rest_below,
     )
     low, high = N.nvmlDeviceGetMinMaxFanSpeed(handle)
     for _, speed in cfg.core_points + cfg.mem_points:
@@ -209,7 +222,7 @@ def main():
             mem = read_mem(a.mem_file, cfg.mem_max_age_s, now)
             foreign = foreign_running(a.yield_to)
             speed, why, cool_until = step(
-                cfg, core, mem, reasons, busy(handle), foreign, now, cool_until
+                cfg, core, mem, reasons, busy(handle), foreign, now, cool_until, held is not None
             )
 
             if speed is None:

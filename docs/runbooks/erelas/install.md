@@ -282,8 +282,7 @@ The burn-in's numbers decide the power cap in the follow-up change.
 Each of these is its own change, merged before it is deployed:
 
 - the hardware inventory and GPU UUIDs from section 6;
-- the 3090's quiet fan curve, as edoras's `fan-curve.nix`, if its fans are
-  loud under work; and the 3090's ceiling moved to 250 W if the burn-in says so;
+- the 3090's ceiling moved to 250 W if the burn-in says so;
 - erelas in [`beszel-systems.nix`](../../../hosts/nixos/minas-tirith/beszel-systems.nix)
   so the hub polls it (a minas-tirith deploy);
 - the workloads: the Dungeon Scriber processing worker on one card and one

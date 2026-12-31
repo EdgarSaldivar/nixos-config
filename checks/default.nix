@@ -54,7 +54,7 @@ ctx: {
   pelargir-disko-targets = import ./pelargir-disko-targets.nix ctx;
   osgiliath-disko-targets = import ./osgiliath-disko-targets.nix ctx;
   edoras-disko-targets = import ./edoras-disko-targets.nix ctx;
-  edoras-fan-curve = import ./edoras-fan-curve.nix ctx;
+  rtx3090-fan-curve = import ./rtx3090-fan-curve.nix ctx;
   edoras-cpu-power-cap = import ./edoras-cpu-power-cap.nix ctx;
   edoras-cooler-watch = import ./edoras-cooler-watch.nix ctx;
   erelas-disko-targets = import ./erelas-disko-targets.nix ctx;

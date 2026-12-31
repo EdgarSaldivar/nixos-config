@@ -12,12 +12,12 @@
 # 250 to 350 W were set by hand from 2026-11-19, and on 2026-12-04 the owner
 # first picked 320 W as the default. Under inference that day, a stretch
 # drawing 277-310 W took the junction to 96 C (modules/nixos/fleet/vram-temp.nix's "hot" line)
-# while a hand-started core-only version of ./fan-curve.nix held the fans at
+# while a hand-started core-only version of rtx3090-fan-curve.nix held the fans at
 # 63 %, and it stayed at 92-94 C at 310 W even on the driver's own 89 %:
 # warmer than the burn's 300 W plateau, only 8-12 C under the 104 C abort
 # line. So the owner settled on 280 W that morning, under the burn-tested 300 W.
 # At 280 W a 15-minute training run still took the junction to 90 C, where
-# ./fan-curve.nix hands the fans back to the driver; the next run, at 250 W,
+# rtx3090-fan-curve.nix hands the fans back to the driver; the next run, at 250 W,
 # averaged 82 C and peaked at 88 C over its first 45 minutes. So the owner made
 # it 250 W the same day. A "hot" warning in vram-temp-monitor's journal under a
 # real workload is the signal to come down further.

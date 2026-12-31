@@ -30,7 +30,7 @@
     ./power-cap.nix
     ./cpu-power-cap.nix
     ./cooler-watch.nix
-    ./fan-curve.nix
+    ../../../modules/nixos/fleet/rtx3090-fan-curve.nix
     ./rgb-off.nix
     ./inference.nix
     ../../../modules/nixos/fleet/nvidia-headless.nix
@@ -43,8 +43,9 @@
   fleet.nvidiaHeadless.enable = true;
 
   # The RTX 3090's GDDR6X junction temperature, which NVML does not report;
-  # ./power-cap.nix and ./fan-curve.nix are set from it.
+  # ./power-cap.nix and the fan curve are set from it.
   fleet.vramTemp.enable = true;
+  fleet.rtx3090FanCurve.enable = true;
 
   # The Beszel agent for the hub on minas-tirith (tailscale0 only), plus btop
   # with NVML, nvtop and glances: the same diagnostics every fleet host has.
