@@ -23,8 +23,10 @@
   # an argument rather than imported so a recipient of this package can point it
   # at their own list — the same reason the host and MAC above are arguments.
   profiles ? import ../lib/inference-profiles.nix,
-  # Overridable so checks/amon-din-opencode-sync-contract.nix can record every
-  # request. ⚠️ As a lexical binding it also wins over `with pkgs;` below, which
+  # Every GPU the menu shows, shared with modules/nixos/fleet/gpu-seats.nix.
+  gpuSeats ? import ../lib/gpu-seats.nix,
+  # Overridable so the checks for the opencode sync and the card list can answer
+  # every request. ⚠️ As a lexical binding it also wins over `with pkgs;` below, which
   # is the same package unless a check substitutes it.
   curl ? pkgs.curl,
 }:
@@ -89,6 +91,69 @@ let
   # standalone Amon Dîn package: dol-amroth intentionally does not activate the
   # nix-darwin configuration, and installing this package must not change that.
   nardolLocalSeatProbe = pkgs.callPackage ./nardol-local-seat-probe.nix { };
+
+  # The card list: one menu row per GPU in lib/gpu-seats.nix, each with its
+  # readings one level down.
+  #
+  # ⛔ HTTP ONLY, AND ONE UNREACHABLE HOST COSTS SECONDS, NOT THE MENU. The hosts
+  # are asked at the same time with short timeouts, and one that does not answer
+  # still gets its rows, saying so. Names come over the network, so anything
+  # SwiftBar could read as a parameter ("|") is dropped before printing.
+  amonDinSeats = pkgs.writeShellApplication {
+    name = "amon-din-seats";
+    runtimeInputs = [
+      curl
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    text = ''
+      set -uo pipefail
+      tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+      hosts=(${lib.escapeShellArgs (lib.unique (map (s: s.host) gpuSeats.seats))})
+      for h in "''${hosts[@]}"; do
+        curl -fsS --connect-timeout 2 --max-time 4 "http://$h:${toString gpuSeats.port}/seats" > "$tmp/$h" 2>/dev/null &
+      done
+      wait
+      got='{}'
+      for h in "''${hosts[@]}"; do
+        next=$(jq -c --arg h "$h" --slurpfile r "$tmp/$h" '.[$h] = ($r[0].seats | map({key: .id, value: .}) | from_entries)' <<<"$got" 2>/dev/null) && got=$next
+      done
+      jq -rn --argjson got "$got" \
+        --argjson seats ${
+          lib.escapeShellArg (builtins.toJSON (map (s: { inherit (s) id host card; }) gpuSeats.seats))
+        } \
+        --argjson labels ${
+          lib.escapeShellArg (builtins.toJSON (lib.mapAttrs (_: p: p.label) profiles.profiles))
+        } '
+        def clean: tostring | gsub("[^A-Za-z0-9 ._()-]"; "");
+        def gb: . / 1024 * 10 | round / 10;
+        def model: if . == null or . == "" then "a model" else ($labels[.] // . | clean) end;
+        def named($what): if .name then "\($what) · \(.name | clean)" else $what end;
+        def look:
+          if . == null then ["No answer", "wifi.slash", "secondaryLabelColor"]
+          elif .mode == "serving" then [(.profile | model), "brain.head.profile", "orange"]
+          elif .mode == "loading" then ["Loading \(.profile | model)", "hourglass", "yellow"]
+          elif .mode == "training" then [named("Training"), "graduationcap.fill", "purple"]
+          elif .mode == "job" then [named("Job"), "hammer.fill", "blue"]
+          elif .mode == "gaming" then ["Gaming", "gamecontroller.fill", "green"]
+          elif .mode == "other" then [named("In use"), "app.dashed", "blue"]
+          elif .mode == "failed" then ["\(.profile | model) stopped with an error", "exclamationmark.triangle.fill", "red"]
+          elif .mode == "free" then ["Free", "circle.dashed", "secondaryLabelColor"]
+          else ["Card not answering", "questionmark.circle", "red"] end;
+        def readings:
+          [ (if .used_mib and .total_mib then "\(.used_mib | gb) of \(.total_mib | gb) GB" else empty end),
+            (if .temp_c then "\(.temp_c | round) °C" else empty end),
+            (if .watts and .limit_w then "\(.watts | round) of \(.limit_w | round) W" else empty end)
+          ] | join(" · ");
+        $seats[] as $s | $got[$s.host][$s.id] as $r | ($r | look) as [$text, $icon, $color]
+        | "\($s.host) · \($s.card)   \($text) | sfimage=\($icon) sfcolor=\($color)",
+          if $r == null then
+            "--\($s.host) is off, Tailscale is not connected, or its status service is down | color=secondaryLabelColor size=11"
+          else
+            "--\($r | readings) | color=secondaryLabelColor size=11"
+          end'
+    '';
+  };
 
   # This Mac's own model, for opencode subagents. See pkgs/amon-din-local.nix.
   localSeat = import ./amon-din-local.nix { inherit pkgs lib; };
@@ -477,6 +542,10 @@ let
       esac
 
       if [ "$(get poll)" = "1" ]; then
+        # Every card, asked while nardol's own status is being read.
+        cards=$(mktemp); trap 'rm -f "$cards"' EXIT
+        ${amonDinSeats}/bin/amon-din-seats > "$cards" 2>/dev/null &
+        cardsPid=$!
         st=$(nardol-local-seat-probe "http://$HOST:8002/status")
       else
         st='{"state":"off"}'
@@ -529,15 +598,21 @@ let
         *)        echo ":questionmark.circle: | sfcolor=secondaryLabelColor" ;;
       esac
       echo "---"
+      if [ -n "''${cardsPid:-}" ]; then
+        wait "$cardsPid" || true
+        cat "$cards"
+        echo "---"
+      fi
+      # nardol is the one host with controls here; the other cards are view only.
       case "$state" in
-        ready)    echo "Ready · $(label "$serving")" ;;
-        busy)     echo "Working · $(label "$serving")" ;;
-        loading)  echo "Loading $(label "$saved") · $(ago "$since")" ;;
-        gaming)   echo "Gaming session on" ;;
-        waking)   echo "Waking up…" ;;
-        asleep)   echo "Asleep · wakes when needed" ;;
-        degraded) if [ "$limited" = true ]; then echo "Inference down · restart limit hit"
-                  else echo "Inference down"; fi ;;
+        ready)    echo "Nardol · ready · $(label "$serving")" ;;
+        busy)     echo "Nardol · working · $(label "$serving")" ;;
+        loading)  echo "Nardol · loading $(label "$saved") · $(ago "$since")" ;;
+        gaming)   echo "Nardol · gaming session on" ;;
+        waking)   echo "Nardol · waking up…" ;;
+        asleep)   echo "Nardol · asleep, wakes when needed" ;;
+        degraded) if [ "$limited" = true ]; then echo "Nardol · inference down, restart limit hit"
+                  else echo "Nardol · inference down"; fi ;;
         *)        echo "Status polling is off" ;;
       esac
       engine=$(field .engine)
@@ -556,17 +631,6 @@ let
         echo "Restore default model | bash=${amonDinRestore}/bin/amon-din-restore terminal=false refresh=true sfimage=arrow.counterclockwise"
       fi
 
-      # Palantír runs only beside the GLM profile (hosts/nixos/nardol/palantir.nix),
-      # and not at all while switched off in Settings. An ABSENT field means the
-      # agent is not deployed at all (nardol.palantir.enable = false: the lease
-      # only reports it when the unit is configured), so hide the item.
-      palantir=$(field .palantir)
-      if [ -z "$palantir" ] || [ "$palantir" = off ]; then :
-      elif [ "$serving" = "glm-4.6v-flash" ] && { [ "$state" = ready ] || [ "$state" = busy ]; }; then
-        echo "Ask Palantír… | bash=${palantirAsk}/bin/amon-din-palantir terminal=false sfimage=sparkle.magnifyingglass"
-      else
-        echo "Ask Palantír… | bash=${amonDinModel}/bin/amon-din-model param1=glm-4.6v-flash terminal=false refresh=true sfimage=sparkle.magnifyingglass tooltip=\"Palantír needs the GLM profile: this switches to it (~2.5 min)\""
-      fi
       # ⛔ THE LIST COMES FROM lib/inference-profiles.nix, WHICH NARDOL ALSO
       # READS, so the menu cannot offer a model the host cannot serve.
       # ⚠️ NEEDS SwiftBar >= 2.1.2. 2.1.0-2.1.1 gray out a submenu after an
@@ -608,7 +672,7 @@ let
           done <<<"$tried"
         fi
       fi
-      echo "--Switching restarts the server: ~1 min (ik), ~2.5 min (vLLM) | color=secondaryLabelColor size=11"
+      echo "--Switching restarts the server: ~1 min, ~2.5 min on vLLM | color=secondaryLabelColor size=11"
 
       # This Mac's own model (pkgs/amon-din-local.nix). Local, so polling is
       # free, but only through `amon-din-local status`: some llama-server
@@ -656,11 +720,6 @@ let
       echo "--Launch Moonlight after Play $([ "$(get launch_moonlight)" = 1 ] && echo '✓') | bash=$SELF param1=toggle param2=launch_moonlight terminal=false refresh=true"
       echo "--Show notifications $([ "$(get notify)" = 1 ] && echo '✓') | bash=$SELF param1=toggle param2=notify terminal=false refresh=true"
       echo "--Poll status $([ "$(get poll)" = 1 ] && echo '✓') | bash=$SELF param1=toggle param2=poll terminal=false refresh=true"
-      # Known only while nardol answers; the switch lives on nardol, not here.
-      case "$palantir" in
-        off) echo "--Palantír video agent | bash=${amonDinPalantirToggle}/bin/amon-din-palantir-toggle param1=on terminal=false refresh=true tooltip=\"Off. Turn on to answer questions about videos (needs the GLM model)\"" ;;
-        running|waiting) echo "--Palantír video agent ✓ | bash=${amonDinPalantirToggle}/bin/amon-din-palantir-toggle param1=off terminal=false refresh=true tooltip=\"On$([ "$palantir" = waiting ] && echo ', starts with the GLM model'). Click to turn off\"" ;;
-      esac
       echo "-----"
       echo "--Edit config ($HOST)… | bash=/usr/bin/open param1=-t param2=$CFG terminal=false"
       echo "Refresh | refresh=true"
@@ -733,18 +792,6 @@ let
     '';
   };
 
-  # Settings → Palantír video agent: `nardol-palantir on|off` on the host.
-  amonDinPalantirToggle = pkgs.writeShellApplication {
-    name = "amon-din-palantir-toggle";
-    runtimeInputs = wakeInputs;
-    text = ''
-      set -uo pipefail
-      ${wakeLib}
-      case "''${1:-}" in on | off) ;; *) echo "usage: amon-din-palantir-toggle on|off" >&2; exit 2 ;; esac
-      if out=$(ssh_n "sudo nardol-palantir $1" 2>&1); then notify "$out"; else alert "Could not turn Palantír $1" "$out"; exit 1; fi
-    '';
-  };
-
   # The way out of a restart-limited inference unit (see `nardol-model restore`).
   amonDinRestore = pkgs.writeShellApplication {
     name = "amon-din-restore";
@@ -758,99 +805,6 @@ let
         notify "$out"
       else
         alert "Could not restore inference" "$out"; exit 1
-      fi
-    '';
-  };
-
-  # A command-line client for Palantír (nardol:8003), the video agent that runs
-  # beside the GLM profile. Plain curl against its OpenAI-compatible API.
-  palantirCli = pkgs.writeShellApplication {
-    name = "palantir";
-    runtimeInputs = with pkgs; [
-      curl
-      jq
-      coreutils
-      gnused
-    ];
-    text = ''
-      set -euo pipefail
-      CFG="$HOME/.config/amon-din/config"
-      host=''${NARDOL:-$( [ -f "$CFG" ] && sed -n "s/^host=//p" "$CFG" | head -1 || true )}
-      API="''${PALANTIR_URL:-http://''${host:-${nardolIp}}:8003}"
-      usage() {
-        cat >&2 <<EOF
-      usage: palantir ask "question" [video-file-or-url ...]
-             palantir add <video-file-or-url> [--index]
-             palantir enroll <name> <photo> [photo ...]
-             palantir people | videos
-      EOF
-        exit 2
-      }
-      # A local file is uploaded; a URL is registered by reference.
-      add() {
-        if [ -f "$1" ]; then
-          curl -fsS -X POST "$API/v1/videos" -F "file=@$1" -F "index=''${2:-0}"
-        else
-          jq -n --arg u "$1" --argjson i "''${2:-0}" '{url: $u, index: ($i == 1)}' |
-            curl -fsS -X POST "$API/v1/videos" -H 'content-type: application/json' -d @-
-        fi
-      }
-      cmd="''${1:-}"; shift || true
-      case "$cmd" in
-        ask)
-          [ $# -ge 1 ] || usage
-          q="$1"; shift
-          for v in "$@"; do
-            id=$(add "$v" | jq -r .id)
-            q="$q (video $id)"
-          done
-          jq -n --arg q "$q" '{model: "palantir", messages: [{role: "user", content: $q}]}' |
-            curl -fsS --max-time 1800 "$API/v1/chat/completions" -H 'content-type: application/json' -d @- |
-            jq -r '.choices[0].message.content'
-          ;;
-        add)
-          [ $# -ge 1 ] || usage
-          i=0; [ "''${2:-}" = "--index" ] && i=1
-          add "$1" "$i" | jq -r '"\(.id)  \(.name)  \(.duration | floor)s"'
-          ;;
-        enroll)
-          [ $# -ge 2 ] || usage
-          name="$1"; shift
-          args=(-F "name=$name")
-          for f in "$@"; do args+=(-F "files=@$f"); done
-          curl -fsS -X POST "$API/v1/people" "''${args[@]}" | jq -r '"\(.name): \(.added) of \(.photos) photos had a usable face"'
-          ;;
-        people) curl -fsS "$API/v1/people" | jq -r '.data[] | "\(.name)  (\(.references) photos)"' ;;
-        videos) curl -fsS "$API/v1/videos" | jq -r '.data[] | "\(.id)  \(.name)  \(.duration | floor)s"' ;;
-        *) usage ;;
-      esac
-    '';
-  };
-
-  # "Ask Palantír…" from the menu: a question, optionally a video, the answer
-  # in a dialog. Long questions take a while (first look at a long video
-  # indexes it), so progress goes to a notification first.
-  palantirAsk = pkgs.writeShellApplication {
-    name = "amon-din-palantir";
-    runtimeInputs = [ palantirCli ];
-    text = ''
-      set -uo pipefail
-      osa() { /usr/bin/osascript "$@" 2>/dev/null; }
-      q=$(osa -e 'text returned of (display dialog "Ask Palantír about your videos:" default answer "" with title "Palantír" buttons {"Cancel", "Add a video…", "Ask"} default button "Ask")') || exit 0
-      [ -n "$q" ] || exit 0
-      args=()
-      choice=$(osa -e 'button returned of (display dialog "Attach a video file to this question?" with title "Palantír" buttons {"No", "Choose…"} default button "No")') || choice=No
-      if [ "$choice" = "Choose…" ]; then
-        f=$(osa -e 'POSIX path of (choose file with prompt "Video for Palantír:" of type {"public.movie"})') || f=""
-        [ -n "$f" ] && args+=("$f")
-      fi
-      osa -e 'display notification "Working on it… (a new video is indexed first)" with title "Palantír"'
-      if a=$(palantir ask "$q" "''${args[@]}" 2>&1); then
-        a=''${a//\"/\\\"}
-        osa -e "display dialog \"$a\" with title \"Palantír\" buttons {\"OK\"} default button \"OK\""
-      else
-        a=''${a//\"/\\\"}
-        osa -e "display alert \"Palantír could not answer\" message \"$a\""
       fi
     '';
   };
@@ -924,9 +878,7 @@ in
   amon-din-model = amonDinModel;
   amon-din-restore = amonDinRestore;
   amon-din-try = amonDinTry;
-  amon-din-palantir-toggle = amonDinPalantirToggle;
-  amon-din-palantir = palantirAsk;
-  palantir = palantirCli;
+  amon-din-seats = amonDinSeats;
   nardol-local-seat-probe = nardolLocalSeatProbe;
   amon-din-opencode-sync = amonDinOpencodeSync;
   inherit (localSeat) amon-din-local amon-din-local-serve;

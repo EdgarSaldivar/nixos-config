@@ -1,0 +1,76 @@
+{
+  lib,
+  pkgs,
+  nixosConfigurations,
+  ...
+}:
+
+# The five-card list in the Amon Dîn menu: lib/gpu-seats.nix, the read-only
+# service on each GPU host, and the program that turns the answers into rows.
+let
+  data = import ../lib/gpu-seats.nix;
+  hosts = lib.unique (map (s: s.host) data.seats);
+  unique = f: lib.length (lib.unique (map f data.seats)) == lib.length data.seats;
+
+  # The port has no login. It may open on the tailnet interface and nowhere else.
+  exposed =
+    host:
+    let
+      fw = nixosConfigurations.${host}.config.networking.firewall;
+      open = i: lib.elem data.port (fw.interfaces.${i}.allowedTCPPorts or [ ]);
+    in
+    lib.elem data.port fw.allowedTCPPorts
+    || !open "tailscale0"
+    || lib.any open (lib.remove "tailscale0" (lib.attrNames fw.interfaces));
+
+  # nardol answers normally, erelas sends a hostile name, edoras is down.
+  fakeCurl = pkgs.writeShellScriptBin "curl" ''
+    case "''${!#}" in
+      http://nardol:${toString data.port}/seats)
+        echo '{"host":"nardol","seats":[{"id":"nardol-4090","card":"4090","mode":"serving","profile":"qwen4-35b-a3b","used_mib":22528,"total_mib":24564,"temp_c":61,"watts":310.4,"limit_w":320}]}' ;;
+      http://erelas:${toString data.port}/seats)
+        echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","name":"x | bash=/bin/evil","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288,"temp_c":59}]}' ;;
+      *) exit 28 ;;
+    esac
+  '';
+  seats =
+    (import ../pkgs/amon-din.nix {
+      inherit pkgs;
+      curl = fakeCurl;
+    }).amon-din-seats;
+in
+if !unique (s: s.id) || !unique (s: s.uuid) then
+  throw "gpu-seats: two cards share an id or a UUID"
+
+else if lib.any (h: !nixosConfigurations.${h}.config.fleet.gpuSeats.enable) hosts then
+  throw "gpu-seats: a host in lib/gpu-seats.nix does not run the status service, so its cards would always read 'No answer'"
+
+else if lib.any exposed hosts then
+  throw "gpu-seats: port ${toString data.port} must be open on tailscale0 and on nothing else"
+
+else
+  pkgs.runCommand "gpu-seats-contract-ok"
+    {
+      nativeBuildInputs = [
+        seats
+        pkgs.gnugrep
+      ];
+      # Building it runs its tests.
+      seatd = pkgs.callPackage ../pkgs/gpu-seatd { };
+    }
+    ''
+      fail() { echo "FAIL: $*" >&2; cat rows >&2; exit 1; }
+      amon-din-seats > rows
+      # Status runs on every menu render: it must never open a login session.
+      ! grep -qw ssh ${seats}/bin/amon-din-seats || fail "the card list uses ssh"
+      [ "$(grep -vc '^--' rows)" = ${toString (lib.length data.seats)} ] || fail "not one row per card"
+      grep -q '^nardol · 4090   Qwen4 35B A3B (uncensored) | sfimage=' rows || fail "served model not named"
+      grep -q '^--22 of 24 GB · 61 °C · 310 of 320 W | ' rows || fail "readings"
+      grep -q '^erelas · 3060   Free | ' rows || fail "a free card"
+      [ "$(grep -c '^edoras · .*   No answer | ' rows)" = 2 ] || fail "a host that is down must keep its rows"
+      # A name from the network cannot add SwiftBar parameters.
+      ! grep -q 'bash=' rows || fail "a job name injected a menu action"
+      grep -q '^erelas · 3090   Training · x  bashbinevil | ' rows || fail "hostile name not cleaned"
+      test -x "$seatd/bin/gpu-seatd"
+      touch $out
+    ''

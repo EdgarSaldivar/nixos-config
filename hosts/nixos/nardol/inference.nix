@@ -27,9 +27,7 @@ let
   ggufRoot = "${cfg.stateDir}/gguf";
   profileStateDir = builtins.dirOf cfg.profileStateFile;
 
-  # A profile field, or the module-level option when the profile says null. The
-  # GPU-only 27B therefore keeps every default documented above instead of
-  # restating it in lib/inference-profiles.nix.
+  # A profile field, or the module-level option when the profile says null.
   or' = a: b: if a == null then b else a;
 
   # ⛔ THE CONTAINER SEES /models, NOT /srv. Flash-style cuts live in
@@ -47,7 +45,7 @@ let
     p:
     [
       "-m"
-      (containerModelPath (or' p.ggufFile cfg.ggufFile))
+      (containerModelPath p.ggufFile)
       "--host"
       "0.0.0.0"
       "--port"
@@ -87,9 +85,9 @@ let
     # q4_0 was already nearly free; -khad takes most of the rest back.
     ++ lib.optional ((or' p.kvType cfg.llamaKvType) == "q4_0") "-khad"
     ++ cfg.ikSampling
-    ++ lib.optionals (or' p.maxModelLen cfg.maxModelLen != null) [
+    ++ [
       "-c"
-      (toString (or' p.maxModelLen cfg.maxModelLen))
+      (toString p.maxModelLen)
     ]
     # The vision encoder and projector, a separate file in GGUF land. Without it
     # the same model serves text and answers an image_url with an error.
@@ -261,9 +259,6 @@ let
   userDir = "${profileStateDir}/profiles.d";
   userFailDir = "${profileStateDir}/user-failures";
   hfTokenFile = "${profileStateDir}/hf-token";
-  # The embedding-quant patched vLLM, for tried models that need it (tweak
-  # patched=true). Taken from the measured profile that pins it.
-  patchedImage = profileData.profiles."qwen3.8-27b-vllm-batch".image or cfg.image;
   gitNames = lib.attrNames profileData.profiles;
 
   # Bash for the launcher: start a tried profile from its JSON, or return 1 to
@@ -312,7 +307,9 @@ let
           gpu=$(j '.gpu | select(type == "number" and . >= 0.3 and . <= 0.95)') || { bad gpu; return 1; }
           seqs=$(j '.seqs | select(type == "number" and . >= 1 and . <= 16) | floor') || { bad seqs; return 1; }
           img=${lib.escapeShellArg cfg.image}
-          if [ "$(jq -r '.patched == true' "$f")" = true ]; then img=${lib.escapeShellArg patchedImage}; fi
+          # Written by an older generation: that patched vLLM build is gone, and
+          # the stock one cannot load what needed it.
+          if [ "$(jq -r '.patched == true' "$f")" = true ]; then bad "engine (the patched vLLM build was removed)"; return 1; fi
           args=(--log-driver=journald --rm --pull missing --gpus=all
                 -p "${toString cfg.port}:8000" --ipc=host -v "${cfg.stateDir}:/root/.cache/huggingface:rw"
                 -e HF_HUB_OFFLINE=1 "$img" --model "$model" --served-model-name default
@@ -700,10 +697,10 @@ let
               kv) case "$v" in q4_0 | q8_0 | f16 | fp8 | auto) jv="\"$v\"" ;; *) bad ;; esac ;;
               engine) case "$v" in ik-llama | llama-cpp | vllm) jv="\"$v\"" ;; *) bad ;; esac ;;
               quant) case "$v" in fp8) jv='"fp8"' ;; none) jv=null ;; *) bad ;; esac ;;
-              thinking | patched | vision) case "$v" in true | false) jv="$v" ;; *) bad ;; esac ;;
+              thinking | vision) case "$v" in true | false) jv="$v" ;; *) bad ;; esac ;;
               parser | reasoning) [[ "$v" =~ ^[a-z0-9_]+$ ]] || bad; jv="\"$v\"" ;;
               label) jv=$(jq -Rn --arg s "$v" '$s') ;;
-              *) echo "unknown key '$k'; allowed: ctx kv gpu seqs quant mtp vision video pixels thinking parser reasoning engine patched label" >&2; exit 2 ;;
+              *) echo "unknown key '$k'; allowed: ctx kv gpu seqs quant mtp vision video pixels thinking parser reasoning engine label" >&2; exit 2 ;;
             esac
             tmp=$(mktemp); jq --argjson v "$jv" --arg k "$k" '.[$k] = $v' "$f" > "$tmp" && mv "$tmp" "$f"
           done
@@ -785,7 +782,7 @@ in
     # ENGINES. A profile names one of these (lib/inference-profiles.nix);
     # there is no host-wide choice any more. The reasoning that picked them:
     #
-    # ONE AT A TIME — 24 GB cannot hold two copies of a 27B, so these are
+    # ONE AT A TIME — 24 GB cannot hold two models this size, so these are
     # alternatives rather than peers, and A/B means switching profile and
     # re-running scripts/inference-ab.py.
     #
@@ -826,58 +823,6 @@ in
       '';
     };
 
-    ggufFile = lib.mkOption {
-      type = lib.types.str;
-      default = "/srv/inference/gguf/Qwen3.8-27B-MTP-IQ4_KS.gguf";
-      description = ''
-        The GGUF an ik-llama profile serves when it names none. A llama-cpp
-        profile must name its own: mainline cannot read IQ4_KS.
-
-        ⛔ THE FILE AND THE ENGINE TRAVEL TOGETHER, AND SWAPPING ONE WITHOUT THE
-        OTHER SILENTLY COSTS HALF THE THROUGHPUT. `specStages` drafts with the
-        model's own MTP head, and those tensors exist only in an MTP cut — point
-        ik-llama at a plain IQ4_KS or Q4_K_M file and the mtp stage cannot load.
-        Measured 2026-09-13 on this card: MTP is the single largest win
-        available here, 50.8 -> 106.1 tok/s on code, so losing it is not subtle.
-
-        ⚠️ Many community GGUFs labelled "MTP" strip the MTP tensors during
-        re-quantization while keeping the metadata flag, which fails at load
-        rather than degrading. Verify the stage actually initialised in the
-        server banner before trusting a benchmark from a new file.
-
-        IQ4_KS is ikawrakow's own recommendation for this model family, at
-        ~0.14% quantization error — and it is an ik-only format, which is part
-        of why this engine exists. The llama-cpp path stays on Q4_K_M because
-        mainline cannot read IQ4_KS.
-
-        THE MODEL MOVED 3.6 -> 3.8 ON 2026-09-17, and the generation is worth
-        more than any flag on this list. Same architecture, same 27B, same
-        15.75 GiB on the card, so nothing else here had to change:
-
-          benchmark (Qwen's own, Claude Code harness)   3.6     3.8
-          SWE-bench Pro                                 53.5    61.7
-          Terminal-Bench 2.1                            63.4    73.0
-          DeepSWE 1.1                                   13.3    42.2
-          LiveCodeBench v6                              83.9    90.3
-
-        DeepSWE 13.3 -> 42.2 is the one that matters for this host: it is an
-        agentic-coding benchmark, and that is what the endpoint is for.
-
-        ⚠️ VENDOR NUMBERS, at BF16, on Qwen's harness — not measured here and
-        not independent. What IS independently measured is that the quantization
-        costs nothing: Quesma ran Terminal-Bench 2.1 (2026-08-26) and found
-        Q4_K_M matching BF16, with their BF16 run reproducing Qwen's own figure.
-        ubergarm's perplexity for the file below is 6.9938 against 6.9540 at
-        BF16, i.e. +0.57%.
-
-        ⛔ RE-MEASURE THROUGHPUT AFTER THIS SWAP RATHER THAN ASSUMING IT HELD.
-        The numbers throughout this file were taken on 3.6 and every one of them
-        is now a claim about a model that is no longer served. The MTP head was
-        retrained, so draft acceptance — and therefore `specStages`, `n_max` and
-        the whole speculation story — is the thing most likely to have moved.
-      '';
-    };
-
     llamaCppImage = lib.mkOption {
       type = lib.types.str;
       default = "ghcr.io/ggml-org/llama.cpp@sha256:6ac921528d613deb0fd142c654735e594a446a1c37a069eeab08d8fd974d4bec";
@@ -889,26 +834,6 @@ in
         not at current speed, so a benchmark against one is not evidence about
         llama.cpp — verify the build in the server banner before trusting any
         number from it.
-      '';
-    };
-
-    model = lib.mkOption {
-      type = lib.types.str;
-      default = "RedHatAI/Qwen3.8-27B-INT4";
-      description = ''
-        Hugging Face model id a vLLM profile serves when it names none.
-
-        RedHat's INT4 cut (AWQ smoothing then GPTQ, W4A16, group 128) because it
-        is the one that publishes recovery against BF16 measured on vLLM and
-        loads on the stock image; the reasons and the leaner alternatives that
-        need a patched image are recorded on the vLLM profile in
-        lib/inference-profiles.nix.
-
-        ⚠️ HISTORY: until 2026-10-08 this was palmfuture/Qwen3.6-27B-GPTQ-Int4,
-        a group_size=32 cut that was 20 GB on disk and left this host at 32k
-        context, eager, on vLLM 0.21. Qwen3.6 was dropped from the host that
-        day; the 3.6 numbers elsewhere in this file are records of how the
-        current values were found, not claims about a servable model.
       '';
     };
 
@@ -939,112 +864,6 @@ in
 
         FP8 is not an option on this card regardless: 27 GB of weights against
         24 GB of VRAM. vLLM's recipe puts FP8 on a 40 GB GPU.
-      '';
-    };
-
-    maxModelLen = lib.mkOption {
-      type = lib.types.nullOr lib.types.int;
-      default = 180224;
-      description = ''
-        The context ceiling an ik-llama profile inherits when it sets none.
-        vLLM and llama-cpp profiles must state their own (nix flake check
-        enforces it), for the reason the next paragraph measured.
-
-        ⛔ null DOES NOT MEAN "let vLLM pick something sensible". It means the
-        model's NATIVE length, which here is 262144, and on 24 GB that does not
-        fit: engine init died with
-          torch.OutOfMemoryError: Tried to allocate 1.53 GiB.
-          GPU has 23.52 GiB total, of which 816.75 MiB is free.
-        and systemd restarted it 189 times. Measured 2026-09-13.
-
-        ⛔ THE CEILING IS ENGINE-DEPENDENT, so only ik inherits this one.
-        Setting one number for both is a trap: 65536 runs fine under llama.cpp
-        in 18.5 GB, and under vLLM it dies with
-          ValueError: max seq len (65536) needs 2.3 GiB KV cache, larger than
-          the available KV cache memory (1.56 GiB)
-        because vLLM's weights are 20 GB against llama.cpp's 16.8. The condition
-        Measured 2026-09-13 by flipping engines with the value still pinned.
-
-        32768 is what the vLLM checkpoint actually starts at, found by bisection
-        on the live card 2026-09-13. It is far below the 214k the KV arithmetic
-        promises, for a reason the arithmetic could not know: this checkpoint is
-        20 GB on disk, not the ~15 GB a 27B Int4 suggests, because group_size=32
-        carries heavy scale/zero overhead and the MTP speculative-decoding
-        weights are bundled in. 20 GB of weights on a 23.52 GiB card leaves ~3.5
-        GB for everything else.
-
-        ⛔ 180224 SINCE 2026-09-17, AND THE 202752 IT REPLACED WAS A CEILING
-        MEASURED FOR A MODEL THIS HOST NO LONGER SERVES. The Qwen3.6 -> 3.8 swap
-        earlier the same day inherited that number, and 3.8 does not fit in it:
-        at -c 202752 the server dies at ~180k occupancy with
-
-          created context checkpoint 32 of 32 (size = 150.659 MiB)
-          CUDA error: out of memory
-            cuMemCreate(&handle, reserve_size, &prop, 0)
-
-        i.e. exactly the failure the table below documents, on a config that
-        starts cleanly and answers short prompts forever. THE CEILING IS A
-        PER-CHECKPOINT FACT AND DOES NOT SURVIVE A MODEL SWAP — re-measure it
-        with the swap, not after the first crash.
-
-        Re-established 2026-09-17 on ik dc310244 by driving real occupancy,
-        `--ctx-checkpoints 8`, KV q4_0, mtp:n_max=8:
-
-          ceiling   depth driven   occupancy   result
-          202752       180,000        89%      CUDA OOM, RemoteDisconnected
-          180224       176,000      97.7%      ok, 46.2 tok/s, 22,337 MiB
-          163840       158,000      96.4%      ok, 44.3 tok/s, 22,013 MiB
-          147456       144,000      97.7%      ok (n_max=12), 53.4 tok/s
-
-        ⚠️ DRAFT DEPTH MOVES THIS CEILING DOWN, so the two options are coupled.
-        n_max=12 is worth +9% at 32k (106.4 vs 97.2) and +11% deep, but it died
-        at 176,000 on this same 180224 and at 158,000 on 163840. The measured
-        pairing for speed over context is 147456 with n_max=12; this host ships
-        180224 with n_max=8 because the 27B is the fleet's long-context model
-        now that the offload profiles cap at 65k and 128k.
-
-        ⛔ A PROMPT ABOVE THE CEILING IS SAFE; A PROMPT BELOW IT AT FULL
-        OCCUPANCY IS NOT. Over-length requests are refused with HTTP 400, which
-        is why lowering this number is a safe change and raising it is not.
-
-        The original 3.6 measurement follows, kept because it is the method to
-        repeat rather than a number to trust. Established 2026-09-13 by filling
-        the context, not by starting the server — a config that STARTS at a
-        given -c will still die partway in. Each ceiling below was driven to ~98.6%
-        occupancy from a cold container, twice, with VRAM sampled continuously
-        rather than read once after the fact:
-
-          ceiling   peak VRAM   spare   near-full runs   steps below failure
-          180224      23,188    1,376        ok                  16
-          190464      23,492    1,072       2/2                  11
-          202752      23,832      732       2/2                   5
-          210944      24,018      546       2/2                   1
-          212992         ---      ---   CUDA OOM, exit 139        0
-
-        212992 is the measured wall: it starts, then dies after reaching the
-        210,944 checkpoint. The client sees RemoteDisconnected and the container
-        SIGSEGVs; systemd restarts it, losing the request. That failure arrives
-        precisely when the context is genuinely full — i.e. during the long
-        agentic turn the context was raised for — so it will never show up in
-        light use.
-
-        202752 rather than the maximum 210944 because of the LAST column, not
-        the memory one. 210944 is reproducibly fine today and sits ONE 2048-step
-        from the wall; a driver update, an ik rebuild, or an allocator change
-        moves that wall and turns a working deployment into a crashing one.
-        202752 keeps five steps of slack and 40% more headroom for 8,192 fewer
-        tokens.
-
-        ⚠️ Margin is NOT what makes this safe against gaming. A game takes
-        gigabytes; no amount of spare megabytes survives that. Exclusivity is
-        gaming-arbitration's job, and that has not been tested end to end.
-
-        ⛔ Raise this only against a successful start, never on arithmetic. Arithmetic says ~214k tokens is affordable — the hybrid
-        architecture carries a KV cache on only 16 of its 64 layers, so
-        16 x 2 x 4 heads x 256 dim x 1 byte = 32 KiB/token at FP8 — but that is
-        a ceiling that ignores DeltaNet recurrent state, allocator overhead,
-        activations and CUDA graphs. Set a number only to constrain it BELOW
-        what vLLM measures, never to assert something above it.
       '';
     };
 

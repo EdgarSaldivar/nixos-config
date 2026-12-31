@@ -24,14 +24,14 @@ func TestSelectedModelUsesStateThenDefault(t *testing.T) {
 	t.Cleanup(func() { *modelState, *defaultModel, *knownProfiles = oldState, oldDefault, oldKnown })
 	*modelState = state
 	*defaultModel = "qwen-default"
-	*knownProfiles = "qwen-default,qwen3.8-27b"
+	*knownProfiles = "qwen-default,model-a"
 	if got := selectedModel(); got != "qwen-default" {
 		t.Fatalf("default model = %q", got)
 	}
-	if err := os.WriteFile(state, []byte("qwen3.8-27b\n"), 0o600); err != nil {
+	if err := os.WriteFile(state, []byte("model-a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := selectedModel(); got != "qwen3.8-27b" {
+	if got := selectedModel(); got != "model-a" {
 		t.Fatalf("selected model = %q", got)
 	}
 	if err := os.WriteFile(state, []byte("removed-profile\n"), 0o600); err != nil {
@@ -48,8 +48,8 @@ func TestStatusPriorityAndStates(t *testing.T) {
 	oldState, oldDefault, oldKnown := *modelState, *defaultModel, *knownProfiles
 	t.Cleanup(func() { *modelState, *defaultModel, *knownProfiles = oldState, oldDefault, oldKnown })
 	*modelState = filepath.Join(t.TempDir(), "missing")
-	*defaultModel = "qwen3.8-27b"
-	*knownProfiles = "qwen3.8-27b"
+	*defaultModel = "model-a"
+	*knownProfiles = "model-a"
 
 	state := statusSnapshot(func(string) string { return "active" }, func() bool { return true })
 	if state["state"] != "gaming" {
@@ -160,23 +160,23 @@ func TestEnrichReportsWhatIsServedAndRestartLimit(t *testing.T) {
 	*servingState = filepath.Join(dir, "serving")
 
 	// No file: nothing is serving, and no serving fields are invented.
-	snap := enrich(map[string]any{"state": "degraded", "detail": "x"}, func(string) string { return "success" }, time.Unix(1000, 0), nil)
+	snap := enrich(map[string]any{"state": "degraded", "detail": "x"}, func(string) string { return "success" }, time.Unix(1000, 0))
 	if _, ok := snap["serving_profile"]; ok {
 		t.Fatalf("serving_profile without a serving file: %#v", snap)
 	}
 
-	if err := os.WriteFile(*servingState, []byte("profile=glm-4.6v-flash\nengine=vllm\nstarted=900\nfallback=1\n"), 0o644); err != nil {
+	if err := os.WriteFile(*servingState, []byte("profile=model-b\nengine=vllm\nstarted=900\nfallback=1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	snap = enrich(map[string]any{"state": "loading"}, func(string) string { return "success" }, time.Unix(1000, 0), nil)
-	if snap["serving_profile"] != "glm-4.6v-flash" || snap["engine"] != "vllm" || snap["since_seconds"] != int64(100) || snap["fallback"] != true {
+	snap = enrich(map[string]any{"state": "loading"}, func(string) string { return "success" }, time.Unix(1000, 0))
+	if snap["serving_profile"] != "model-b" || snap["engine"] != "vllm" || snap["since_seconds"] != int64(100) || snap["fallback"] != true {
 		t.Fatalf("serving fields = %#v", snap)
 	}
 	if _, ok := snap["restart_limited"]; ok {
 		t.Fatalf("restart_limited without start-limit-hit: %#v", snap)
 	}
 
-	snap = enrich(map[string]any{"state": "degraded", "detail": "inference service unavailable"}, func(string) string { return "start-limit-hit" }, time.Unix(1000, 0), nil)
+	snap = enrich(map[string]any{"state": "degraded", "detail": "inference service unavailable"}, func(string) string { return "start-limit-hit" }, time.Unix(1000, 0))
 	if snap["restart_limited"] != true || snap["detail"] != "inference unit hit its restart limit" {
 		t.Fatalf("restart limit not reported: %#v", snap)
 	}
@@ -194,7 +194,7 @@ func TestTriedProfilesAreSelectableAndListed(t *testing.T) {
 
 	oldState, oldUsers, oldKnown := *modelState, *userProfiles, *knownProfiles
 	defer func() { *modelState, *userProfiles, *knownProfiles = oldState, oldUsers, oldKnown }()
-	*modelState, *userProfiles, *knownProfiles = state, users, "qwen3.8-27b"
+	*modelState, *userProfiles, *knownProfiles = state, users, "model-a"
 
 	os.WriteFile(state, []byte("gemma-x\n"), 0o644)
 	if got := selectedModel(); got != "gemma-x" {
@@ -210,30 +210,5 @@ func TestTriedProfilesAreSelectableAndListed(t *testing.T) {
 	got := triedProfiles()
 	if len(got) != 1 || got[0]["name"] != "gemma-x" || got[0]["engine"] != "vllm" {
 		t.Fatalf("listed %v", got)
-	}
-}
-
-func TestPalantirStateFollowsSwitchAndUnit(t *testing.T) {
-	dir := t.TempDir()
-	off := filepath.Join(dir, "palantir-off")
-	oldUnit, oldOff := *palantirUnit, *palantirOff
-	defer func() { *palantirUnit, *palantirOff = oldUnit, oldOff }()
-	*palantirUnit, *palantirOff = "docker-palantir.service", off
-
-	active := func(string) string { return "active" }
-	inactive := func(string) string { return "inactive" }
-	if got := enrich(map[string]any{}, nil, time.Unix(0, 0), active)["palantir"]; got != "running" {
-		t.Fatalf("active unit: %v", got)
-	}
-	if got := enrich(map[string]any{}, nil, time.Unix(0, 0), inactive)["palantir"]; got != "waiting" {
-		t.Fatalf("on but skipped: %v", got)
-	}
-	os.WriteFile(off, nil, 0o644)
-	if got := enrich(map[string]any{}, nil, time.Unix(0, 0), active)["palantir"]; got != "off" {
-		t.Fatalf("switched off: %v", got)
-	}
-	*palantirUnit = ""
-	if _, ok := enrich(map[string]any{}, nil, time.Unix(0, 0), active)["palantir"]; ok {
-		t.Fatal("reported without a unit configured")
 	}
 }

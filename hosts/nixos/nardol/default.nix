@@ -6,6 +6,7 @@
 # Named for the beacon of Gondor; siblings would be amon-din, eilenach,
 # erelas, min-rimmon, calenhad, halifirien.
 {
+  config,
   pkgs,
   inputs,
   ...
@@ -37,7 +38,7 @@
     ./inference.nix
     ./fan-curve.nix
     ./inference-lease.nix
-    ./palantir.nix
+    ../../../modules/nixos/fleet/gpu-seats.nix
     ./gaming-arbitration.nix
     # Off unless nardol.dungeonScriberWorker.enable; see its header.
     ./dungeon-scriber-worker.nix
@@ -83,8 +84,16 @@
     # The engine is per profile now: lib/inference-profiles.nix.
   };
 
-  # The video agent beside the GLM profile: docs/runbooks/nardol/palantir.md.
-  nardol.palantir.enable = false;
+  # The card's state for the Amon Dîn menu (lib/gpu-seats.nix), read-only.
+  fleet.gpuSeats = {
+    enable = true;
+    seats.nardol-4090 = {
+      inferenceUnit = "docker-${config.nardol.inference.containerName}.service";
+      healthUrl = "http://127.0.0.1:${toString config.nardol.inference.port}/health";
+      servingFile = "/run/nardol-inference/serving";
+      gamingUnit = "nardol-gaming.target";
+    };
+  };
 
   # Quieter fans, programmed into the Super I/O chip so nothing has to run to
   # keep them that way. Measured 2026-09-17: 40% off the CPU cooler and half off

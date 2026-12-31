@@ -30,6 +30,7 @@
     ./skip-bad-core.nix
     ./power-cap.nix
     ../../../modules/nixos/fleet/nvidia-headless.nix
+    ../../../modules/nixos/fleet/gpu-seats.nix
     ../../../modules/nixos/fleet/disk-health.nix
     ../../../modules/nixos/fleet/vram-temp.nix
     ../../../users/edgar
@@ -47,6 +48,9 @@
   # The hub on minas-tirith starts polling erelas only once it is named in
   # hosts/nixos/minas-tirith/beszel-systems.nix, after the install.
   fleet.metrics.enable = true;
+
+  # Both cards' state for the Amon Dîn menu (lib/gpu-seats.nix), read-only.
+  fleet.gpuSeats.enable = true;
 
   # SMART into the fleet's Scrutiny on minas-tirith over the tailnet.
   fleet.diskHealth = {
