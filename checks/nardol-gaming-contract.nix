@@ -210,8 +210,18 @@ let
     || !lib.elem "nardol-gaming.target" handover.before
     || !lib.elem "nardol-inference-restore.service" handover.after
     || !(handover.serviceConfig.RemainAfterExit or false)
-    || (handover.serviceConfig.TimeoutStartSec or "") != "240s"
+    || (handover.serviceConfig.TimeoutStartSec or "") != "1140s"
     || !lib.hasInfix "systemctl stop docker-ikllama.service" handover.script
+    # A game takes the card from training too: the run saves before the release
+    # probe, and carries on when gaming ends. A model never loads over a run.
+    || !lib.hasInfix "systemctl stop gpu-train-nardol-4090.service" handover.script
+    || !lib.hasInfix "start --no-block \${trainUnit} || true" (
+      builtins.readFile ../hosts/nixos/nardol/gaming-arbitration.nix
+    )
+    || !lib.hasInfix "seatctl nardol-4090 may-load" (
+      toString (inferenceService.serviceConfig.ExecCondition or "")
+    )
+    || !lib.hasInfix "inference-gaming-gate.sh" (toString cfg.fleet.gpuServe.external.nardol-4090.gate)
     || !lib.hasInfix "= active ]; then" handover.script
     || !lib.elem "nardol-gaming.target" restore.partOf
     || !lib.elem "nardol-gaming.target" restore.wantedBy

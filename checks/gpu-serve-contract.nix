@@ -69,6 +69,7 @@ let
   ) (lib.attrNames models);
 
   erelas = nixosConfigurations.erelas.config;
+  nardol = nixosConfigurations.nardol.config;
   id = "erelas-3090";
   mine = models.${id};
   other = lib.head (lib.remove mine.default (lib.attrNames mine.models));
@@ -123,12 +124,17 @@ else
       lock = lib.head (lib.findFirst (s: s.id == id) null seats).locks;
       uuid = (lib.findFirst (s: s.id == id) null seats).uuid;
       inherit id other;
+      trainWatts = toString (mine.trainWatts or 0);
+      nardolScript = text nardol.fleet.gpuServe.package.text;
+      nardolSmi = text "${nardol.hardware.nvidia.package.bin}/bin/nvidia-smi";
+      nardolLocks = (lib.findFirst (s: s.id == "nardol-4090") null seats).locks;
       default = mine.default;
       defaultImage = mine.models.${mine.default}.image;
       otherImage = mine.models.${other}.image;
       passAsFile = [
         "script"
         "launcher"
+        "nardolScript"
       ];
     }
     ''
@@ -141,7 +147,7 @@ else
           -e "s|$smi|$t/bin/nvidia-smi|g" -e "s|$lock|$t/locks/gpu.lock|g" "$1"
       }
       # The host builds lint it, and this check does not build it for the host.
-      shellcheck "$scriptPath" || fail "seatctl would not build"
+      shellcheck "$scriptPath" "$nardolScriptPath" || fail "seatctl would not build"
       local_paths "$scriptPath" > seatctl; local_paths "$launcherPath" > launcher
       ! grep -qF -e /var/lib/gpu-seats -e "$lock" -e "$smi" seatctl launcher || fail "a host path survived"
       case "$condition" in */seatctl\ $id\ may-start) ;; *) fail "the unit starts without asking whether the card is taken" ;; esac
@@ -151,7 +157,9 @@ else
       fake docker 'echo "docker $*" >> '"$t"'/calls'
       fake curl 'exit 0'
       fake sleep 'exit 0'
-      fake nvidia-smi 'cat '"$t"'/apps'
+      fake systemd-inhibit 'echo "inhibit $*" >> '"$t"'/calls'
+      echo 280.00 > limit; echo 1 > used
+      fake nvidia-smi 'case "$*" in *compute-apps*) cat '"$t"'/apps ;; *power.limit*) cat '"$t"'/limit ;; *memory.used*) cat '"$t"'/used ;; *-pl*) echo "''${!#}" > '"$t"'/limit; echo "limit ''${!#}" >> '"$t"'/calls ;; esac'
       export PATH="$t/bin:$PATH" RUNTIME_DIRECTORY="$t/run/gpu-seat-$id"
       begin() { echo "$1" > unit; : > apps; : > calls; rm -rf state/* run/gpu-seat-$id/serving; }
       ctl() { bash ./seatctl "$@" > out 2>&1; }
@@ -219,6 +227,12 @@ else
 
       queue_up; wait $qpid || fail "the queue failed: $(cat queue.log)"
       grep -q "^stop gpu-seat-$id" calls || fail "trained beside a loaded model"
+      grep -q '^inhibit .*--what=sleep' calls || fail "the host could sleep during a run"
+      [ "$(cat limit)" = "$trainWatts" ] || fail "trained at the wrong power limit"
+      : > calls; SERVICE_RESULT=exec-condition ctl $id after-train; [ ! -s calls ] || fail "a skipped queue touched the card"
+      SERVICE_RESULT=success ctl $id after-train || fail "after-train failed"
+      [ "$(cat limit)" = 280 ] || fail "the power limit did not come back"
+      grep -q "^start --no-block gpu-seat-$id" calls || fail "the model does not come back after training"
       grep -qx "$t/runs/first $uuid $uuid 1" runs/first/ran || fail "the run was not told its folder and card"
       ls "$q/done" | grep -q -- '-first$' && ls "$q/done" | grep -q -- '-third$' || fail "finished runs are not in done"
       ls "$q/failed" | grep -q -- '-two$' && [ "$(wc -l < runs/second/ran)" = 1 ] || fail "a failed run must run once and move aside"
@@ -245,6 +259,31 @@ else
       kill -TERM $qpid; wait $qpid || fail "could not stop a waiting queue"; exec 9>&-
       ctl $id pause && ctl $id drop late || fail "could not drop a paused run"
       [ ! -e "$q/paused" ] && [ -e runs/late/run.sh ] || fail "drop left a pause behind, or touched the folder"
+
+      # Something that is not a compute program, such as a game, holds memory.
+      begin active; run big 'echo ran > ran'; ctl $id train "$t/runs/big"; echo 6000 > used
+      queue_up; $real/sleep 0.5; [ ! -e runs/big/ran ] || fail "trained on top of a game"
+      echo 700 > used; wait $qpid; [ -e runs/big/ran ] || fail "did not start once the memory was free"
+
+      # nardol: another module's model server, and a gate that games close.
+      sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$tunit|$t/run/\$tunit|g" \
+        -e "s|$nardolSmi|$t/bin/nvidia-smi|g" -e "s|^\( *\)gate=(.*|\1gate=($t/bin/gate)|" "$nardolScriptPath" > nardolctl
+      for l in $nardolLocks; do sed -i "s|$l|$t/locks/none|g" nardolctl; done
+      grep -q "gate=($t/bin/gate)" nardolctl || fail "nardol's queue has no gate"
+      n=nardol-4090; mkdir -p "$t/run/gpu-train-$n"; nctl() { bash ./nardolctl "$@" > out 2>&1; }
+      begin inactive; run game 'echo ran > ran'; fake gate 'exit 1'
+      nctl $n train "$t/runs/game" || fail "nardol does not queue"
+      [ "$(nctl $n who-trains; cat out)" = game ] && ! nctl $n may-load || fail "a model could load over a queued run"
+      : > calls; bash ./nardolctl $n run-queue > queue.log 2>&1 & qpid=$!
+      until_true grep -qs '^state=waiting$' "$t/run/gpu-train-$n/current"; $real/sleep 0.3
+      [ ! -e runs/game/ran ] && [ ! -s calls ] || fail "did not wait for the game"
+      nctl $n training-now; [ ! -s out ] || fail "a waiting run was called training"
+      fake gate 'exit 0'; wait $qpid; [ -e runs/game/ran ] || fail "did not train after the game"
+      grep -q '^stop docker-ikllama$' calls || fail "trained beside nardol's model"
+      nctl $n may-load || fail "nardol's model cannot come back"
+      : > calls; fake gate 'exit 1'; nctl $n after-train; ! grep -q '^start' calls || fail "asked for the model back during a game"
+      fake gate 'exit 0'; nctl $n after-train; grep -q '^start --no-block docker-ikllama$' calls || fail "nardol's model does not come back"
+      ! nctl $n free || fail "nardol's models are not switched here"
 
       # A server that dies must be reported, not waited for.
       fake sleep 'exit 0'

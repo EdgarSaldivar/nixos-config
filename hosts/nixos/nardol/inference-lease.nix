@@ -51,6 +51,7 @@ in
           --known-profiles ${lib.concatStringsSep "," (lib.attrNames profileData.profiles)} \
           --gaming-unit nardol-gaming.target \
           --inference-unit ${inferenceUnit} \
+          --training-unit gpu-train-nardol-4090.service \
           --serving-state /run/nardol-inference/serving \
           --user-profiles-dir /var/lib/nardol-inference/profiles.d
       '';

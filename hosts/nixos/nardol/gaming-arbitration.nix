@@ -29,6 +29,8 @@ let
   cfg = config.nardol.inference;
   # One unit for every profile and engine; see `containerName` in ./inference.nix.
   inferenceUnit = "docker-${cfg.containerName}.service";
+  # The training queue (modules/nixos/fleet/gpu-serve.nix).
+  trainUnit = "gpu-train-nardol-4090.service";
 in
 lib.mkIf cfg.enable {
   systemd.targets.nardol-gaming = {
@@ -65,13 +67,19 @@ lib.mkIf cfg.enable {
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      # The inference stop can take 120 s; the GPU release probe gets another
-      # 120 s after that instead of sharing the same deadline.
-      TimeoutStartSec = "240s";
+      # A training run gets 15 minutes to save, the inference stop can take
+      # 120 s, and the GPU release probe gets another 120 s after that instead
+      # of sharing the same deadline.
+      TimeoutStartSec = "1140s";
     };
     script = ''
       set -eu
       smi=${config.hardware.nvidia.package.bin}/bin/nvidia-smi
+
+      # A run that is training saves first, and stays first in its queue. Nothing
+      # is stopped when no run has the card. Before inference, because the end
+      # of the queue asks for the model back; the claim above refuses that.
+      ${pkgs.systemd}/bin/systemctl stop ${trainUnit}
 
       # A synchronous stop also cancels a concurrent activation start. This
       # must finish before the GPU probe and before gaming.target is reached.
@@ -159,6 +167,10 @@ lib.mkIf cfg.enable {
         fi
         # --no-block: this runs inside the target's own transaction, and waiting
         # on a unit that orders itself after that transaction deadlocks.
+        # A run that the game interrupted carries on, and then the model's own
+        # start is skipped; it comes back after the queue. Two calls: a failure
+        # to start one must not cost the other.
+        ${pkgs.systemd}/bin/systemctl start --no-block ${trainUnit} || true
         exec ${pkgs.systemd}/bin/systemctl start --no-block ${inferenceUnit}
       '';
     };

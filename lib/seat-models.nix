@@ -9,7 +9,8 @@
 # shown in the menu and serves nothing.
 #
 # `train = true` lets training runs queue for the card (`seatctl <card> train`).
-# A card may have only that, and serve nothing.
+# A card may have only that, and serve nothing. `trainWatts` lowers its power
+# limit while a run has the card.
 #
 # Fields of a model: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
 # and what that engine's file lists as required. Paths are relative to the
@@ -21,8 +22,18 @@
     models = { };
   };
 
+  # Dungeon Scriber has first call on this one. Its models are
+  # lib/inference-profiles.nix, switched with nardol-model.
+  nardol-4090 = {
+    train = true;
+    models = { };
+  };
+
   erelas-3090 = {
     train = true;
+    # While training only. At the card's own 280 W its memory reached 94 C within
+    # a minute of training (2026-12-31); edoras's peaked at 88 C at 250 W.
+    trainWatts = 250;
     port = 8080;
     default = "qwen4-35b-a3b-vision";
     models = {

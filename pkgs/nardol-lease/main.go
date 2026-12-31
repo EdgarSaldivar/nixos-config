@@ -52,6 +52,7 @@ var (
 	userProfiles  = flag.String("user-profiles-dir", "", "directory of tried profiles (<name>.json) added with nardol-model try")
 	gamingUnit    = flag.String("gaming-unit", "nardol-gaming.target", "systemd gaming unit")
 	inferenceUnit = flag.String("inference-unit", "docker-ikllama.service", "systemd inference unit")
+	trainingUnit  = flag.String("training-unit", "", "systemd unit of the GPU's training queue")
 	servingState  = flag.String("serving-state", "/run/nardol-inference/serving", "what the launcher actually started")
 )
 
@@ -195,6 +196,8 @@ func statusSnapshot(
 		return map[string]any{"state": "ready", "detail": "inference endpoint healthy", "model_profile": model}
 	case inferenceState == "active" || inferenceState == "activating":
 		return map[string]any{"state": "loading", "detail": "inference service loading", "model_profile": model}
+	case *trainingUnit != "" && unitState(*trainingUnit) == "active":
+		return map[string]any{"state": "training", "detail": "a training run has the GPU", "model_profile": model}
 	default:
 		return map[string]any{"state": "degraded", "detail": "inference service unavailable", "model_profile": model}
 	}

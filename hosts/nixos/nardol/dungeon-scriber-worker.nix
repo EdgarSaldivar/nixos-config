@@ -228,8 +228,10 @@ in
 
     yieldUnits = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = lib.optional inference.enable inferenceUnit;
-      defaultText = lib.literalExpression "[ <the inference unit, every engine> ]";
+      default =
+        lib.optional inference.enable inferenceUnit
+        ++ lib.optional config.fleet.gpuServe.enable "gpu-train-nardol-4090.service";
+      defaultText = lib.literalExpression "[ <the inference unit, every engine> <the training queue> ]";
       description = ''
         Units that outrank the worker. While any is active or starting the worker
         does not start, and the guard stops a running worker.

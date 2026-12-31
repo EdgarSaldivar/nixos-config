@@ -148,6 +148,11 @@ func TestTheTrainingQueue(t *testing.T) {
 	if s := first(f); s.Mode != "job" || s.Name != "other-job.sh" || s.Managed || s.Waiting != 2 {
 		t.Fatalf("waiting: %+v", s)
 	}
+	f.units["game.target"] = "active"
+	if s := first(f); s.Mode != "gaming" || s.Waiting != 2 {
+		t.Fatalf("a game: %+v", s)
+	}
+	delete(f.units, "game.target")
 	f.files["/train"] = "name=recaps-v2\nstate=training\npercent=62\nleft_s=900\n"
 	if s := first(f); s.Mode != "training" || s.Name != "recaps-v2" || !s.Managed || s.Waiting != 1 || *s.Percent != 62 || *s.LeftS != 900 {
 		t.Fatalf("training: %+v", s)

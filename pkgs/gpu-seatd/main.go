@@ -262,6 +262,14 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 		}
 	}
 
+	// Said in every mode: a game leaves an interrupted run at the front.
+	names, paused := queue(h, s)
+	if paused {
+		st.Paused = names[0]
+	} else {
+		st.Waiting = len(names)
+	}
+
 	// A game wins over everything, as it does on the host itself.
 	if s.GamingUnit != "" {
 		if state := h.unitState(s.GamingUnit); running(state) || state == "deactivating" {
@@ -270,10 +278,6 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 		}
 	}
 
-	names, paused := queue(h, s)
-	if paused {
-		st.Paused = names[0]
-	}
 	// Our own queue says more about its run than the lock and the process do.
 	// While it waits for someone else's job, that job is what has the card.
 	if run := currentRun(h, s); run != nil && run["state"] != "waiting" {
@@ -282,10 +286,6 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 		st.Managed, st.Waiting = true, max(len(names)-1, 0)
 		return st
 	}
-	if !paused {
-		st.Waiting = len(names)
-	}
-
 	// A held lock means a job owns the card, even between its steps when no
 	// process is on the GPU.
 	for _, path := range s.Locks {
