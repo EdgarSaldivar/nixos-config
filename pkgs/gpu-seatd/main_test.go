@@ -51,7 +51,8 @@ func (f fake) host() host {
 			}
 			return nil, os.ErrNotExist
 		},
-		list: func(d string) []string { return f.dirs[d] },
+		list:   func(d string) []string { return f.dirs[d] },
+		canRun: func(p string) bool { _, ok := f.files[p]; return ok },
 		lockID: func(p string) (string, error) {
 			if s, ok := f.locks[p]; ok {
 				return s, nil
@@ -69,7 +70,7 @@ func idle() fake {
 }
 
 var testConfig = config{Host: "h", DockerRoot: "/d", Seats: []seatConfig{
-	{ID: "a", Card: "A", UUID: cardA, Locks: []string{"/a.lock"}, InferenceUnit: "model.service", HealthURL: "http://x", ServingFile: "/serving", GamingUnit: "game.target", TrainFile: "/train", TrainDir: "/q"},
+	{ID: "a", Card: "A", UUID: cardA, Locks: []string{"/a.lock"}, InferenceUnit: "model.service", HealthURL: "http://x", ServingFile: "/serving", GamingUnit: "game.target", TrainFile: "/train", TrainDir: "/q", RunsDir: "/runs"},
 	{ID: "b", Card: "B", UUID: cardB},
 }}
 
@@ -168,6 +169,43 @@ func TestTheTrainingQueue(t *testing.T) {
 	f.units["model.service"], f.healthy = "active", true
 	if s := first(f); s.Mode != "serving" || s.Paused != "recaps-v2" || s.Waiting != 0 {
 		t.Fatalf("paused: %+v", s)
+	}
+}
+
+func TestRunsThatCanBeStarted(t *testing.T) {
+	f := idle()
+	f.dirs = map[string][]string{
+		"/runs":     {"again", "bad name", "boards", "finished", "no-script", "recaps-v2"},
+		"/q/queue":  {"17-boards"},
+		"/q/done":   {"15-finished"},
+		"/q/failed": {"16-again"},
+	}
+	for _, n := range []string{"again", "bad name", "boards", "finished", "recaps-v2"} {
+		f.files["/runs/"+n+"/run.sh"] = ""
+	}
+	if s := first(f); strings.Join(s.Ready, " ") != "again recaps-v2" || strings.Join(s.Failed, " ") != "again" {
+		t.Fatalf("%+v", s)
+	}
+	// Also during a game: the run then waits for it to end.
+	f.units["game.target"] = "active"
+	if s := first(f); s.Mode != "gaming" || len(s.Ready) != 2 {
+		t.Fatalf("%+v", s)
+	}
+	if s := snapshot(f.host(), testConfig)[1]; s.Ready != nil {
+		t.Fatalf("a card that does not train offered a run: %+v", s)
+	}
+}
+
+func TestOnlyAnExecutableCanRun(t *testing.T) {
+	dir := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"yes": 0o755, "no": 0o644} {
+		if err := os.WriteFile(dir+"/"+name, nil, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	can := realHost("").canRun
+	if !can(dir+"/yes") || can(dir+"/no") || can(dir) || can(dir+"/gone") {
+		t.Fatal("wrong")
 	}
 }
 

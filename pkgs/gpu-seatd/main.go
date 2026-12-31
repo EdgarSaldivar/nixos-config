@@ -46,7 +46,8 @@ type seatConfig struct {
 	ServingFile   string `json:"servingFile"` // or where the launcher records it
 	GamingUnit    string `json:"gamingUnit"`
 	TrainFile     string `json:"trainFile"` // the run that has the card, while one does
-	TrainDir      string `json:"trainDir"`  // the queue: queue/<number>-<name>, and paused
+	TrainDir      string `json:"trainDir"`  // the queue: queue/<number>-<name>, done, failed, and paused
+	RunsDir       string `json:"runsDir"`   // folders with a run.sh, offered to start
 }
 
 type config struct {
@@ -67,6 +68,8 @@ type seatStatus struct {
 	Managed  bool     `json:"managed,omitempty"` // the training queue's own run, so it can be paused
 	Waiting  int      `json:"waiting,omitempty"` // runs behind the current one
 	Paused   string   `json:"paused,omitempty"`  // the run a pause holds
+	Ready    []string `json:"ready,omitempty"`   // runs that can be started here
+	Failed   []string `json:"failed,omitempty"`  // those of them that failed last time
 	UsedMiB  *float64 `json:"used_mib,omitempty"`
 	TotalMiB *float64 `json:"total_mib,omitempty"`
 	TempC    *float64 `json:"temp_c,omitempty"`
@@ -91,6 +94,7 @@ type host struct {
 	readFile  func(path string) ([]byte, error)
 	lockID    func(path string) (string, error) // "maj:min:inode" as /proc/locks prints it
 	list      func(dir string) []string         // file names, sorted
+	canRun    func(path string) bool            // an executable file
 }
 
 func number(s string) *float64 {
@@ -163,6 +167,7 @@ var (
 	containerID = regexp.MustCompile(`docker-([0-9a-f]{64})\.scope`)
 	trains      = regexp.MustCompile(`(?i)(^|[^a-z])(train|training|trainer|finetune|fine-tune|qlora|sft)([^a-z]|$)`)
 	safeName    = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+	runName     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$`) // what seatctl accepts
 )
 
 // describe names the program behind a PID and says whether it looks like
@@ -229,6 +234,40 @@ func queue(h host, s seatConfig) (names []string, paused bool) {
 	return names, err == nil && len(names) > 0
 }
 
+// maxReady keeps the menu, and this answer, short.
+const maxReady = 12
+
+// ready lists the runs in RunsDir that are neither queued nor finished, and
+// which of those failed. A folder seatctl would refuse is not offered.
+func ready(h host, s seatConfig) (names, failed []string) {
+	if s.RunsDir == "" || s.TrainDir == "" {
+		return nil, nil
+	}
+	in := func(state string) map[string]bool {
+		found := map[string]bool{}
+		for _, f := range h.list(filepath.Join(s.TrainDir, state)) {
+			if _, name, ok := strings.Cut(f, "-"); ok {
+				found[name] = true
+			}
+		}
+		return found
+	}
+	queued, done, broke := in("queue"), in("done"), in("failed")
+	for _, name := range h.list(s.RunsDir) {
+		if len(names) == maxReady {
+			break
+		}
+		if queued[name] || done[name] || !runName.MatchString(name) || !h.canRun(filepath.Join(s.RunsDir, name, "run.sh")) {
+			continue
+		}
+		names = append(names, name)
+		if broke[name] {
+			failed = append(failed, name)
+		}
+	}
+	return names, failed
+}
+
 // currentRun reads what the training queue says it is doing, as key=value lines.
 func currentRun(h host, s seatConfig) map[string]string {
 	if s.TrainFile == "" {
@@ -269,6 +308,7 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 	} else {
 		st.Waiting = len(names)
 	}
+	st.Ready, st.Failed = ready(h, s)
 
 	// A game wins over everything, as it does on the host itself.
 	if s.GamingUnit != "" {
@@ -417,6 +457,10 @@ func realHost(smi string) host {
 				names = append(names, e.Name())
 			}
 			return names
+		},
+		canRun: func(path string) bool {
+			st, err := os.Stat(path)
+			return err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0
 		},
 		lockID: func(path string) (string, error) {
 			var st syscall.Stat_t
