@@ -134,6 +134,11 @@ let
           )
         } \
         --arg act ${amonDinSeat}/bin/amon-din-seat \
+        --argjson notes ${
+          lib.escapeShellArg (
+            builtins.toJSON (lib.mapAttrs (_: s: s.note) (lib.filterAttrs (_: s: s ? note) seatModels))
+          )
+        } \
         --argjson menus ${
           lib.escapeShellArg (
             builtins.toJSON (
@@ -142,7 +147,7 @@ let
                 map (name: {
                   inherit name;
                   inherit (s.models.${name}) label summary;
-                }) ([ s.default ] ++ lib.remove s.default (lib.attrNames s.models))
+                }) (lib.sort (a: _: a == s.default) (lib.attrNames s.models))
               ) (lib.filterAttrs (_: s: s.models != { }) seatModels)
             )
           )
@@ -186,7 +191,8 @@ let
             ($menus[$s.id] // empty | . as $models
               | if ["serving", "loading", "failed", "free"] | index($r.mode) then
                   ($models[] | "--\(.label)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
-                  (if $r.mode == "free" then empty else "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" end)
+                  (if $r.mode == "free" then empty else "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" end),
+                  ($notes[$s.id] // empty | "--\(.) | color=secondaryLabelColor size=11")
                 elif $r.managed then "--Pause the training to serve a model here | color=secondaryLabelColor size=11"
                 else "--Something else has this card, so it cannot serve now | color=secondaryLabelColor size=11" end)
           end'

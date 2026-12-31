@@ -6,7 +6,8 @@
 # lib/inference-profiles.nix): Qwen3.5-9B with vision, 32 requests at once
 # and 1 MP images (4 requests and 4 MP images on this host; see below),
 # 16k each, prefix caching. Unlike nardol there is no model menu, no gaming
-# arbitration and no wake lease: this host serves one thing and stays up.
+# arbitration and no wake lease: this card serves one thing and stays up, unless
+# it is set to free. The 3090's models are in lib/seat-models.nix.
 # Changing the model is editing `profileName` and measuring again.
 #
 # ⛔ NOTHING LISTENS ON THE LAN. Docker publishes on 127.0.0.1 only, and
@@ -174,6 +175,8 @@ in
     startLimitBurst = 5;
     startLimitIntervalSec = 600;
     serviceConfig = {
+      # Skipped while the card is set to free in Amon Dîn, or a job has it.
+      ExecCondition = "${config.fleet.gpuServe.command} edoras-a4000 may-start";
       Restart = "on-failure";
       RestartSec = "30s";
       # A first start pulls the image and compiles CUDA graphs.
@@ -181,6 +184,10 @@ in
       TimeoutStopSec = 120;
     };
   };
+
+  # Stopped and brought back with `seatctl edoras-a4000 free | restore`, and from
+  # the menu. Nothing else about it is switchable.
+  fleet.gpuServe.external.edoras-a4000.unit = "docker-${containerName}";
 
   fleet.gpuSeats.seats.edoras-a4000 = {
     inferenceUnit = "docker-${containerName}.service";
