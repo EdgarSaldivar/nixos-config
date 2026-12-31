@@ -1,0 +1,36 @@
+# Offline candidate only. Not included in the household catalog or k3s delivery.
+# Prerequisites and source references: README.md in this directory.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-app-to-acquisition-candidate
+  namespace: bookorbit
+spec:
+  podSelector:
+    matchLabels:
+      app: bookorbit
+  policyTypes:
+    - Egress
+  egress:
+    # prowlarr.media Service -> prowlarr Pod's named http port.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: prowlarr
+      ports:
+        - protocol: TCP
+          port: 9696
+    # gluetun.books Service -> qbittorrent-books in the shared books-netns Pod.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: books
+          podSelector:
+            matchLabels:
+              app: books-netns
+      ports:
+        - protocol: TCP
+          port: 8080
