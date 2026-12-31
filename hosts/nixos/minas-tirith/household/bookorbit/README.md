@@ -74,6 +74,25 @@ alias, exact network edges, route declaration, and the setup-status acceptance
 rule without cluster or registry
 access. It does not prove provisioning or live policy enforcement.
 
+## Acquisition inventory report
+
+`acquisition_readiness.py` uses `psql` and the caller's existing libpq connection
+settings (including `PGDATABASE=bookorbit`) to count rows in six verified
+BookOrbit tables. With authorized database access, run from the repository root:
+
+```sh
+python3 hosts/nixos/minas-tirith/household/bookorbit/acquisition_readiness.py
+```
+
+It prints only aggregate counts and explicit blockers as JSON. The query uses a
+single read-only PostgreSQL snapshot, accepts no connection string argument, and
+does not print `psql` errors or row contents. The report always says `blocked`:
+counts do not prove integration configuration, connectivity, request completion,
+or a usable library destination. The declared network policy has no acquisition
+egress. Keep acquisition disabled; any enabling change needs separate review and
+end-to-end verification. Run the report's offline tests with
+`python3 hosts/nixos/minas-tirith/household/bookorbit/test_acquisition_readiness.py`.
+
 ## Login publication and rollback
 
 The sole local admin is provisioned separately, and live registration must stay
