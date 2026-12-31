@@ -10,25 +10,25 @@
   # The release is pinned and its secrets exist (secrets/dungeon-scriber.yaml), but it is
   # Enabled and served over tailnet HTTPS (tailscale serve on minas).
   #
-  # Image published from reviewed Dungeon Scriber commit 67a609af52d61d053ea08511efa041d4f1d591a0: 8cf1805c plus rules
-  # engine item E16. Casting a range-Self spell on oneself ("On me") keeps its effect in both
-  # rulebooks (Shield, Blur, Mirror Image, False Life, Expeditious Retreat, Fire Shield, See
-  # Invisibility, Divine Favor, Alter Self, Holy Aura and, in SRD 5.2.1, Shillelagh), with values
-  # from each SRD's own text (CC-BY-4.0). A new cast on oneself of a spell that keeps nothing is
-  # refused; stored casts replay unchanged. A character holding one of these effects needs a new
-  # app capability until the effect ends, and an older app is told to update instead of being
-  # sent it. Roll forward only: once one such cast is stored, that character does not open on
-  # 8cf1805c until the API rolls forward again. No migration (still 65). The character catalogs'
-  # pinned hashes are unchanged. The model registry, settings and secrets are unchanged.
+  # Image published from reviewed Dungeon Scriber commit c6ac18e045ff58ee4283f6af52e84844f9164361: 67a609af plus four server
+  # changes. A stretch of speech the table held is now left out for the DM too, in every reader
+  # (transcripts, moments, cards, corrections, the night digest and exports); the stored copies are
+  # unchanged and are served to no one. A repeated recording link that carries the recording's end
+  # now closes a recording the phone lost track of, and a new route lets a phone ask where its own
+  # recording is. The rules engine decides schema choices without throwing (no answer changes), and
+  # the stored-character replay tool shares one engine per rulebook. No migration (still 65). The
+  # character catalogs' pinned hashes are unchanged. The model registry, settings and secrets are
+  # unchanged.
   # GitHub Actions was unavailable, so the image was built from a clean `git archive` of that
   # commit with `docker buildx` (linux/amd64, min provenance) on the owner's build host and pushed
   # to the same package. Its org.opencontainers.image.revision label matches the commit (User
   # node, WorkingDir /app, Cmd node apps/api/dist/server.js). The package is private, so pulls
   # need the dungeon-scriber-registry Secret, and the runbook proves a pull of this digest with it
-  # on the API's node before the switch. The previous image is 8cf1805c (sha256:d91ae628…); a
-  # rollback to it needs no down migration, and is safe only until the first such cast is
-  # stored. The earlier releases' rollback notes still apply below that. No production worker
-  # runs, and nardol's worker pin is unchanged.
+  # on the API's node before the switch. The previous image is 67a609af (sha256:af85c47e…); a
+  # rollback to it needs no down migration and loses nothing stored, but on it a DM sees held
+  # speech again where a stored copy still holds it. The earlier releases' rollback notes still
+  # apply below that (E16: roll forward only past 8cf1805c once an On me cast is stored). No
+  # production worker runs, and nardol's worker pin is unchanged.
   staged = true;
   enabled = true;
   # Set only after secrets/dungeon-scriber.yaml exists with every key the runbook
@@ -38,9 +38,9 @@
   # Turns the api-tailnet Service into a NodePort. minas' raw-table gate for this port
   # is installed unconditionally, so it is already in place before this is raised.
   tailnetExposure = true;
-  gitRevision = "67a609af52d61d053ea08511efa041d4f1d591a0";
-  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:af85c47e363d58662ffb870444c33368b407ff58a9d345cf96d69df15ff2f181";
-  apiImageRevision = "67a609af52d61d053ea08511efa041d4f1d591a0";
+  gitRevision = "c6ac18e045ff58ee4283f6af52e84844f9164361";
+  apiImage = "ghcr.io/edgarsaldivar/dungeon-scriber-api@sha256:cdb81e82c2af100cf2828581bfd26c62e11d703d59ba748790f08606a61c1216";
+  apiImageRevision = "c6ac18e045ff58ee4283f6af52e84844f9164361";
 
   # ADR 0010 §6: placement, storage and endpoints are configuration, not literals
   # scattered through the manifest. The template, the minas firewall gate, the
