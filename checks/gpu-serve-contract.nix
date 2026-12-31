@@ -142,6 +142,8 @@ else
         shellcheck
       ];
       script = text seatctl.text;
+      # `text` drops what seatctl depends on, and `new` copies from here.
+      runKit = "${../pkgs/seat-run}";
       launcher = text erelas.systemd.services."gpu-seat-${id}".script;
       condition = text erelas.systemd.services."gpu-seat-${id}".serviceConfig.ExecCondition;
       smi = text "${erelas.hardware.nvidia.package.bin}/bin/nvidia-smi";
@@ -238,7 +240,7 @@ else
 
       begin active; mkdir -p runs/empty
       ! ctl $id train "$t/runs/empty" || fail "queued a folder without run.sh"
-      run first 'echo "$PWD $SEAT_GPU $CUDA_VISIBLE_DEVICES $SEAT_LOCK_HELD" > ran; echo secret >> ran; '"$real"'/sleep 4 & exit 0'
+      run first 'echo "$PWD $SEAT_GPU $CUDA_VISIBLE_DEVICES $SEAT_DEVICE $SEAT_LOCK_HELD" > ran; echo secret >> ran; '"$real"'/sleep 4 & exit 0'
       run second 'echo ran >> ran; exit 3'; run third 'echo ran > ran'
       ! ctl $id train "$t/runs/first" 'a b' || fail "accepted a bad name"
       [ ! -e "$q" ] || fail "a refused run was queued"
@@ -261,13 +263,18 @@ else
       SERVICE_RESULT=success ctl $id after-train || fail "after-train failed"
       [ "$(cat limit)" = 280 ] || fail "the power limit did not come back"
       grep -q "^start --no-block gpu-seat-$id" calls || fail "the model does not come back after training"
-      grep -qx "$t/runs/first $uuid $uuid 1" runs/first/ran || fail "the run was not told its folder and card"
+      grep -qx "$t/runs/first $uuid $uuid nvidia.com/gpu=$uuid 1" runs/first/ran || fail "the run was not told its folder and card"
       ls "$q/done" | grep -q -- '-first$' && ls "$q/done" | grep -q -- '-third$' || fail "finished runs are not in done"
       ls "$q/failed" | grep -q -- '-two$' && [ "$(wc -l < runs/second/ran)" = 1 ] || fail "a failed run must run once and move aside"
       # The first run left a program behind for a while. It must not keep the lock.
       ! locked || fail "a run inherited the card's lock"
       ! ctl $id may-train || fail "an empty queue would start"
       ctl $id may-start || fail "the model cannot come back after training"
+
+      # A new run folder: complete, but not offered until it is filled in.
+      ctl new fresh && [ -f runs/fresh/seat_run.py ] && [ -f runs/fresh/run.sh ] && [ ! -x runs/fresh/run.sh ] || fail "could not make a run folder"
+      ! ctl new fresh || fail "overwrote a run folder"; ! ctl new ../x || fail "made a folder outside the training folder"
+      ! ctl $id train fresh || fail "queued a run nobody filled in"
 
       # Pause: the run is told, saves, stays first, and the model may load again.
       begin active; run long 'trap "echo saved > saved; exit 85" TERM; [ ! -e saved ] || exit 0; echo "50 200" > progress; while :; do '"$real"'/sleep 0.05; done'
@@ -299,7 +306,7 @@ else
       for l in $nardolLocks; do sed -i "s|$l|$t/locks/none|g" nardolctl; done
       grep -q "gate=($t/bin/gate)" nardolctl || fail "nardol's queue has no gate"
       n=nardol-4090; mkdir -p "$t/run/gpu-train-$n"; nctl() { bash ./nardolctl "$@" > out 2>&1; }
-      begin inactive; run game 'echo ran > ran'; fake gate 'exit 1'
+      begin inactive; run game 'echo "$SEAT_DEVICE" > ran'; fake gate 'exit 1'
       nctl $n train "$t/runs/game" || fail "nardol does not queue"
       [ "$(nctl $n who-trains; cat out)" = game ] && ! nctl $n may-load || fail "a model could load over a queued run"
       : > calls; bash ./nardolctl $n run-queue > queue.log 2>&1 & qpid=$!
@@ -307,6 +314,7 @@ else
       [ ! -e runs/game/ran ] && [ ! -s calls ] || fail "did not wait for the game"
       nctl $n training-now; [ ! -s out ] || fail "a waiting run was called training"
       fake gate 'exit 0'; wait $qpid; [ -e runs/game/ran ] || fail "did not train after the game"
+      grep -qx nvidia.com/gpu=all runs/game/ran || fail "nardol's containers know its card only as all"
       grep -q '^stop docker-ikllama$' calls || fail "trained beside nardol's model"
       nctl $n may-load || fail "nardol's model cannot come back"
       : > calls; fake gate 'exit 1'; nctl $n after-train; ! grep -q '^start' calls || fail "asked for the model back during a game"
