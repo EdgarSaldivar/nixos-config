@@ -65,11 +65,12 @@ type seatStatus struct {
 	Profile  string   `json:"profile,omitempty"` // served profile
 	Percent  *float64 `json:"percent,omitempty"` // of the training run
 	LeftS    *float64 `json:"left_s,omitempty"`
-	Managed  bool     `json:"managed,omitempty"` // the training queue's own run, so it can be paused
-	Waiting  int      `json:"waiting,omitempty"` // runs behind the current one
-	Paused   string   `json:"paused,omitempty"`  // the run a pause holds
-	Ready    []string `json:"ready,omitempty"`   // runs that can be started here
-	Failed   []string `json:"failed,omitempty"`  // those of them that failed last time
+	Managed  bool     `json:"managed,omitempty"`    // the training queue's own run, so it can be paused
+	Waiting  int      `json:"waiting,omitempty"`    // runs behind the current one
+	Paused   string   `json:"paused,omitempty"`     // the run a pause holds
+	PausedBy string   `json:"paused_why,omitempty"` // when the queue paused it by itself
+	Ready    []string `json:"ready,omitempty"`      // runs that can be started here
+	Failed   []string `json:"failed,omitempty"`     // those of them that failed last time
 	UsedMiB  *float64 `json:"used_mib,omitempty"`
 	TotalMiB *float64 `json:"total_mib,omitempty"`
 	TempC    *float64 `json:"temp_c,omitempty"`
@@ -220,18 +221,18 @@ func servedProfile(h host, s seatConfig) string {
 }
 
 // queue reports the runs of a card's training queue, first to last, and whether
-// a pause holds them.
-func queue(h host, s seatConfig) (names []string, paused bool) {
+// a pause holds them. A pause the queue made by itself says why.
+func queue(h host, s seatConfig) (names []string, paused bool, why string) {
 	if s.TrainDir == "" {
-		return nil, false
+		return nil, false, ""
 	}
 	for _, f := range h.list(filepath.Join(s.TrainDir, "queue")) {
 		if _, name, ok := strings.Cut(f, "-"); ok {
 			names = append(names, safeName.ReplaceAllString(name, ""))
 		}
 	}
-	_, err := h.readFile(filepath.Join(s.TrainDir, "paused"))
-	return names, err == nil && len(names) > 0
+	text, err := h.readFile(filepath.Join(s.TrainDir, "paused"))
+	return names, err == nil && len(names) > 0, strings.TrimSpace(string(text))
 }
 
 // maxReady keeps the menu, and this answer, short.
@@ -302,9 +303,9 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 	}
 
 	// Said in every mode: a game leaves an interrupted run at the front.
-	names, paused := queue(h, s)
+	names, paused, why := queue(h, s)
 	if paused {
-		st.Paused = names[0]
+		st.Paused, st.PausedBy = names[0], why
 	} else {
 		st.Waiting = len(names)
 	}

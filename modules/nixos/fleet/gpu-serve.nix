@@ -78,6 +78,13 @@ let
   # the hosts with two name theirs by UUID.
   byUuid = config.hardware.nvidia-container-toolkit.device-name-strategy == "uuid";
   deviceOf = s: "nvidia.com/gpu=${if byUuid then s.uuid else "all"}";
+  # The memory of a 3090 runs hotter than nvidia-smi can show, so a run there
+  # is watched through fleet.vramTemp. The other cards have no such reading.
+  heatOf =
+    s:
+    lib.optionalString (
+      s.card == "3090" && config.fleet.vramTemp.enable or false
+    ) "/run/vram-temp/rtx3090";
   nvidiaSmi = "${config.hardware.nvidia.package.bin}/bin/nvidia-smi";
 
   # The full `docker run` for one model on one card. Published on loopback only;
@@ -162,6 +169,7 @@ let
             models="${lib.concatStringsSep " " (lib.attrNames models.${s.id}.models)}"
             trains=${if models.${s.id}.train then "1" else "0"}
             watts=${toString models.${s.id}.trainWatts}
+            heat=${lib.escapeShellArg (heatOf s)}
             external=${lib.escapeShellArg (externalOf s).unit}
             gate=(${lib.escapeShellArgs (externalOf s).gate})
             locks=(${lib.escapeShellArgs s.locks})
@@ -314,7 +322,7 @@ let
           ;;
         pause)
           [ -n "$(next_run)" ] || { echo "$seat: nothing is training" >&2; exit 1; }
-          touch "$tdir/paused"
+          : > "$tdir/paused" # a pause of its own says why in here
           echo "$seat: saving $(run_name "$(next_run)")..."
           # Waits for the run to save. The unit's last step brings the model back.
           systemctl stop "$tunit"
@@ -408,6 +416,7 @@ let
             [ "$stopping" = 0 ] || kill -TERM "$child" 2>/dev/null || true
             began=$(date +%s)
             first=
+            hot=0
             while kill -0 "$child" 2>/dev/null; do
               # `progress` holds "<step> <steps>". The time left is judged from
               # the steps made since this start, so a resumed run is not off.
@@ -416,6 +425,15 @@ let
                 left=
                 [ "$step" -le "$first" ] || left=$(( ($(date +%s) - began) * (all - step) / (step - first) ))
                 say "$name" "$([ "$stopping" = 0 ] && echo training || echo saving)" $(( step * 100 / all )) "$left"
+              fi
+              # A minute at 98 C or more: two over the monitor's "hot" line, and
+              # under the 110 C where the card slows itself down.
+              if [ -n "$heat" ] && t=$(cat "$heat" 2>/dev/null) && [[ "$t" =~ ^[0-9]{1,3}$ ]] && [ "$t" -ge 98 ]; then hot=$((hot + 1)); else hot=0; fi
+              if [ "$hot" -ge 12 ] && [ "$stopping" = 0 ]; then
+                echo "$name: the card's memory stayed at 98 C or more for a minute ($t C now); pausing it" >&2
+                echo "its memory was too hot" > "$tdir/paused"
+                # The same way out as a pause by hand, with its time limit.
+                systemctl stop --no-block "$tunit"
               fi
               pause_for 5
             done
