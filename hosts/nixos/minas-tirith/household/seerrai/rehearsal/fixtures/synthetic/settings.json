@@ -1,0 +1,31 @@
+{
+  "main": {
+    "mediaServerType": 4
+  },
+  "plex": {},
+  "radarr": [],
+  "sonarr": [],
+  "backfill": {
+    "enabled": false,
+    "autoApprove": {
+      "enabled": false
+    },
+    "agent": {
+      "autoRun": false
+    },
+    "catchNew": {
+      "enabled": false
+    },
+    "replaceFailed": false,
+    "searchAfterArr": false,
+    "downloadCheck": {
+      "mode": "off"
+    },
+    "stepDown": {
+      "enabled": false
+    },
+    "archiveOrg": {
+      "enabled": false
+    }
+  }
+}

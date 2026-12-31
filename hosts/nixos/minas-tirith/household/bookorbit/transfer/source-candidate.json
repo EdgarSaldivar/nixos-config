@@ -1,0 +1,69 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolume",
+      "metadata": {
+        "name": "bookorbit-complete"
+      },
+      "spec": {
+        "accessModes": [
+          "ReadOnlyMany"
+        ],
+        "storageClassName": "",
+        "volumeMode": "Filesystem",
+        "capacity": {
+          "storage": "20Gi"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "claimRef": {
+          "namespace": "bookorbit",
+          "name": "bookorbit-complete"
+        },
+        "local": {
+          "path": "/storage/Media/Torrents/bookorbit-complete"
+        },
+        "nodeAffinity": {
+          "required": {
+            "nodeSelectorTerms": [
+              {
+                "matchExpressions": [
+                  {
+                    "key": "kubernetes.io/hostname",
+                    "operator": "In",
+                    "values": [
+                      "minas-tirith"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "namespace": "bookorbit",
+        "name": "bookorbit-complete"
+      },
+      "spec": {
+        "accessModes": [
+          "ReadOnlyMany"
+        ],
+        "storageClassName": "",
+        "volumeMode": "Filesystem",
+        "volumeName": "bookorbit-complete",
+        "resources": {
+          "requests": {
+            "storage": "20Gi"
+          }
+        }
+      }
+    }
+  ]
+}
