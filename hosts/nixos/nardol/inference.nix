@@ -25,7 +25,14 @@ let
   engine = import ../../../lib/inference-engine.nix { inherit lib; };
 
   # One file per engine; the older engines below move there as they are touched.
-  qengine = import ../../../lib/engines/qengine.nix;
+  engines = {
+    ninfer = import ../../../lib/engines/ninfer.nix;
+    qengine = import ../../../lib/engines/qengine.nix;
+  };
+  place = {
+    publish = toString cfg.port;
+    modelRoot = ggufRoot;
+  };
 
   ggufRoot = "${cfg.stateDir}/gguf";
   profileStateDir = builtins.dirOf cfg.profileStateFile;
@@ -226,35 +233,8 @@ let
       ]
       ++ llamaCppProfileArgs p;
 
-      ninfer = [
-        "--ulimit"
-        "memlock=-1"
-        "-p"
-        "${toString cfg.port}:8080"
-        "-v"
-        "${ggufRoot}:/models:ro"
-        p.image
-        "serve"
-        "/models/${p.ninferFile}"
-        "--model-id"
-        p.modelId
-        "--max-context"
-        (toString p.maxModelLen)
-        "--kv-dtype"
-        p.kvType
-        "--host"
-        "0.0.0.0"
-        "--port"
-        "8080"
-        "--default-max-tokens"
-        "32768"
-      ]
-      ++ p.extraArgs;
-
-      qengine = qengine.containerArgs {
-        inherit (cfg) port;
-        modelRoot = ggufRoot;
-      } p;
+      ninfer = engines.ninfer.containerArgs place p;
+      qengine = engines.qengine.containerArgs place p;
 
       vllm = engine.vllmContainerArgs cfg (toString cfg.port) p;
     }
