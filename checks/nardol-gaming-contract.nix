@@ -20,7 +20,7 @@ let
   # persistenced, and kernel-specific open modules all use that driver version.
   expectedNvidiaVersion = "595.99.02";
   wolf = cfg.virtualisation.oci-containers.containers.wolf;
-  expectedWolfImage = "ghcr.io/games-on-whales/wolf@sha256:ff82c125c9b79b2e9443de2b0eaec40c904edb03291680d408cccd57c1d59c76";
+  expectedWolfImage = "ghcr.io/games-on-whales/wolf@sha256:1e90e85a0527ea399e239efc9a1331d7fd702045c8540ec8cf0c816fdf090aa8";
   expectedPulseImage = "ghcr.io/games-on-whales/pulseaudio@sha256:5f05a7102bdb6c464a96cb33770eb10c7fb6ca0c007961e3edd5915907643bed";
   expectedEglVendorFiles = "/run/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/50_mesa.json";
   expectedNvrtcContainerPath = "/opt/nardol-nvrtc";
