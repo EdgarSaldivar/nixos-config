@@ -13,7 +13,7 @@
 # which trainer it uses is its own business. The contract is in
 # docs/operations/gpu-training.md.
 #
-#   sudo seatctl erelas-3090 train <folder> [name]
+#   sudo seatctl erelas-3090 train <folder> [name]   or a name in ~/training
 #   sudo seatctl erelas-3090 pause            save, stop, and serve again
 #   sudo seatctl erelas-3090 resume
 #   sudo seatctl erelas-3090 queue
@@ -59,6 +59,7 @@ let
     seppia = import ../../../lib/engines/seppia.nix;
   };
   stateDir = "/var/lib/gpu-seats";
+  runsDir = "${config.users.users.${cfg.trainUser}.home}/training";
   unitOf = s: "gpu-seat-${s.id}";
   trainUnitOf = s: "gpu-train-${s.id}";
   externalOf =
@@ -136,6 +137,7 @@ let
       STATE=${stateDir}
       TRAIN_USER=${lib.escapeShellArg cfg.trainUser}
       TRAIN_HOME=${lib.escapeShellArg config.users.users.${cfg.trainUser}.home}
+      RUNS=${lib.escapeShellArg runsDir}
       SEATS="${lib.concatMapStringsSep " " (s: s.id) seats}"
       load() {
         locks=()
@@ -253,6 +255,8 @@ let
       esac
       case "$verb" in
         train)
+          # A bare name is a folder in RUNS, which is also what the menu offers.
+          case "$want" in "" | . | .. | */*) ;; *) want=$RUNS/$want ;; esac
           folder=$(realpath -e "''${want:-/nonexistent}" 2>/dev/null) || { echo "no such folder: '$want'" >&2; exit 2; }
           [ -x "$folder/run.sh" ] || { echo "$folder has no executable run.sh" >&2; exit 2; }
           name=''${4:-$(basename "$folder")}
@@ -609,6 +613,7 @@ in
           // lib.optionalAttrs models.${s.id}.train {
             trainFile = "/run/${trainUnitOf s}/current";
             trainDir = "${stateDir}/${s.id}.train";
+            inherit runsDir;
           }
         )
       ) seats

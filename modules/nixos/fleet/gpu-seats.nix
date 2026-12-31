@@ -60,6 +60,7 @@ in
             servingFile = text "Where the unit's launcher records the profile it started, when it can vary.";
             trainFile = text "Where the training queue records the run that has this card.";
             trainDir = text "The training queue's own folder, for what is waiting or paused.";
+            runsDir = text "Folders with a run.sh, offered in the menu to start.";
             gamingUnit = text "The systemd unit that is active while games own this card.";
           };
         }

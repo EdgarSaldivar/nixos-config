@@ -178,6 +178,11 @@ let
             (if $r.managed then "--Pause training (saves first) | bash=\($act) param1=\($s.id) param2=pause terminal=false refresh=true sfimage=pause.fill" else empty end),
             (if $r.paused then "--Carry on training · \($r.paused | clean) | bash=\($act) param1=\($s.id) param2=resume terminal=false refresh=true sfimage=play.fill" else empty end),
             (if $r.waiting then "--\($r.waiting | tonumber) waiting to train | color=secondaryLabelColor size=11" else empty end),
+            # Only names seatctl accepts: a changed name would be another run.
+            ([$r.ready // [] | .[] | tostring | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$"))]
+              | if . == [] then empty else "--Train | sfimage=graduationcap",
+                  (.[] | . as $run | "----\($run)\(if $r.failed // [] | index($run) then " (failed last time)" else "" end) | bash=\($act) param1=\($s.id) param2=train param3=\($run) terminal=false refresh=true")
+                end),
             ($menus[$s.id] // empty | . as $models
               | if ["serving", "loading", "failed", "free"] | index($r.mode) then
                   ($models[] | "--\(.label)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
@@ -188,25 +193,26 @@ let
     '';
   };
 
-  # Change what one card outside nardol serves. SSH, because a person clicked;
+  # Change what one card outside nardol serves, or trains on any of them. SSH, because a person clicked;
   # the card list above never does.
   amonDinSeat = pkgs.writeShellApplication {
     name = "amon-din-seat";
     runtimeInputs = wakeInputs;
     text = ''
       set -euo pipefail
-      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | pause | resume}"; verb="''${2:?serve, free, restore, pause or resume}"; model="''${3:-}"
+      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | train <run> | pause | resume}"; verb="''${2:?serve, free, restore, train, pause or resume}"; what="''${3:-}"
       case "$seat" in
       ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") (
         lib.filter (s: seatModels ? ${s.id}) gpuSeats.seats
       )}
         *) echo "no such card: $seat" >&2; exit 2 ;;
       esac
-      case "$verb" in serve | free | restore | pause | resume) ;; *) echo "bad action" >&2; exit 2 ;; esac
-      [[ "$model" =~ ^[a-z0-9.-]{0,40}$ ]] || { echo "bad model name" >&2; exit 2; }
+      case "$verb" in serve | free | restore | train | pause | resume) ;; *) echo "bad action" >&2; exit 2 ;; esac
+      # It goes into a command line on the host.
+      [[ "$what" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,47})?$ ]] || { echo "bad name" >&2; exit 2; }
       ${wakeLib}
-      notify "$seat: $verb $model..."
-      if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $model" 2>&1); then
+      notify "$seat: $verb $what..."
+      if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $what" 2>&1); then
         notify "$out"
       else
         alert "Could not change $seat" "''${out//\"/}"; exit 1

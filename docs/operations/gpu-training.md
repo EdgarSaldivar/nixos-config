@@ -5,14 +5,17 @@ training runs, kept by [`gpu-serve.nix`](../../modules/nixos/fleet/gpu-serve.nix
 4090 and the 3090s of erelas and edoras.
 
 ```sh
-sudo seatctl erelas-3090 train ~/runs/recaps-v2     # queue a run; it starts when the card is free
+sudo seatctl erelas-3090 train recaps-v2            # queue ~/training/recaps-v2; a path works too
 sudo seatctl erelas-3090 queue
 sudo seatctl erelas-3090 pause                      # save, stop, and load the model again
 sudo seatctl erelas-3090 resume
 sudo seatctl erelas-3090 drop recaps-v2             # take a waiting or paused run out
 ```
 
-Pause and carry on are also in the card's submenu in Amon Dîn, with the progress.
+Amon Dîn's submenu for the card has pause and carry on, with the progress, and **Train**: every folder in
+`~/training` on that host with an executable `run.sh`, unless it is queued or finished. The status
+service reads the names without a login, so do not put anything private in one. A finished run is not
+offered again; give a new version a new name.
 
 The queue takes the card's job lock, stops the card's model, and starts the runs in order. The model
 loads again when the queue is empty or paused. It waits for a job that already has the lock, and for

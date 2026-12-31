@@ -142,7 +142,7 @@ else
       t=$PWD; mkdir -p bin state run/gpu-seat-$id locks; : > "$t/locks/gpu.lock"
       # Without its PATH line too: it names the host's own Linux programs.
       local_paths() {
-        sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$unit|$t/run/\$unit|g" \
+        sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|^RUNS=.*|RUNS=$t/runs|" -e "s|/run/\$unit|$t/run/\$unit|g" \
           -e "s|/run/\$tunit|$t/run/\$tunit|g" \
           -e "s|$smi|$t/bin/nvidia-smi|g" -e "s|$lock|$t/locks/gpu.lock|g" "$1"
       }
@@ -215,7 +215,8 @@ else
       run second 'echo ran >> ran; exit 3'; run third 'echo ran > ran'
       ! ctl $id train "$t/runs/first" 'a b' || fail "accepted a bad name"
       [ ! -e "$q" ] || fail "a refused run was queued"
-      ctl $id train "$t/runs/first" || fail "could not queue"
+      ! ctl $id train no-such-run || fail "queued a name that is not in the training folder"
+      ctl $id train first || fail "could not queue a run by its name"
       grep -q "^start gpu-train-$id" calls || fail "did not start the queue"
       ! ctl $id train "$t/runs/first" || fail "queued the same run twice"
       ctl $id train "$t/runs/second" two && ctl $id train "$t/runs/third" || fail "could not queue more"
