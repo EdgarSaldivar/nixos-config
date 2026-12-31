@@ -13,9 +13,11 @@ let
   cfg = nixosConfigurations.nardol.config;
   inference = cfg.nardol.inference;
   profileData = import ../lib/inference-profiles.nix;
+  qengine = import ../lib/engines/qengine.nix;
   amonDinPackages = import ../pkgs/amon-din.nix { inherit pkgs; };
   profileNames = lib.attrNames profileData.profiles;
   muse = profileData.profiles."muse-glimmer-1.5-30b-uncensored";
+  museNinfer = profileData.profiles."muse-glimmer-1.5-30b-uncensored-ninfer";
   qwen4 = profileData.profiles."qwen4-35b-a3b";
 
   # Inspect the generated command for each named profile, rather than only
@@ -26,6 +28,7 @@ let
       lib.splitString "\n" (builtins.elemAt (lib.splitString "\n${name})\n" launcherText) 1)
     );
   museCommand = profileCommand "muse-glimmer-1.5-30b-uncensored";
+  museNinferCommand = profileCommand "muse-glimmer-1.5-30b-uncensored-ninfer";
   qwen4Command = profileCommand "qwen4-35b-a3b";
 
   # The unit the arbitration, restore and inhibit paths all name by hand.
@@ -81,6 +84,35 @@ let
     && (lib.hasPrefix "/" p.ninferFile || lib.hasInfix "/../" "/${p.ninferFile}")
   ) profileNames;
 
+  # QEngine's folders are relative to the same mount, for the same reason.
+  badQengineDirs = lib.filter (
+    name:
+    let
+      p = profileData.profiles.${name};
+      bad = d: d != null && builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" d == null;
+    in
+    bad p.modelDir || bad p.draftDir
+  ) profileNames;
+
+  # A fallback must exist, run on another engine (the same one would fail the
+  # same way), answer to the same model ID and window so clients do not notice
+  # it, and end there: a chain would need its own failure counting.
+  badFallbacks = lib.filter (
+    name:
+    let
+      p = profileData.profiles.${name};
+      f = profileData.profiles.${p.fallback} or null;
+    in
+    p.fallback != null
+    && (
+      f == null
+      || f.fallback != null
+      || f.engine == p.engine
+      || f.modelId != p.modelId
+      || f.maxModelLen != p.maxModelLen
+    )
+  ) profileNames;
+
   # A field that belongs to another engine is ignored by this one, so setting
   # it reads as a choice and does nothing. Each engine's foreign fields:
   ggufOnly = [
@@ -109,6 +141,10 @@ let
     "ninferFile"
     "modelId"
   ];
+  qengineOnly = [
+    "modelDir"
+    "draftDir"
+  ];
 
   # A profile's own image must be content-addressed like the module's: a
   # registry digest, or a local build pinned by its image ID. A tag on a local
@@ -121,10 +157,11 @@ let
     i != null && !(lib.hasInfix "@sha256:" i || lib.hasPrefix "sha256:" i)
   ) profileNames;
   foreign = {
-    ik-llama = vllmOnly ++ ninferOnly;
+    ik-llama = vllmOnly ++ ninferOnly ++ qengineOnly;
     llama-cpp =
       vllmOnly
       ++ ninferOnly
+      ++ qengineOnly
       ++ [
         "specStages"
         "mtpRequantizeOutputTensor"
@@ -133,10 +170,17 @@ let
         "batchSize"
         "ubatchSize"
       ];
-    vllm = ggufOnly ++ ninferOnly;
+    vllm = ggufOnly ++ ninferOnly ++ qengineOnly;
     # nInfer needs its own digest-pinned image just like vLLM, but none of
     # vLLM's checkpoint or allocator knobs apply to it.
-    ninfer = ggufOnly ++ (lib.remove "image" vllmOnly);
+    ninfer = ggufOnly ++ qengineOnly ++ (lib.remove "image" vllmOnly);
+    qengine =
+      ggufOnly
+      ++ (lib.remove "image" vllmOnly)
+      ++ [
+        "ninferFile"
+        "kvType"
+      ];
   };
   badEngine = lib.filter (name: !(foreign ? ${profileData.profiles.${name}.engine})) profileNames;
   misplaced = lib.concatMap (
@@ -174,6 +218,7 @@ let
       p.engine == "ninfer"
       && (p.ninferFile == null || p.modelId == null || p.kvType == null || p.image == null)
     )
+    || (p.engine == "qengine" && lib.any (f: p.${f} == null) qengine.required)
   ) profileNames;
 
   # A profile asking for an mtp stage without a draft head only works when the
@@ -199,6 +244,12 @@ else if badPaths != [ ] then
 else if badNinferFiles != [ ] then
   throw "nardol inference: nInfer file(s) ${toString badNinferFiles} must be relative to the read-only /models mount"
 
+else if badQengineDirs != [ ] then
+  throw "nardol inference: QEngine folder(s) of ${toString badQengineDirs} must be plain names under the read-only /models mount"
+
+else if badFallbacks != [ ] then
+  throw "nardol inference: the fallback of ${toString badFallbacks} must be another engine's profile with the same model ID and window, and no fallback of its own"
+
 else if badEngine != [ ] then
   throw "nardol inference: profile(s) ${toString badEngine} name an engine the launcher does not know"
 
@@ -209,14 +260,37 @@ else if conflictingKvBudgets != [ ] then
   throw "nardol inference: profile(s) ${toString conflictingKvBudgets} set both fixed KV bytes and GPU utilization"
 
 else if
-  muse.engine != "ninfer"
-  || muse.ninferFile != "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer"
+  profileData.default != "muse-glimmer-1.5-30b-uncensored"
+  || muse.engine != "qengine"
   || muse.modelId != "muse-glimmer-1.5"
-  || !(lib.hasPrefix "ghcr.io/iamwavecut/ninfer-all@sha256:" muse.image)
+  || muse.fallback != "muse-glimmer-1.5-30b-uncensored-ninfer"
+  || !(lib.hasPrefix "ghcr.io/bpx03/qengine@sha256:" muse.image)
   || muse.maxModelLen != 262144
+  || lib.hasInfix "9393" museCommand
   || !(lib.all (arg: lib.hasInfix arg museCommand) [
+    "-p ${toString inference.port}:8080"
     "${ggufRoot}:/models:ro"
-    "${muse.image} serve /models/${muse.ninferFile}"
+    "QE_MODEL=/models/${muse.modelDir}"
+    "QE_DIAG_LOG="
+    "QE_LOG_FILE=0"
+    "${muse.image} --assistant /models/${muse.draftDir}"
+    "--served-name muse-glimmer-1.5"
+    "--max-ctx 262144"
+    "--idle-ram 32"
+    "--free-ram 16"
+  ])
+then
+  throw "nardol inference: Muse Glimmer must default to its pinned QEngine image, named drafter, model ID, 262144-token window and RAM limits, with NInfer as its fallback"
+
+else if
+  museNinfer.engine != "ninfer"
+  || museNinfer.ninferFile != "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer"
+  || museNinfer.modelId != "muse-glimmer-1.5"
+  || !(lib.hasPrefix "ghcr.io/iamwavecut/ninfer-all@sha256:" museNinfer.image)
+  || museNinfer.maxModelLen != 262144
+  || !(lib.all (arg: lib.hasInfix arg museNinferCommand) [
+    "${ggufRoot}:/models:ro"
+    "${museNinfer.image} serve /models/${museNinfer.ninferFile}"
     "--model-id muse-glimmer-1.5"
     "--max-context 262144"
     "--kv-dtype sk4v4"
@@ -228,13 +302,13 @@ else if
     "--host 0.0.0.0 --port 8080"
   ])
 then
-  throw "nardol inference: Muse Glimmer must use its pinned nInfer image, model ID, relative NVFP4 file, and configured 262144-token window"
+  throw "nardol inference: Muse Glimmer's fallback must use its pinned nInfer image, model ID, relative NVFP4 file, and configured 262144-token window"
 
 else if
   qwen4.engine != "ninfer"
   || qwen4.ninferFile != "Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer"
   || qwen4.modelId != "qwen4-35b-a3b"
-  || qwen4.image != muse.image
+  || qwen4.image != museNinfer.image
   || qwen4.maxModelLen != 262144
   || qwen4.kvType != "int8"
   || !(lib.all (arg: lib.hasInfix arg qwen4Command) [

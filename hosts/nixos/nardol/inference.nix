@@ -24,6 +24,9 @@ let
   # vLLM's arguments and container, shared with edoras: lib/inference-engine.nix.
   engine = import ../../../lib/inference-engine.nix { inherit lib; };
 
+  # One file per engine; the older engines below move there as they are touched.
+  qengine = import ../../../lib/engines/qengine.nix;
+
   ggufRoot = "${cfg.stateDir}/gguf";
   profileStateDir = builtins.dirOf cfg.profileStateFile;
 
@@ -248,6 +251,11 @@ let
       ]
       ++ p.extraArgs;
 
+      qengine = qengine.containerArgs {
+        inherit (cfg) port;
+        modelRoot = ggufRoot;
+      } p;
+
       vllm = engine.vllmContainerArgs cfg (toString cfg.port) p;
     }
     .${p.engine};
@@ -372,15 +380,9 @@ let
       read -r PROFILE < ${lib.escapeShellArg cfg.profileStateFile} || PROFILE=${profileData.default}
     fi
 
+    FELL=0
     case "$PROFILE" in
-    ${lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (name: p: ''
-        ${name})
-          echo "inference: serving profile ${name} on ${p.engine}" >&2
-          serving ${name} ${p.engine} 0
-          exec docker ${lib.escapeShellArgs (dockerRunArgs p)}
-          ;;'') profileData.profiles
-    )}
+      ${lib.concatStringsSep " | " gitNames}) ;;
       *)
         # A tried profile (host JSON) starts here; it returns only on refusal.
         user_profile "$PROFILE" || true
@@ -390,9 +392,37 @@ let
         # a stale string, and Home Assistant would lose its backend over a
         # typo. Serving the default and saying so in the log is recoverable.
         echo "inference: unknown profile '$PROFILE'; serving ${profileData.default}" >&2
-        serving ${profileData.default} ${profileData.profiles.${profileData.default}.engine} 1
-        exec docker ${lib.escapeShellArgs (dockerRunArgs profileData.profiles.${profileData.default})}
+        PROFILE=${profileData.default}
+        FELL=1
         ;;
+    esac
+
+    # A profile that names a fallback hands over to it after two failed starts
+    # in a row, for the same reason a tried one does (see user_profile). The
+    # count stays, so the fallback keeps serving until a clean stop or a switch.
+    FALLBACK=
+    case "$PROFILE" in
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (name: p: "  ${name}) FALLBACK=${p.fallback} ;;") (
+        lib.filterAttrs (_: p: p.fallback != null) profileData.profiles
+      )
+    )}
+    esac
+    if [ -n "$FALLBACK" ] && [ "$(cat "${userFailDir}/$PROFILE" 2>/dev/null || echo 0)" -ge 2 ]; then
+      echo "inference: profile $PROFILE failed twice in a row; serving $FALLBACK" >&2
+      PROFILE=$FALLBACK
+      FELL=1
+    fi
+
+    case "$PROFILE" in
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (name: p: ''
+        ${name})
+          echo "inference: serving profile ${name} on ${p.engine}" >&2
+          serving ${name} ${p.engine} "$FELL"
+          exec docker ${lib.escapeShellArgs (dockerRunArgs p)}
+          ;;'') profileData.profiles
+    )}
     esac
   '';
 
@@ -466,7 +496,8 @@ let
         profile="$1"
         for _ in $(seq 1 450); do
           if curl -fsS -m 2 http://127.0.0.1:${toString cfg.port}/health >/dev/null 2>&1; then
-            echo "serving $profile"
+            now=$(serving_now)
+            echo "serving ''${now:-$profile}"
             return 0
           fi
           # A crash-looping start never answers; do not wait 900 s to say so.
@@ -571,6 +602,12 @@ let
             fi
           else
             wait_ready "$want"
+            # Something answers, but it may be the profile's fallback.
+            now=$(serving_now)
+            if [ -n "$now" ] && [ "$now" != "$want" ]; then
+              echo "$want failed to start; its fallback is serving" >&2
+              exit 1
+            fi
           fi
           ;;
         restore)
@@ -1438,20 +1475,25 @@ in
         config.virtualisation.docker.package
         pkgs.jq
         pkgs.coreutils
+        pkgs.gnused
       ];
       preStart = "docker rm -f ${cfg.containerName} || true";
       script = launcher;
       preStop = "docker stop ${cfg.containerName} || true";
       postStop = ''
         docker rm -f ${cfg.containerName} || true
-        # Count a tried profile's failed starts for the launcher's fallback; a
-        # clean stop (a switch, a game, a deploy) resets the count.
-        p=$(cat ${lib.escapeShellArg cfg.profileStateFile} 2>/dev/null || true)
-        if [[ "$p" =~ ^[a-z0-9][a-z0-9.-]{0,39}$ ]] && [ -r "${userDir}/$p.json" ]; then
-          mkdir -p ${userFailDir}
-          if [ "$SERVICE_RESULT" = success ]; then
-            rm -f "${userFailDir}/$p"
-          else
+        # Count failed starts for the launcher's fallbacks, against the profile it
+        # actually started; a clean stop (a switch, a game, a deploy) resets them.
+        # ⛔ COUNT ONLY WHAT THE LAUNCHER STARTED, NEVER THE SAVED CHOICE. This step
+        # also runs for a start skipped because a game owns the GPU. That start
+        # wrote no serving file, so it is not counted; going by the saved choice
+        # would swap the model after two skipped starts with nothing wrong.
+        if [ "$SERVICE_RESULT" = success ]; then
+          rm -f ${userFailDir}/*
+        else
+          p=$(sed -n 's/^profile=//p' "$RUNTIME_DIRECTORY/serving" 2>/dev/null || true)
+          if [[ "$p" =~ ^[a-z0-9][a-z0-9.-]{0,39}$ ]]; then
+            mkdir -p ${userFailDir}
             n=$(cat "${userFailDir}/$p" 2>/dev/null || echo 0)
             echo $(( n + 1 )) > "${userFailDir}/$p"
           fi

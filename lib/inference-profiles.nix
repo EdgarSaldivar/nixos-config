@@ -48,10 +48,16 @@ let
     toolCallParser = null; # null: the module's toolCallParser
     # NInfer-all uses the CUDA 13.4 image and a checkpoint relative to ggufRoot.
     ninferFile = null;
-    modelId = null; # nInfer's API model ID
+    modelId = null; # the API model ID, nInfer and QEngine
+    # QEngine (lib/engines/qengine.nix): folders relative to ggufRoot.
+    modelDir = null;
+    draftDir = null;
     # All engines.
     maxModelLen = null;
     extraArgs = [ ];
+    # The profile to serve after two failed starts in a row. Give it the same
+    # model ID and window, so clients do not notice which one answers.
+    fallback = null;
   };
 in
 {
@@ -60,12 +66,33 @@ in
   default = "muse-glimmer-1.5-30b-uncensored";
 
   profiles = builtins.mapAttrs (_: p: fields // p) {
+    # chibifire/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-QEngine, with Meta's
+    # own drafter. The measurements are in lib/engines/qengine.nix. It is a
+    # different uncensoring edit from the NInfer file below; its author reports
+    # 0 of 50 refusals and HumanEval 163/164 (official model 161/164).
+    #
+    # ⚠️ This name was the NInfer profile until 2026-12-31. It was kept so the
+    # choice saved on nardol, and a rollback to an older generation, both still
+    # name a profile that exists.
+    "muse-glimmer-1.5-30b-uncensored" = {
+      engine = "qengine";
+      label = "Muse-Glimmer 1.5 30B (uncensored)";
+      summary = "INT4 on QEngine with images and video, up to 16 requests, 262k context.";
+      modelDir = "muse-glimmer-1.5-30b-uncensored-int4";
+      draftDir = "muse-glimmer-1.5-30b-int4-assistant";
+      # 2.7.3
+      image = "ghcr.io/bpx03/qengine@sha256:74eb84c2baf362848938cc76526f76a0985bcae684f89dd969f189b8ca33719a";
+      modelId = "muse-glimmer-1.5";
+      maxModelLen = 262144;
+      fallback = "muse-glimmer-1.5-30b-uncensored-ninfer";
+    };
+
     # WaveCut/Muse-Glimmer-1.5-30B-Uncensored-NVFP4-NInfer-all. The .ninfer
     # checkpoint is stored under ggufRoot and served by its own pinned image.
-    "muse-glimmer-1.5-30b-uncensored" = {
+    "muse-glimmer-1.5-30b-uncensored-ninfer" = {
       engine = "ninfer";
-      label = "Muse-Glimmer 1.5 30B (uncensored)";
-      summary = "NVFP4 vision, four requests, 262k context.";
+      label = "Muse-Glimmer 1.5 30B (uncensored, NInfer)";
+      summary = "Slower fallback for the one above. NVFP4 vision, four requests, 262k context.";
       ninferFile = "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer";
       image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
       modelId = "muse-glimmer-1.5";
