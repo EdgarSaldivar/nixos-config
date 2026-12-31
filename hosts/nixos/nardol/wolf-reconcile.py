@@ -437,6 +437,15 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
 
     allocator = "/run/opengl-driver/lib/libnvidia-allocator.so.1:/usr/lib/x86_64-linux-gnu/libnvidia-allocator.so.1:ro"
     steam = apps["Steam"]["runner"]
+    # SteamRT3 needs a complete runtime tree. Retire the entry-point-only
+    # override before validating the rest of the existing user configuration.
+    for key, legacy in (
+        ("env", "STEAM_RUNTIME_STEAMRT=/etc/nardol/steamwebhelper-runtime"),
+        ("mounts", "/etc/nardol/steamwebhelper-runtime:/etc/nardol/steamwebhelper-runtime:ro"),
+    ):
+        values = steam.get(key, [])
+        if isinstance(values, list) and values and values[-1] == legacy:
+            values.pop()
     steam_env = plain(steam.get("env", []))
     required_env = [
         "PROTON_LOG=1", "RUN_SWAY=true", "GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*",
@@ -469,7 +478,7 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
                 continue
             expected = plain(reviewed_apps[profile_id]["Steam"]["runner"]["mounts"])
             actual = plain(existing_app["runner"].get("mounts", []))
-            # Keep migrations from the previously reviewed mic/focus/runtime
+            # Keep migrations from the previously reviewed mic/focus
             # mount states working when the new launcher is also absent.
             missing_sets = [
                 {VALHEIM_LAUNCH_MOUNT},
@@ -477,12 +486,6 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
                 {VALHEIM_LAUNCH_MOUNT, GAME_FOCUS_MOUNT},
                 {VALHEIM_LAUNCH_MOUNT, MIC_INIT_MOUNT, GAME_FOCUS_MOUNT},
             ]
-            if profile_id == "user":
-                runtime = "/etc/nardol/steamwebhelper-runtime:/etc/nardol/steamwebhelper-runtime:ro"
-                missing_sets += [
-                    {VALHEIM_LAUNCH_MOUNT, runtime},
-                    {VALHEIM_LAUNCH_MOUNT, runtime, GAME_FOCUS_MOUNT},
-                ]
             if actual in [[mount for mount in expected if mount not in missing] for missing in missing_sets]:
                 existing_app["runner"]["mounts"] = copy.deepcopy(expected)
     old_mounts = plain(steam.get("mounts", []))
@@ -500,9 +503,6 @@ def reconcile_legacy_user(doc: Any, template: Any, paths: dict[str, Any]) -> Non
     # game-focus mount already present.
     for base in (current_mounts, pre_focus_mounts):
         legacy_mounts.append([mount for mount in base if mount != MIC_INIT_MOUNT])
-        legacy_mounts.append(
-            [mount for mount in base if mount != "/etc/nardol/steamwebhelper-runtime:/etc/nardol/steamwebhelper-runtime:ro"]
-        )
     if old_mounts in legacy_mounts:
         steam["mounts"] = copy.deepcopy(current_mounts)
 
