@@ -34,8 +34,12 @@ let
           echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","managed":true,"name":"recaps-v2","percent":62,"left_s":6480,"waiting":1,"ready":["boards_R3","notes-v1","x | bash=/bin/evil"],"failed":["notes-v1"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","paused":"boards","paused_why":"its memory was too hot | bash=/bin/evil","used_mib":1,"total_mib":12288}]}'
           exit 0
         fi
+        if [ "''${ERELAS:-}" = trying ]; then
+          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"trying","name":"recaps-v2","try":["recaps-v2"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"trying","loading":true,"name":"boards","used_mib":1,"total_mib":12288}]}'
+          exit 0
+        fi
         if [ "''${ERELAS:-}" = serving ]; then
-          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"serving","profile":"qwen4-35b-a3b-fast","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288}]}'
+          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"serving","profile":"qwen4-35b-a3b-fast","try":["recaps-v2","x | bash=/bin/evil"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288}]}'
           exit 0
         fi
         echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","name":"x | bash=/bin/evil","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288,"temp_c":59}]}' ;;
@@ -88,11 +92,18 @@ else
       # A card that serves offers its models, ticks the one it runs, and can be freed.
       ERELAS=serving amon-din-seats > rows
       grep -q '^erelas · 3090   Qwen4 35B text only (fastest) | ' rows || fail "a card's own model is not named"
-      grep -q '^--Qwen4 35B text only (fastest) ✓ | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-fast terminal=false' rows || fail "the served model is not ticked"
-      grep -q '^--Qwen4 35B with images (uncensored) | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-vision ' rows || fail "the other model is not offered"
+      grep -q '^--Qwen4 35B text only (fastest) · Seppia ✓ | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-fast terminal=false' rows || fail "the served model is not ticked"
+      grep -q '^--Qwen4 35B with images and video (uncensored) · NInfer | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-vision ' rows || fail "the other model is not offered"
       grep -q '^--Free this card | .*param1=erelas-3090 param2=free ' rows || fail "no way to free the card"
       # Only cards with a model list get actions: nardol has its own menu.
       ! grep 'bash=' rows | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
+
+      grep -q '^----recaps-v2 | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=try param3=recaps-v2 terminal=false' rows || fail "a finished run cannot be tried"
+      [ "$(grep -c 'param2=try ' rows)" = 1 ] || fail "offered to try a run with a hostile name"
+      ERELAS=trying amon-din-seats > rows
+      grep -q '^erelas · 3090   Trying recaps-v2 | ' rows && grep -q '^erelas · 3060   Loading boards to try | ' rows || fail "does not say what is being tried"
+      grep -q '^--Stop trying it | .*param1=erelas-3090 param2=untry ' rows || fail "no way to stop trying"
+      ! grep -qE 'param2=(serve|try) ' rows || fail "offered another model over the one being tried"
 
       # The training queue's own run can be paused; a paused one can carry on.
       ERELAS=training amon-din-seats > rows
@@ -108,10 +119,10 @@ else
 
       # edoras: both cards can be switched, and the A4000 says who needs it.
       EDORAS=up amon-din-seats > rows
-      grep -q '^--Qwen3.5-9B FP8 (many short requests) ✓ | .*param1=edoras-a4000 param2=serve ' rows || fail "the A4000's model is not ticked"
+      grep -q '^--Qwen3.5-9B FP8 (many short requests) · vLLM ✓ | .*param1=edoras-a4000 param2=serve ' rows || fail "the A4000's model is not ticked"
       grep -q '^--Free this card | .*param1=edoras-a4000 param2=free ' rows || fail "no way to free the A4000"
       grep -q '^--Pin Collector reads sheets with this model | ' rows || fail "the A4000 does not say who needs it"
-      grep -q '^--Qwen3.5-9B | .*param1=edoras-3090 param2=serve param3=qwen3.5-9b ' rows || fail "the 3090's model is not offered"
+      grep -q '^--Qwen3.5-9B · vLLM | .*param1=edoras-3090 param2=serve param3=qwen3.5-9b ' rows || fail "the 3090's model is not offered"
       ! grep -q 'param1=edoras-3090 param2=free' rows || fail "offered to free an empty card"
       test -x "$seatd/bin/gpu-seatd"
       touch $out

@@ -33,6 +33,21 @@
   curl ? pkgs.curl,
 }:
 let
+  # Which engine a model runs on, for its row in the menu. The A4000's model is
+  # another module's unit, and that takes it from nardol's list by this name.
+  engineOf =
+    name: m:
+    let
+      e = m.engine or profiles.profiles.${name}.engine or "";
+    in
+    {
+      ninfer = "NInfer";
+      qengine = "QEngine";
+      seppia = "Seppia";
+      vllm = "vLLM";
+    }
+    .${e} or e;
+  onEngine = name: m: lib.optionalString (engineOf name m != "") " · ${engineOf name m}";
 
   # A wired relay, kept as redundancy rather than necessity.
   #
@@ -147,6 +162,7 @@ let
                 map (name: {
                   inherit name;
                   inherit (s.models.${name}) label summary;
+                  on = onEngine name s.models.${name};
                 }) (lib.sort (a: _: a == s.default) (lib.attrNames s.models))
               ) (lib.filterAttrs (_: s: s.models != { }) seatModels)
             )
@@ -163,6 +179,7 @@ let
           elif .mode == "serving" then [(.profile | model), "brain.head.profile", "orange"]
           elif .mode == "loading" then ["Loading \(.profile | model)", "hourglass", "yellow"]
           elif .mode == "training" then [named("Training") + progress, "graduationcap.fill", "purple"]
+          elif .mode == "trying" then [(if .loading then "Loading \(.name | clean) to try" else "Trying \(.name | clean)" end), "testtube.2", "purple"]
           elif .mode == "job" then [named("Job"), "hammer.fill", "blue"]
           elif .mode == "gaming" then ["Gaming", "gamecontroller.fill", "green"]
           elif .mode == "other" then [named("In use"), "app.dashed", "blue"]
@@ -189,11 +206,17 @@ let
               | if . == [] then empty else "--Train | sfimage=graduationcap",
                   (.[] | . as $run | "----\($run)\(if $r.failed // [] | index($run) then " (failed last time)" else "" end) | bash=\($act) param1=\($s.id) param2=train param3=\($run) terminal=false refresh=true")
                 end),
+            (if $r.mode == "trying" then "--Stop trying it | bash=\($act) param1=\($s.id) param2=untry terminal=false refresh=true sfimage=stop.fill" else empty end),
+            ([$r.try // [] | .[] | tostring | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$"))]
+              | if . == [] or $r.mode == "trying" then empty else "--Try a finished run | sfimage=testtube.2",
+                  (.[] | "----\(.) | bash=\($act) param1=\($s.id) param2=try param3=\(.) terminal=false refresh=true")
+                end),
             ($menus[$s.id] // empty | . as $models
               | if ["serving", "loading", "failed", "free"] | index($r.mode) then
-                  ($models[] | "--\(.label)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
+                  ($models[] | "--\(.label)\(.on)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
                   (if $r.mode == "free" then empty else "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" end),
                   ($notes[$s.id] // empty | "--\(.) | color=secondaryLabelColor size=11")
+                elif $r.mode == "trying" then "--Stop trying it to serve a model here | color=secondaryLabelColor size=11"
                 elif $r.managed then "--Pause the training to serve a model here | color=secondaryLabelColor size=11"
                 else "--Something else has this card, so it cannot serve now | color=secondaryLabelColor size=11" end)
           end'
@@ -207,14 +230,14 @@ let
     runtimeInputs = wakeInputs;
     text = ''
       set -euo pipefail
-      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | train <run> | pause | resume}"; verb="''${2:?serve, free, restore, train, pause or resume}"; what="''${3:-}"
+      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | train <run> | pause | resume | try <run> | untry}"; verb="''${2:?serve, free, restore, train, pause, resume, try or untry}"; what="''${3:-}"
       case "$seat" in
       ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") (
         lib.filter (s: seatModels ? ${s.id}) gpuSeats.seats
       )}
         *) echo "no such card: $seat" >&2; exit 2 ;;
       esac
-      case "$verb" in serve | free | restore | train | pause | resume) ;; *) echo "bad action" >&2; exit 2 ;; esac
+      case "$verb" in serve | free | restore | train | pause | resume | try | untry) ;; *) echo "bad action" >&2; exit 2 ;; esac
       # It goes into a command line on the host.
       [[ "$what" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,47})?$ ]] || { echo "bad name" >&2; exit 2; }
       ${wakeLib}
@@ -729,7 +752,7 @@ let
         map (name: ''
           mark=""; [ "$current" = "${name}" ] && mark=" ✓"
           echo "--${
-            profiles.profiles.${name}.label
+            profiles.profiles.${name}.label + onEngine name profiles.profiles.${name}
           }$mark | bash=${amonDinModel}/bin/amon-din-model param1=${name} terminal=false refresh=true tooltip=\"${
             profiles.profiles.${name}.summary
           }\""'') ([ profiles.default ] ++ (lib.remove profiles.default (lib.attrNames profiles.profiles)))

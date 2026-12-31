@@ -108,7 +108,7 @@
       # replaces (2026-12-31), except its spare cache volumes. Four requests
       # share the card; the experts and the n-gram table stay in RAM (~58 GB).
       "qwen4-35b-a3b-vision" = {
-        label = "Qwen4 35B with images (uncensored)";
+        label = "Qwen4 35B with images and video (uncensored)";
         summary = "Small cut on NInfer. Images and video, 32k context, four at once.";
         engine = "ninfer";
         image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";

@@ -200,6 +200,29 @@ func TestRunsThatCanBeStarted(t *testing.T) {
 	}
 }
 
+func TestTryingAFinishedRun(t *testing.T) {
+	f := idle()
+	f.dirs = map[string][]string{
+		"/runs":    {"bad name", "boards", "recaps-v2", "recaps-v3"},
+		"/q/queue": {"17-boards"},
+		"/q/done":  {"15-recaps-v2"},
+	}
+	for _, n := range []string{"bad name", "boards", "recaps-v2"} {
+		f.files["/runs/"+n+"/try.sh"] = ""
+	}
+	if s := first(f); strings.Join(s.Try, " ") != "recaps-v2" {
+		t.Fatalf("%+v", s)
+	}
+	f.files["/train"] = "name=recaps-v2\nstate=loading\npercent=\nleft_s=\n"
+	if s := first(f); s.Mode != "trying" || !s.Loading || s.Name != "recaps-v2" || s.Managed || s.Waiting != 1 {
+		t.Fatalf("loading: %+v", s)
+	}
+	f.files["/train"] = "name=recaps-v2\nstate=trying\npercent=\nleft_s=\n"
+	if s := first(f); s.Mode != "trying" || s.Loading || s.Percent != nil {
+		t.Fatalf("trying: %+v", s)
+	}
+}
+
 func TestOnlyAnExecutableCanRun(t *testing.T) {
 	dir := t.TempDir()
 	for name, mode := range map[string]os.FileMode{"yes": 0o755, "no": 0o644} {

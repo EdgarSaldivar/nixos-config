@@ -91,7 +91,7 @@ in
     # checkpoint is stored under ggufRoot and served by its own pinned image.
     "muse-glimmer-1.5-30b-uncensored-ninfer" = {
       engine = "ninfer";
-      label = "Muse-Glimmer 1.5 30B (uncensored, NInfer)";
+      label = "Muse-Glimmer 1.5 30B (uncensored, fallback)";
       summary = "Slower fallback for the one above. NVFP4 vision, four requests, 262k context.";
       ninferFile = "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer";
       image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
