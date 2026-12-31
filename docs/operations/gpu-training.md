@@ -1,0 +1,56 @@
+# Train on a card
+
+Cards with `train = true` in [`lib/seat-models.nix`](../../lib/seat-models.nix) have a queue of
+training runs, kept by [`gpu-serve.nix`](../../modules/nixos/fleet/gpu-serve.nix). nardol is not one
+of them: its own module hands the card to games, which the queue does not know about.
+
+```sh
+sudo seatctl erelas-3090 train ~/runs/recaps-v2     # queue a run; it starts when the card is free
+sudo seatctl erelas-3090 queue
+sudo seatctl erelas-3090 pause                      # save, stop, and load the model again
+sudo seatctl erelas-3090 resume
+sudo seatctl erelas-3090 drop recaps-v2             # take a waiting or paused run out
+```
+
+Pause and carry on are also in the card's submenu in Amon Dîn, with the progress.
+
+The queue takes the card's job lock, stops the card's model, and starts the runs in order. The model
+loads again when the queue is empty or paused. It waits for a job that already has the lock, and for
+any other program with more than 1.5 GB on the card. A failed run moves aside and the next one starts.
+A reboot tells the run to save, and it carries on afterwards. A deploy does not touch it.
+
+## What a run is
+
+A folder with an executable `run.sh`. The queue knows nothing about the trainer, so a new one needs no
+change here. `run.sh` runs in that folder as the login user, with a clean environment, and must:
+
+| | |
+|---|---|
+| **Use the card it is given** | `SEAT_GPU` is its UUID. For a container: `--device nvidia.com/gpu=$SEAT_GPU`. |
+| **Not take the card's lock** | The queue already holds it, and a second `flock` would wait forever. `SEAT_LOCK_HELD=1` says so. |
+| **Save on SIGTERM and exit 85** | Within 15 minutes, after which it is killed. Only `run.sh` gets the signal, so it must pass it on, and stop its own container. |
+| **Carry on when started again** | From its last save: weights, optimizer, step and random state. |
+| **Exit 0 when finished** | Anything else, when nobody asked it to stop, is a failure. |
+
+It should also keep a file named `progress` with the step and the total, such as `250 4000`. The menu's
+percentage and time left come from it.
+
+A runner around a container, where `train.py` saves and exits 85 on SIGTERM:
+
+```sh
+#!/usr/bin/env bash
+sudo -n docker run --rm --name my-run --device "nvidia.com/gpu=$SEAT_GPU" -v "$PWD:/run-dir" IMAGE python /run-dir/train.py &
+trap 'sudo -n docker kill --signal TERM my-run' TERM
+wait $!; rc=$?
+# A signal ends the first wait early; the second one gets the real result.
+[ "$rc" -le 128 ] || { wait $!; rc=$?; }
+exit "$rc"
+```
+
+## When something is wrong
+
+- `journalctl -u gpu-train-<card>` has the run's own output and why it is waiting.
+- `/var/lib/gpu-seats/<card>.train/` holds `queue`, `done` and `failed`, one small file per run with its
+  folder. To try a failed run again, queue its folder again.
+- edoras: keep heavy runs out of 01:30 to 04:30 Pacific, when Pin Collector imports. The queue does not
+  know about that window; pause it.

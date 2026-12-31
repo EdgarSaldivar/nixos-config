@@ -143,7 +143,7 @@ let
                   inherit name;
                   inherit (s.models.${name}) label summary;
                 }) ([ s.default ] ++ lib.remove s.default (lib.attrNames s.models))
-              ) seatModels
+              ) (lib.filterAttrs (_: s: s.models != { }) seatModels)
             )
           )
         } '
@@ -151,11 +151,13 @@ let
         def gb: . / 1024 * 10 | round / 10;
         def model: if . == null or . == "" then "a model" else ($labels[.] // . | clean) end;
         def named($what): if .name then "\($what) · \(.name | clean)" else $what end;
+        def left: if . >= 5400 then "\(. / 3600 * 10 | round / 10) h" else "\([. / 60 | round, 1] | max) min" end;
+        def progress: (if .percent != null then "  \(.percent | round)%" else "" end) + (if .left_s != null then ", \(.left_s | left) left" else "" end);
         def look:
           if . == null then ["No answer", "wifi.slash", "secondaryLabelColor"]
           elif .mode == "serving" then [(.profile | model), "brain.head.profile", "orange"]
           elif .mode == "loading" then ["Loading \(.profile | model)", "hourglass", "yellow"]
-          elif .mode == "training" then [named("Training"), "graduationcap.fill", "purple"]
+          elif .mode == "training" then [named("Training") + progress, "graduationcap.fill", "purple"]
           elif .mode == "job" then [named("Job"), "hammer.fill", "blue"]
           elif .mode == "gaming" then ["Gaming", "gamecontroller.fill", "green"]
           elif .mode == "other" then [named("In use"), "app.dashed", "blue"]
@@ -173,10 +175,14 @@ let
             "--\($s.host) is off, Tailscale is not connected, or its status service is down | color=secondaryLabelColor size=11"
           else
             "--\($r | readings) | color=secondaryLabelColor size=11",
+            (if $r.managed then "--Pause training (saves first) | bash=\($act) param1=\($s.id) param2=pause terminal=false refresh=true sfimage=pause.fill" else empty end),
+            (if $r.paused then "--Carry on training · \($r.paused | clean) | bash=\($act) param1=\($s.id) param2=resume terminal=false refresh=true sfimage=play.fill" else empty end),
+            (if $r.waiting then "--\($r.waiting | tonumber) waiting to train | color=secondaryLabelColor size=11" else empty end),
             ($menus[$s.id] // empty | . as $models
               | if ["serving", "loading", "failed", "free"] | index($r.mode) then
                   ($models[] | "--\(.label)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
                   (if $r.mode == "free" then empty else "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" end)
+                elif $r.managed then "--Pause the training to serve a model here | color=secondaryLabelColor size=11"
                 else "--Something else has this card, so it cannot serve now | color=secondaryLabelColor size=11" end)
           end'
     '';
@@ -189,14 +195,14 @@ let
     runtimeInputs = wakeInputs;
     text = ''
       set -euo pipefail
-      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore}"; verb="''${2:?serve, free or restore}"; model="''${3:-}"
+      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | pause | resume}"; verb="''${2:?serve, free, restore, pause or resume}"; model="''${3:-}"
       case "$seat" in
       ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") (
         lib.filter (s: seatModels ? ${s.id}) gpuSeats.seats
       )}
         *) echo "no such card: $seat" >&2; exit 2 ;;
       esac
-      case "$verb" in serve | free | restore) ;; *) echo "bad action" >&2; exit 2 ;; esac
+      case "$verb" in serve | free | restore | pause | resume) ;; *) echo "bad action" >&2; exit 2 ;; esac
       [[ "$model" =~ ^[a-z0-9.-]{0,40}$ ]] || { echo "bad model name" >&2; exit 2; }
       ${wakeLib}
       notify "$seat: $verb $model..."

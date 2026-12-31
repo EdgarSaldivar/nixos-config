@@ -58,6 +58,8 @@ in
             healthUrl = text "Answers 200 once that model is ready.";
             profile = text "The profile that unit always serves.";
             servingFile = text "Where the unit's launcher records the profile it started, when it can vary.";
+            trainFile = text "Where the training queue records the run that has this card.";
+            trainDir = text "The training queue's own folder, for what is waiting or paused.";
             gamingUnit = text "The systemd unit that is active while games own this card.";
           };
         }

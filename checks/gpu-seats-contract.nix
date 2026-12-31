@@ -30,6 +30,10 @@ let
       http://nardol:${toString data.port}/seats)
         echo '{"host":"nardol","seats":[{"id":"nardol-4090","card":"4090","mode":"serving","profile":"qwen4-35b-a3b","used_mib":22528,"total_mib":24564,"temp_c":61,"watts":310.4,"limit_w":320}]}' ;;
       http://erelas:${toString data.port}/seats)
+        if [ "''${ERELAS:-}" = training ]; then
+          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","managed":true,"name":"recaps-v2","percent":62,"left_s":6480,"waiting":1,"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","paused":"boards","used_mib":1,"total_mib":12288}]}'
+          exit 0
+        fi
         if [ "''${ERELAS:-}" = serving ]; then
           echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"serving","profile":"qwen4-35b-a3b-fast","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288}]}'
           exit 0
@@ -86,6 +90,14 @@ else
       grep -q '^--Free this card | .*param1=erelas-3090 param2=free ' rows || fail "no way to free the card"
       # Only cards with a model list get actions: nardol has its own menu.
       ! grep 'bash=' rows | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
+
+      # The training queue's own run can be paused; a paused one can carry on.
+      ERELAS=training amon-din-seats > rows
+      grep -q '^erelas · 3090   Training · recaps-v2  62%, 1.8 h left | ' rows || fail "training progress"
+      grep -q '^--Pause training (saves first) | .*param1=erelas-3090 param2=pause ' rows || fail "no way to pause"
+      grep -q '^--1 waiting to train | ' rows || fail "the queue is not shown"
+      grep -q '^--Carry on training · boards | .*param1=erelas-3060 param2=resume ' rows || fail "no way to resume"
+      ! grep -q 'param2=serve' rows || fail "a training card offered a model"
       test -x "$seatd/bin/gpu-seatd"
       touch $out
     ''

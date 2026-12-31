@@ -18,7 +18,7 @@ curl -s http://erelas:8003/seats
 | Mode | Meaning |
 |---|---|
 | `serving`, `loading`, `failed` | the state of the card's own model server |
-| `training`, `job` | the card's job lock is held; `training` when the job's name says so |
+| `training`, `job` | the card's job lock is held; `training` when the job's name says so, or with `managed` when it came from the [training queue](gpu-training.md) |
 | `gaming` | gaming mode owns the card |
 | `other` | something else is using it, named by container or program |
 | `free` | none of the above, and under 1.5 GB in use |
@@ -88,6 +88,7 @@ sudo docker build -t seppia:v0.8.7 . && sudo docker image inspect seppia:v0.8.7 
 ## Make a training job show up by name
 
 The service names a job after its container, or after its script when it has no
-container. A name containing `train`, `finetune`, `qlora` or `sft` as a word is
+container. Better, start it from the
+[training queue](gpu-training.md), which shows its progress and can pause it. A name containing `train`, `finetune`, `qlora` or `sft` as a word is
 shown as training. Hold the card's lock file with `flock` for the whole run, so
 the card also reads busy between steps.
