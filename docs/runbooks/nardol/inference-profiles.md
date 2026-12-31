@@ -39,52 +39,17 @@ journalctl -u docker-ikllama -n 50 | grep 'inference: serving profile'
 curl -s localhost:8000/health
 ```
 
-## GLM batch and single
-
-Keep `glm-4.6v-flash` for batch work; its saved selection carries over. Select
-`glm-4.6v-flash-single` for one request with a larger vision budget, then switch back to
-`glm-4.6v-flash` for batch work:
-
-```sh
-sudo nardol-model switch glm-4.6v-flash-single
-sudo nardol-model switch glm-4.6v-flash
-```
-
-The batch profile is configured for three requests at a 140000-token window;
-the single profile allows one at the same window with more visual detail. Each
-limit includes input, image or video tokens, and the reply. Only one profile is
-served at a time. Batch reserves 8.125 GiB of GPU memory for KV cache, an upper
-capacity of 425984 tokens (enough for three full windows), and enables PyTorch
-expandable segments. Single retains its measured 0.95 GPU utilization budget
-and allocator behavior. Measurements and memory limits are recorded beside the profiles in
-[`lib/inference-profiles.nix`](../../../lib/inference-profiles.nix).
-
-An earlier Batch run at 0.95 passed three concurrent 135756-token prompts with
-16 one-megapixel images each. Later mixed image batches ran out of memory.
-Startup profiling used one video item. When changing the memory budget, test
-repeated mixed image batches alongside near-full text windows, monitor peak
-VRAM use, and inspect the service journal for allocator OOMs before relying
-on the three-request capacity. Include differently sized images arriving
-together, rather than only repeating one image size.
-
-Both windows exceed the checkpoint's native 131072-token context and explicitly
-enable the engine's long-context override. Treat that extrapolation as
-experimental. For a fair batch/single comparison, send the same source images
-or videos without resizing or re-encoding them differently for either profile.
-The single profile's larger pixel budget preserves more detail, especially
-in long clips and high-resolution still images.
-
 ## Qwen3.5-9B for many short requests
 
 `qwen3.5-9b-fp8-batch` serves the official Qwen3.5-9B with vision, quantized to FP8 at load: 32
 requests at once, 16k each, prefix caching on. It was measured on 2026-11-11 for PinCollector's
 release-sheet reading and Suggest details reader. It answers about 400 lookups a minute (16 at
-once, p95 2.3 s), against one at a time on the 27B. Sheet accuracy is 683 of 693 fields, with
-every miss flagged, against the 27B's 693. Switching is the owner's call:
+once, p95 2.3 s). Sheet accuracy is 683 of 693 fields, with every miss flagged. edoras serves
+the same profile on its A4000. Switching is the owner's call:
 
 ```sh
 sudo nardol-model switch qwen3.5-9b-fp8-batch
-sudo nardol-model switch qwen3.8-27b-heretic     # back
+sudo nardol-model switch muse-glimmer-1.5-30b-uncensored     # back
 ```
 
 Its checkpoint must be in the Hugging Face cache first (`hf download Qwen/Qwen3.5-9B`, done for
@@ -98,7 +63,7 @@ The weights live on the host and are not in git.
 
 | engine | location | fetch |
 |---|---|---|
-| ik-llama, llama-cpp | `/srv/inference/gguf/` (vision files in `vision/`) | `hf download <repo> <file> --local-dir ...` |
+| ik-llama, llama-cpp | `/srv/inference/gguf/` | `hf download <repo> <file> --local-dir ...` |
 | vLLM | Hugging Face cache under `/srv/inference/hub/` | `hf download <repo>` |
 | nInfer | `/srv/inference/gguf/` | the pinned file download below |
 
@@ -188,32 +153,14 @@ these fields from `/v1/models` when the serving profile changes. For example,
 }
 ```
 
-## Patched vLLM image
-
-`qwen3.8-27b-vllm-batch` runs on a local build of the pinned vLLM image with a
-two-line patch for quantized token embeddings. The build is in
-[`vllm-embedq/Dockerfile`](../../../hosts/nixos/nardol/vllm-embedq/Dockerfile).
-The profile pins the build by image ID, so after any rebuild:
-
-```sh
-sudo docker build -t vllm-openai:0.30.0-embedq hosts/nixos/nardol/vllm-embedq
-sudo docker image inspect vllm-openai:0.30.0-embedq --format '{{.Id}}'
-```
-
-Put the printed ID in the profile's `image` field and deploy. If the image is
-missing, the switch fails at start. There is no stock-image fallback profile;
-to run batch work without the patch, download `RedHatAI/Qwen3.8-27B-INT4` and
-add a profile for it (it has no MTP and does about 26 clips/min).
-
 ## Sampling and thinking
 
-Every Qwen profile serves Qwen's non-thinking sampling preset unless a request sends
-its own values. The server keeps thinking off because Home Assistant cannot
-turn it off per request. Coding clients should turn it on per request with
+`qwen3.5-9b-fp8-batch` and tried GGUF models serve Qwen's non-thinking sampling preset
+unless a request sends its own values. Those servers keep thinking off because Home
+Assistant cannot turn it off per request. Coding clients should turn it on per request with
 `chat_template_kwargs: {"enable_thinking": true}` and Qwen's thinking preset
 (temperature 1.0, top_p 0.95, top_k 20). The reasons and the measurements are
-on `ikSampling` in `inference.nix`. GLM-4.6V-Flash takes the sampling from its own
-checkpoint config, which already matches its model card.
+on `ikSampling` in `inference.nix`.
 
 ## Add a profile
 
@@ -221,8 +168,8 @@ checkpoint config, which already matches its model card.
 2. Add an entry to `lib/inference-profiles.nix`. Set only the fields its
    engine uses. `nix flake check` rejects:
    - a field that belongs to another engine,
-   - a non-ik profile without `maxModelLen`,
-   - a vLLM profile without `model`, or a llama-cpp profile without `ggufFile`.
+   - a profile without `maxModelLen`,
+   - a vLLM profile without `model`, or a GGUF profile without `ggufFile`.
 3. Find the context ceiling by filling the context, not by starting the server.
    A config that starts can still run out of memory at depth, and a vision
    profile can run out on its first multi-image request. Fill to about 97%

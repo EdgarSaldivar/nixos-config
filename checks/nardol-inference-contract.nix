@@ -15,8 +15,6 @@ let
   profileData = import ../lib/inference-profiles.nix;
   amonDinPackages = import ../pkgs/amon-din.nix { inherit pkgs; };
   profileNames = lib.attrNames profileData.profiles;
-  batch = profileData.profiles."glm-4.6v-flash";
-  single = profileData.profiles."glm-4.6v-flash-single";
   muse = profileData.profiles."muse-glimmer-1.5-30b-uncensored";
   qwen4 = profileData.profiles."qwen4-35b-a3b";
 
@@ -29,8 +27,6 @@ let
     );
   museCommand = profileCommand "muse-glimmer-1.5-30b-uncensored";
   qwen4Command = profileCommand "qwen4-35b-a3b";
-  batchCommand = profileCommand "glm-4.6v-flash";
-  singleCommand = profileCommand "glm-4.6v-flash-single";
 
   # The unit the arbitration, restore and inhibit paths all name by hand.
   ikUnit = cfg.systemd.services."docker-ikllama" or null;
@@ -158,23 +154,22 @@ let
     p.kvCacheMemoryBytes != null && p.gpuMemoryUtilization != null
   ) profileNames;
 
-  # ⛔ ONLY ik INHERITS A CONTEXT CEILING. The module default was measured for
-  # the ik 27B; vLLM's weights are heavier and the same number OOMs at init
-  # there (measured 2026-09-13). Each non-ik profile states its own.
-  noCeiling = lib.filter (
-    name:
-    let
-      p = profileData.profiles.${name};
-    in
-    p.engine != "ik-llama" && p.maxModelLen == null
-  ) profileNames;
+  # ⛔ NO PROFILE INHERITS A CONTEXT CEILING. It is a fact about one checkpoint
+  # on one engine; a borrowed one starts and then dies when the context fills.
+  noCeiling = lib.filter (name: profileData.profiles.${name}.maxModelLen == null) profileNames;
   noModel = lib.filter (
     name:
     let
       p = profileData.profiles.${name};
     in
     (p.engine == "vllm" && p.model == null)
-    || (p.engine == "llama-cpp" && p.ggufFile == null)
+    || (
+      lib.elem p.engine [
+        "ik-llama"
+        "llama-cpp"
+      ]
+      && p.ggufFile == null
+    )
     || (
       p.engine == "ninfer"
       && (p.ninferFile == null || p.modelId == null || p.kvType == null || p.image == null)
@@ -263,67 +258,6 @@ then
   throw "nardol inference: Qwen4 35B A3B must use its pinned nInfer image, n-gram table, MTP flags, and 262144-token window"
 
 else if
-  batch.engine != "vllm"
-  || batch.model != "3MPER0RR/GLM-4.6V-Flash-3MPER0RR-abliterated"
-  || batch.maxModelLen != 140000
-  || batch.kvCacheMemoryBytes != 8724152320
-  || builtins.div batch.kvCacheMemoryBytes 20480 != 425984
-  || builtins.div batch.kvCacheMemoryBytes 20480 < 3 * batch.maxModelLen
-  || batch.expandableSegments != true
-  || batch.gpuMemoryUtilization != null
-  || batch.quantization != "fp8"
-  || batch.kvType != "fp8"
-  || batch.enforceEager != false
-  || batch.allowLongContext != true
-  || batch.reasoningParser != "glm45"
-  || batch.toolCallParser != "glm45"
-  || !lib.hasInfix "--max-num-seqs 3" (lib.concatStringsSep " " batch.extraArgs)
-  || !lib.hasInfix "--max-num-batched-tokens 4096" (lib.concatStringsSep " " batch.extraArgs)
-  || !lib.hasInfix "--limit-mm-per-prompt {\"image\":16,\"video\":1}" (
-    lib.concatStringsSep " " batch.extraArgs
-  )
-  || !lib.hasInfix "--mm-processor-kwargs {\"size\":{\"longest_edge\":7372800,\"shortest_edge\":12544}}" (
-    lib.concatStringsSep " " batch.extraArgs
-  )
-  || !lib.hasInfix "--kv-cache-memory-bytes" batchCommand
-  || !lib.hasInfix "8724152320" batchCommand
-  || lib.hasInfix "--gpu-memory-utilization" batchCommand
-  || !lib.hasInfix "PYTORCH_ALLOC_CONF=expandable_segments:True" batchCommand
-  || !lib.hasInfix inference.image (
-    builtins.elemAt (lib.splitString "PYTORCH_ALLOC_CONF=expandable_segments:True" batchCommand) 1
-  )
-then
-  throw "nardol inference: GLM Batch lost its fixed KV budget, three 140k windows, vision limits, or launch flags"
-
-else if
-  single.engine != "vllm"
-  || single.model != batch.model
-  || single.maxModelLen != 140000
-  || single.gpuMemoryUtilization != 0.95
-  || single.kvCacheMemoryBytes != null
-  || single.expandableSegments != null
-  || single.quantization != "fp8"
-  || single.kvType != "fp8"
-  || single.enforceEager != false
-  || single.allowLongContext != true
-  || single.reasoningParser != "glm45"
-  || single.toolCallParser != "glm45"
-  || !lib.hasInfix "--max-num-seqs 1" (lib.concatStringsSep " " single.extraArgs)
-  || !lib.hasInfix "--max-num-batched-tokens 4096" (lib.concatStringsSep " " single.extraArgs)
-  || !lib.hasInfix "--limit-mm-per-prompt {\"image\":16,\"video\":1}" (
-    lib.concatStringsSep " " single.extraArgs
-  )
-  || !lib.hasInfix "--mm-processor-kwargs {\"size\":{\"longest_edge\":55664000,\"shortest_edge\":12544}}" (
-    lib.concatStringsSep " " single.extraArgs
-  )
-  || !lib.hasInfix "--gpu-memory-utilization" singleCommand
-  || !lib.hasInfix "0.95" singleCommand
-  || lib.hasInfix "--kv-cache-memory-bytes" singleCommand
-  || lib.hasInfix "PYTORCH_ALLOC_CONF=expandable_segments:True" singleCommand
-then
-  throw "nardol inference: GLM Single's stable budget, vision settings, or allocator changed"
-
-else if
   nixosConfigurations.nardol.options.nardol.inference ? powerLimitWatts
   || cfg.systemd.services ? nardol-inference-powerlimit
   || lib.hasInfix "nardol-inference-powerlimit" (
@@ -333,7 +267,7 @@ then
   throw "nardol inference: retired GPU power cap option or service is still present"
 
 else if noCeiling != [ ] then
-  throw "nardol inference: non-ik profile(s) ${toString noCeiling} must set maxModelLen; the inherited one is ik's"
+  throw "nardol inference: profile(s) ${toString noCeiling} must set maxModelLen"
 
 else if unpinnedImages != [ ] then
   throw "nardol inference: profile(s) ${toString unpinnedImages} name an image by tag; pin a digest or a local image ID"
@@ -444,19 +378,6 @@ else if
   || !(amonDinPackages ? amon-din-try)
 then
   throw "nardol inference: tried profiles lost a guard (fallback, token handling, remote-code refusal, or name validation)"
-
-# The Palantír switch must survive model switches and reboots (the unit's own
-# condition reads it), and the menu must be able to show and flip it.
-else if
-  !lib.hasInfix "[ ! -e ${"$"}{offFile} ] || exit 1" (
-    builtins.readFile ../hosts/nixos/nardol/palantir.nix
-  )
-  || !lib.hasInfix "--palantir-off-file" (builtins.readFile ../hosts/nixos/nardol/inference-lease.nix)
-  || !lib.hasInfix "func palantirState" leaseSource
-  || !(amonDinPackages ? amon-din-palantir-toggle)
-  || !lib.hasInfix "nardol-palantir" amonDinText
-then
-  throw "nardol inference: the Palantír on/off switch lost its condition, lease report, or menu toggle"
 
 else if
   !lib.hasInfix "http://nardol:8002/status" localProbeText

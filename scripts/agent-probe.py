@@ -240,8 +240,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("base")
     ap.add_argument("label")
-    ap.add_argument("--gguf",
-                    default="/srv/inference/gguf/Qwen3.8-27B-MTP-IQ4_KS.gguf")
+    ap.add_argument("--gguf", required=True)
     ap.add_argument("--max-turns", type=int, default=14)
     ap.add_argument("--out", default="")
     a = ap.parse_args()

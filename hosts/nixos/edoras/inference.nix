@@ -72,7 +72,6 @@ let
   # Everything matches nardol except the KV cache, the request cap and the
   # image cap (extraArgs).
   defaults = {
-    model = null;
     quantization = null;
     # ⛔ "auto" (the model's own precision), NOT nardol's fp8. The A4000 is
     # Ampere (GA104, the 3090's generation): it has no FP8 hardware. FP8
@@ -181,6 +180,12 @@ in
       TimeoutStartSec = 0;
       TimeoutStopSec = 120;
     };
+  };
+
+  fleet.gpuSeats.seats.edoras-a4000 = {
+    inferenceUnit = "docker-${containerName}.service";
+    healthUrl = "http://127.0.0.1:8000/health";
+    profile = profileName;
   };
 
   # Tailnet HTTPS in front of the loopback port, the same shape as minas's

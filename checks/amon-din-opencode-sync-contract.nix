@@ -37,8 +37,8 @@ let
   sharedProfiles = import ../lib/inference-profiles.nix;
   changedProfiles = sharedProfiles // {
     profiles = sharedProfiles.profiles // {
-      "glm-4.6v-flash" = sharedProfiles.profiles."glm-4.6v-flash" // {
-        maxModelLen = sharedProfiles.profiles."glm-4.6v-flash".maxModelLen + 1;
+      "qwen4-35b-a3b" = sharedProfiles.profiles."qwen4-35b-a3b" // {
+        maxModelLen = sharedProfiles.profiles."qwen4-35b-a3b".maxModelLen + 1;
       };
     };
   };
@@ -94,7 +94,7 @@ else
 
       # A new profile: one request, both thinking and fast entries are rewritten,
       # and the unmarked Mac entry is preserved.
-      FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
+      FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync tried-model
       [ "$(grep -c '"context": 147456' $OC)" = 2 ] || fail "marked lines not rewritten"
       [ "$(grep -c '"output": 16384' $OC)" = 2 ] || fail "ordinary context did not restore the legacy output reserve"
       [ "$(grep -c '"modelID": "default"' $OC)" = 2 ] || fail "marked model IDs not rewritten"
@@ -104,7 +104,7 @@ else
       expect 1 1 "first sync"
 
       # The same profile again: nardol is not asked and nothing reloads.
-      FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
+      FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync tried-model
       expect 1 1 "unchanged profile"
 
       # A new model ID with the same context still changes the config and reloads.
@@ -146,9 +146,9 @@ else
       # Nothing usable from nardol: an error, the file untouched, and the stamp
       # not advanced, so the next poll retries the same profile.
       cp $OC before
-      if FAKE_CTX=null FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.8-27b; then fail "no context must be an error"; fi
+      if FAKE_CTX=null FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.5-9b-fp8-batch; then fail "no context must be an error"; fi
       cmp -s $OC before || fail "the file changed without a context"
-      FAKE_CTX=155648 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.8-27b
+      FAKE_CTX=155648 FAKE_ID='"qwen4-35b-a3b"' amon-din-opencode-sync qwen3.5-9b-fp8-batch
       [ "$(grep -c '"context": 155648' $OC)" = 2 ] || fail "did not retry after a failure"
       expect 7 5 "retry"
 
@@ -163,7 +163,7 @@ else
 
       # No opencode service running: rewrite, but never start one to reload it.
       export FAKE_VISION=true
-      FAKE_NO_SERVICE=1 FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync heretic
+      FAKE_NO_SERVICE=1 FAKE_CTX=147456 FAKE_ID='"default"' amon-din-opencode-sync tried-model
       [ "$(grep -c '"context": 147456' $OC)" = 2 ] || fail "not rewritten without a service"
       grep -Fq '"input": ["text", "image"]' $OC || fail "image capability was not restored"
       expect 10 5 "no service"

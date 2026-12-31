@@ -4,7 +4,7 @@
 #   edoras  one fixed profile          hosts/nixos/edoras/inference.nix
 #
 # `cfg` supplies the host's values for whatever a profile leaves null, under the
-# same names as nardol's `nardol.inference` options: model, quantization,
+# same names as nardol's `nardol.inference` options: quantization,
 # kvCacheDtype, gpuMemoryUtilization, enforceEager, toolCallParser,
 # chatTemplateKwargs, enablePrefixCaching, maxCudagraphCaptureSize, extraArgs,
 # image and stateDir.
@@ -21,7 +21,7 @@ rec {
     cfg: p:
     [
       "--model"
-      (or' p.model cfg.model)
+      p.model
       "--served-model-name"
       "default"
       "--kv-cache-dtype"
@@ -100,8 +100,7 @@ rec {
       "PYTORCH_ALLOC_CONF=expandable_segments:True"
     ]
     ++ [
-      # A profile may need a different build (the embedding-quant patch in
-      # hosts/nixos/nardol/vllm-embedq); the host's digest-pinned image otherwise.
+      # A profile may need a different build; the host's digest-pinned image otherwise.
       (or' p.image cfg.image)
     ]
     ++ vllmArgs cfg p;

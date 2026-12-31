@@ -34,6 +34,7 @@
     ./rgb-off.nix
     ./inference.nix
     ../../../modules/nixos/fleet/nvidia-headless.nix
+    ../../../modules/nixos/fleet/gpu-seats.nix
     ../../../modules/nixos/fleet/disk-health.nix
     ../../../users/edgar
   ];
@@ -48,6 +49,9 @@
   # The Beszel agent for the hub on minas-tirith (tailscale0 only), plus btop
   # with NVML, nvtop and glances: the same diagnostics every fleet host has.
   fleet.metrics.enable = true;
+
+  # Both cards' state for the Amon Dîn menu (lib/gpu-seats.nix), read-only.
+  fleet.gpuSeats.enable = true;
 
   # SMART into the fleet's Scrutiny on minas-tirith over the tailnet, as nardol
   # does: the 660p is QLC and its wear should be visible from home.

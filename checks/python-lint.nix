@@ -46,13 +46,6 @@ let
     ../modules/nixos/fleet/scripts/pod-log-retention.py
     ../modules/nixos/fleet/tests/test_pod_log_retention.py
     ../scripts/provision-ghcr-credential.py
-    ../hosts/nixos/nardol/palantir/app/palantir/__init__.py
-    ../hosts/nixos/nardol/palantir/app/palantir/agent.py
-    ../hosts/nixos/nardol/palantir/app/palantir/media.py
-    ../hosts/nixos/nardol/palantir/app/palantir/models.py
-    ../hosts/nixos/nardol/palantir/app/palantir/server.py
-    ../hosts/nixos/nardol/palantir/app/palantir/store.py
-    ../hosts/nixos/nardol/palantir/app/palantir/tools.py
     ../scripts/media-library-policy.py
     ../scripts/tests/test_media_library_policy.py
     ../pkgs/media-optimizer/src/media_optimizer/__init__.py
