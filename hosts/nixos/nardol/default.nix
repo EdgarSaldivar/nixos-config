@@ -39,6 +39,7 @@
     ./fan-curve.nix
     ./inference-lease.nix
     ../../../modules/nixos/fleet/gpu-seats.nix
+    ../../../modules/nixos/fleet/gpu-serve.nix
     ./gaming-arbitration.nix
     # Off unless nardol.dungeonScriberWorker.enable; see its header.
     ./dungeon-scriber-worker.nix
@@ -92,6 +93,20 @@
       healthUrl = "http://127.0.0.1:${toString config.nardol.inference.port}/health";
       servingFile = "/run/nardol-inference/serving";
       gamingUnit = "nardol-gaming.target";
+    };
+  };
+
+  # The card's training queue. It stops the model for a run and waits for games;
+  # ./gaming-arbitration.nix stops it, after it has saved, when a game starts.
+  fleet.gpuServe = {
+    enable = true;
+    external.nardol-4090 = {
+      unit = "docker-${config.nardol.inference.containerName}";
+      gate = [
+        "${pkgs.bash}/bin/bash"
+        "${./inference-gaming-gate.sh}"
+        "${pkgs.systemd}/bin/systemctl"
+      ];
     };
   };
 

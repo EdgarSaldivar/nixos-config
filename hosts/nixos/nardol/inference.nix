@@ -426,6 +426,8 @@ let
       DEFAULT=${profileData.default}
       PROFILES="${lib.concatStringsSep " " (lib.attrNames profileData.profiles)}"
 
+      # The run that has, or is next for, the card.
+      training() { ${config.fleet.gpuServe.package}/bin/seatctl nardol-4090 who-trains; }
       current() { [ -r "$STATE" ] && cat "$STATE" || echo "$DEFAULT"; }
       USERDIR=${userDir}
       FAILDIR=${userFailDir}
@@ -502,6 +504,13 @@ let
           ;;
         current) current ;;
         serve)
+          # Training does not lose the card to this. After a game, though, an
+          # interrupted run is what comes back, and the model after it.
+          trains=$(training)
+          if [ -n "$trains" ] && ! systemctl is-active --quiet nardol-gaming.target; then
+            echo "$trains has the card for training; pause it to serve a model" >&2
+            exit 1
+          fi
           # This command is the deliberate operator override: serving wins even
           # over a live Moonlight session. Stopping the target performs the
           # ordered GPU handoff and intentionally disconnects any current game.
@@ -509,6 +518,11 @@ let
           # Also release an orphaned claim after an interrupted target start.
           systemctl stop nardol-gpu-handover.service
           systemctl reset-failed nardol-gpu-handover.service
+          if [ -n "$trains" ]; then
+            systemctl start gpu-train-nardol-4090
+            echo "gaming mode is off; $trains carries on training, and the model comes back after it"
+            exit 0
+          fi
           profile=$(current)
           systemctl start docker-ikllama
           wait_ready "$profile"
@@ -599,6 +613,8 @@ let
           if systemctl is-active --quiet nardol-gaming.target; then
             echo "a game session is live; restore after it ends" >&2; exit 1
           fi
+          trains=$(training)
+          if [ -n "$trains" ]; then echo "$trains has the card for training; pause it first" >&2; exit 1; fi
           systemctl reset-failed docker-ikllama.service || true
           mkdir -p ${profileStateDir}
           echo "$DEFAULT" > "$STATE"
@@ -1497,7 +1513,11 @@ in
         # it closes the window where the target's own start job is still queued.
         # ExecCondition=1 skips the start without marking the unit failed, so
         # activation and Restart=on-failure cannot tear down explicit play.
-        ExecCondition = "${pkgs.bash}/bin/bash ${./inference-gaming-gate.sh} ${pkgs.systemd}/bin/systemctl";
+        # The second is the training queue's claim.
+        ExecCondition = [
+          "${pkgs.bash}/bin/bash ${./inference-gaming-gate.sh} ${pkgs.systemd}/bin/systemctl"
+          "${config.fleet.gpuServe.package}/bin/seatctl nardol-4090 may-load"
+        ];
         Restart = "on-failure";
         RestartSec = "30s";
         TimeoutStartSec = 0;

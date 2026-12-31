@@ -90,6 +90,22 @@ func TestStatusPriorityAndStates(t *testing.T) {
 		t.Fatalf("inactive unready unit = %#v", state)
 	}
 
+	oldTraining := *trainingUnit
+	t.Cleanup(func() { *trainingUnit = oldTraining })
+	*trainingUnit = "train.service"
+	training := func(name string) string {
+		if name == "train.service" {
+			return "active"
+		}
+		return "inactive"
+	}
+	if state = statusSnapshot(training, func() bool { return false }); state["state"] != "training" {
+		t.Fatalf("a training run is not a fault: %#v", state)
+	}
+	if state = statusSnapshot(training, func() bool { return true }); state["state"] != "ready" {
+		t.Fatalf("a queue that still waits does not hide a ready model: %#v", state)
+	}
+
 	state = statusSnapshot(func(string) string { return "unknown" }, func() bool { return true })
 	if state["state"] != "degraded" || state["detail"] != "gaming target state unknown" {
 		t.Fatalf("unknown gaming state must fail closed = %#v", state)

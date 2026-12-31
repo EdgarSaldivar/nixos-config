@@ -538,6 +538,17 @@ let
       # Starting the target BLOCKS until the handover succeeds, so a failure
       # here is a refusal to start gaming, which is the correct outcome: a
       # half-released GPU is worse than a late one.
+      # A training run is hours of work, so ask. The handover then waits for it
+      # to save, and it carries on when gaming mode ends. YES=1 skips the question.
+      run=$(ssh_n 'sudo seatctl nardol-4090 training-now' 2>/dev/null || true)
+      run=$(printf '%s' "$run" | tr -cd 'A-Za-z0-9._-')
+      if [ -n "$run" ]; then
+        if [ "''${YES:-0}" != 1 ] && ! /usr/bin/osascript -e "display dialog \"$run is training on nardol. Save it and play? It carries on when you end gaming mode.\" with title \"Amon Dîn\" buttons {\"Cancel\", \"Save and play\"} default button 2 cancel button 1" >/dev/null 2>&1; then
+          say "$run keeps training; not starting a game."
+          exit 0
+        fi
+        say "saving $run (up to 15 minutes)..."
+      fi
       say "claiming the GPU for gaming..."
       if ! ssh_n 'sudo systemctl start nardol-gaming.target' 2>/dev/null; then
         say "could not claim the GPU — inference may still hold it."
@@ -651,6 +662,7 @@ let
         busy)     echo ":brain.head.profile: | sfcolor=green" ;;
         loading)  echo ":hourglass: | sfcolor=yellow" ;;
         gaming)   echo ":gamecontroller.fill: | sfcolor=green" ;;
+        training) echo ":graduationcap.fill: | sfcolor=purple" ;;
         waking)   echo ":sunrise: | sfcolor=yellow" ;;
         asleep)   echo ":moon.zzz: | sfcolor=secondaryLabelColor" ;;
         degraded) echo ":exclamationmark.triangle.fill: | sfcolor=red" ;;
@@ -662,12 +674,13 @@ let
         cat "$cards"
         echo "---"
       fi
-      # nardol is the one host with controls here; the other cards are view only.
+      # nardol's games and models. The other cards' controls are in their rows.
       case "$state" in
         ready)    echo "Nardol · ready · $(label "$serving")" ;;
         busy)     echo "Nardol · working · $(label "$serving")" ;;
         loading)  echo "Nardol · loading $(label "$saved") · $(ago "$since")" ;;
         gaming)   echo "Nardol · gaming session on" ;;
+        training) echo "Nardol · training" ;;
         waking)   echo "Nardol · waking up…" ;;
         asleep)   echo "Nardol · asleep, wakes when needed" ;;
         degraded) if [ "$limited" = true ]; then echo "Nardol · inference down, restart limit hit"
@@ -682,7 +695,7 @@ let
 
       echo "Play | bash=${nardolPlay}/bin/amon-din terminal=false refresh=true"
       case "$state" in
-        ready|busy|loading) ;;
+        ready|busy|loading|training) ;;
         gaming) echo "Serve inference (ends the game) | bash=${amonDinServe}/bin/amon-din-serve terminal=false refresh=true" ;;
         *)      echo "Serve inference | bash=${amonDinServe}/bin/amon-din-serve terminal=false refresh=true" ;;
       esac

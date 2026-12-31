@@ -1,8 +1,8 @@
 # Train on a card
 
 Cards with `train = true` in [`lib/seat-models.nix`](../../lib/seat-models.nix) have a queue of
-training runs, kept by [`gpu-serve.nix`](../../modules/nixos/fleet/gpu-serve.nix). nardol is not one
-of them: its own module hands the card to games, which the queue does not know about.
+training runs, kept by [`gpu-serve.nix`](../../modules/nixos/fleet/gpu-serve.nix). That is nardol's
+4090 and the 3090s of erelas and edoras.
 
 ```sh
 sudo seatctl erelas-3090 train ~/runs/recaps-v2     # queue a run; it starts when the card is free
@@ -17,7 +17,15 @@ Pause and carry on are also in the card's submenu in Amon Dîn, with the progres
 The queue takes the card's job lock, stops the card's model, and starts the runs in order. The model
 loads again when the queue is empty or paused. It waits for a job that already has the lock, and for
 any other program with more than 1.5 GB on the card. A failed run moves aside and the next one starts.
-A reboot tells the run to save, and it carries on afterwards. A deploy does not touch it.
+A reboot tells the run to save, and it carries on afterwards. A deploy does not touch it. The host cannot
+sleep during a run. A card with `trainWatts` runs at that power limit while it trains.
+
+## On nardol
+
+Games come first. Play asks, waits for the run to save, and starts the game; **Serve inference** or
+`systemctl stop nardol-gaming.target` ends gaming mode, and the run carries on. The queue never starts
+during gaming mode. The model comes back when the queue is empty or paused, and until then
+`nardol-model serve` says which run has the card.
 
 ## What a run is
 

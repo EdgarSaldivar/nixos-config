@@ -27,8 +27,9 @@
 # unit's own start (at boot, after a deploy, after a crash). It says who, and
 # nothing is stopped to make room.
 #
-# nardol keeps its own module (hosts/nixos/nardol/inference.nix): it also hands
-# its card to games, which this does not know about.
+# nardol's models have their own module (hosts/nixos/nardol/inference.nix),
+# because that card is also handed to games. Only its training queue is here:
+# `external` names the unit to stop for a run, and the gate to wait at.
 {
   config,
   lib,
@@ -43,6 +44,7 @@ let
       default = "";
       port = 0;
       train = false;
+      trainWatts = 0;
     }
     // s
   ) (import ../../../lib/seat-models.nix);
@@ -59,6 +61,12 @@ let
   stateDir = "/var/lib/gpu-seats";
   unitOf = s: "gpu-seat-${s.id}";
   trainUnitOf = s: "gpu-train-${s.id}";
+  externalOf =
+    s:
+    cfg.external.${s.id} or {
+      unit = "";
+      gate = [ ];
+    };
   nvidiaSmi = "${config.hardware.nvidia.package.bin}/bin/nvidia-smi";
 
   # The full `docker run` for one model on one card. Published on loopback only;
@@ -120,6 +128,7 @@ let
       coreutils
       curl
       gawk
+      gnugrep
       gnused
       util-linux
     ];
@@ -138,12 +147,17 @@ let
             default=${models.${s.id}.default}
             models="${lib.concatStringsSep " " (lib.attrNames models.${s.id}.models)}"
             trains=${if models.${s.id}.train then "1" else "0"}
+            watts=${toString models.${s.id}.trainWatts}
+            external=${lib.escapeShellArg (externalOf s).unit}
+            gate=(${lib.escapeShellArgs (externalOf s).gate})
             locks=(${lib.escapeShellArgs s.locks})
             ;;'') seats}
           *) echo "no card '$1' here to control; this host has: $SEATS" >&2; exit 2 ;;
         esac
         seat=$1
-        unit=gpu-seat-$1
+        unit=''${external:-gpu-seat-$1}
+        # Is there a model server to stop for a run, and to bring back after it?
+        served="$models$external"
         tunit=gpu-train-$1
         tdir=$STATE/$1.train
       }
@@ -179,6 +193,15 @@ let
         [ -z "$pid" ] || echo "another program is using it: $(cat "/proc/$pid/comm" 2>/dev/null || echo unknown) (pid $pid)"
       }
 
+      # Everything on the card, games too: those are not compute programs.
+      empty_card() {
+        local used
+        used=$(${nvidiaSmi} -i "$uuid" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null) || return 1
+        [[ "$used" =~ ^[0-9]+$ ]] && [ "$used" -lt 1536 ]
+      }
+      # Closed while something that comes first, such as a game, has the card.
+      gate_open() { [ "''${#gate[@]}" = 0 ] || "''${gate[@]}" >/dev/null 2>&1; }
+
       wait_ready() {
         local state
         for _ in $(seq 300); do
@@ -196,7 +219,7 @@ let
 
       show_queue() {
         local r state=waiting
-        [ "$(systemctl show -P ActiveState "$tunit")" != active ] || state=training
+        ! grep -qsx state=training "/run/$tunit/current" || state=training
         [ ! -e "$tdir/paused" ] || state=paused
         for r in $(runs | sort -n); do
           echo "  $state: $(run_name "$r") ($(cat "$tdir/queue/$r"))"
@@ -211,7 +234,7 @@ let
             echo "$seat: $(chosen) ($(systemctl show -P ActiveState "$unit"))"
             for m in $models; do echo "  $m"; done
           else
-            echo "$seat: training only"
+            echo "$seat: training''${external:+; its models are switched with their own command}"
           fi
           show_queue
         done
@@ -224,7 +247,7 @@ let
       [ "$verb" != restore ] || { verb=serve; want=$default; }
       case "$verb" in
         serve | free)
-          [ -n "$models" ] || { echo "$seat serves no models" >&2; exit 2; } ;;
+          [ -n "$models" ] || { echo "$seat has no models to switch here" >&2; exit 2; } ;;
         train | pause | resume | drop | queue)
           [ "$trains" = 1 ] || { echo "$seat does not take training runs" >&2; exit 2; } ;;
       esac
@@ -280,10 +303,25 @@ let
           ;;
         queue) show_queue ;;
         may-train) [ -n "$(training)" ] ;;
+        who-trains) training ;;
+        training-now) ! grep -qsx state=training "/run/$tunit/current" || sed -n 's/^name=//p' "/run/$tunit/current" ;;
+        may-load)
+          # For a model server that is not ours: 1 skips its start.
+          who=$(training)
+          if [ -n "$who" ]; then echo "not loading a model: $who has the card for training"; exit 1; fi
+          ;;
         after-train)
-          # The card goes back to its model, unless it is free or still queued for.
+          # systemd runs this after a skipped start too, when nothing was stopped.
+          [ "''${SERVICE_RESULT:-}" != exec-condition ] || exit 0
           rm -f "/run/$tunit/current"
-          [ -z "$models" ] || systemctl start --no-block "$unit" || true
+          if [ -s "/run/$tunit/watts" ]; then
+            ${nvidiaSmi} -i "$uuid" -pl "$(cat "/run/$tunit/watts")" || true
+            rm -f "/run/$tunit/watts"
+          fi
+          # The card goes back to its model, unless it is free or still queued for.
+          # Not when a game just took it: that start would be killed at once, and
+          # leave the unit marked as failed.
+          if [ -n "$served" ] && gate_open; then systemctl start --no-block "$unit" || true; fi
           ;;
         run-queue)
           # The training unit's main process. It holds the card's locks for the
@@ -293,23 +331,26 @@ let
           trap 'stopping=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || true' TERM
           say() { printf 'name=%s\nstate=%s\npercent=%s\nleft_s=%s\n' "$1" "$2" "$3" "$4" > "/run/$tunit/.new" && mv "/run/$tunit/.new" "/run/$tunit/current"; }
           pause_for() { sleep "$1" & wait $! || true; }
+          wait_for() { until "$@"; do [ "$stopping" = 0 ] || exit 0; pause_for 5; done; }
           say "$(training)" waiting "" ""
+          wait_for gate_open
           held=()
           for l in "''${locks[@]}"; do
             [ -e "$l" ] || continue
             exec {fd}< "$l"
-            until flock -n "$fd"; do
-              [ "$stopping" = 0 ] || exit 0
-              pause_for 5
-            done
+            wait_for flock -n "$fd"
             held+=("$fd")
           done
+          # Again: the locks can take hours. From here a game stops this unit.
+          wait_for gate_open
           # Only now does the model leave: until here someone else had the card.
-          [ -z "$models" ] || systemctl stop "$unit"
-          while [ -n "$(foreign_program)" ]; do
-            [ "$stopping" = 0 ] || exit 0
-            pause_for 5
-          done
+          [ -z "$served" ] || systemctl stop "$unit"
+          wait_for empty_card
+          systemd-inhibit --what=sleep --who=training --why="a training run has the GPU" --mode=block sleep infinity &
+          if [ "$watts" != 0 ]; then
+            ${nvidiaSmi} -i "$uuid" --query-gpu=power.limit --format=csv,noheader,nounits | cut -d. -f1 > "/run/$tunit/watts"
+            ${nvidiaSmi} -i "$uuid" -pl "$watts" || true
+          fi
           while [ "$stopping" = 0 ] && r=$(next_run) && [ -n "$r" ]; do
             folder=$(cat "$tdir/queue/$r")
             name=$(run_name "$r")
@@ -409,6 +450,32 @@ in
       type = lib.types.str;
       default = "edgar";
       description = "Who training runs run as.";
+    };
+    external = lib.mkOption {
+      default = { };
+      description = "Cards whose model server is another module's, for the training queue.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            unit = lib.mkOption {
+              type = lib.types.str;
+              description = "The model server, stopped for a run and started after it.";
+            };
+            gate = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = "A command that fails while the card belongs to something that comes first.";
+            };
+          };
+        }
+      );
+    };
+    package = lib.mkOption {
+      type = lib.types.package;
+      readOnly = true;
+      default = seatctl;
+      defaultText = lib.literalMD "the `seatctl` command for this host";
+      description = "seatctl, for the units of other modules.";
     };
     after = lib.mkOption {
       type = lib.types.listOf lib.types.str;
