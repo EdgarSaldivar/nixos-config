@@ -71,12 +71,16 @@ depends only on the step and a fixed seed. Set `IMAGE` in `run.sh`, add the scri
 `chmod +x run.sh`: from then on it is in the menu. The folder is the container's `/run-dir`; mount
 anything outside it, such as a base model, with another `-v`.
 
-A trainer that is not a PyTorch loop needs its own way to do what the table says, and nothing else.
+A trainer that already pauses in its own way keeps it: `run.sh` turns its exit code into 85 and writes its
+step into `progress`. One that is not a PyTorch loop needs its own way to do what the table says.
 
 ## When something is wrong
 
 - `journalctl -u gpu-train-<card>` has the run's own output and why it is waiting.
 - `/var/lib/gpu-seats/<card>.train/` holds `queue`, `done` and `failed`, one small file per run with its
   folder. To try a failed run again, queue its folder again.
+- A run that paused by itself: a 3090's memory stayed at 98 °C or more for a minute. It saved and keeps
+  its place; the menu says so. See `journalctl -u vram-temp-monitor`, then carry on from the menu. The
+  other cards have no such reading.
 - edoras: keep heavy runs out of 01:30 to 04:30 Pacific, when Pin Collector imports. The queue does not
   know about that window; pause it.

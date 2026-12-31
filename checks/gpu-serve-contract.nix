@@ -173,7 +173,7 @@ else
       local_paths() {
         sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|^RUNS=.*|RUNS=$t/runs|" -e "s|/run/\$unit|$t/run/\$unit|g" \
           -e "s|/run/\$tunit|$t/run/\$tunit|g" \
-          -e "s|$smi|$t/bin/nvidia-smi|g" -e "s|$lock|$t/locks/gpu.lock|g" "$1"
+          -e "s|$smi|$t/bin/nvidia-smi|g" -e "s|$lock|$t/locks/gpu.lock|g" -e "s|/run/vram-temp|$t/heat|g" "$1"
       }
       # The host builds lint it, and this check does not build it for the host.
       shellcheck "$scriptPath" "$nardolScriptPath" "$edorasScriptPath" || fail "seatctl would not build"
@@ -286,6 +286,18 @@ else
       ! ctl $id may-train || fail "a paused queue would start"; ctl $id may-start || fail "a pause must give the card back"
       ctl $id resume && ctl $id may-train || fail "could not resume"
       queue_up; wait $qpid; ls "$q/done" | grep -q -- '-long$' || fail "the run did not carry on"
+
+      # Hot memory: a moment is nothing, a minute saves the run and holds it.
+      mkdir -p heat; begin active; run warm 'trap "exit 85" TERM; while :; do '"$real"'/sleep 0.05; done'
+      echo 97 > heat/rtx3090; ctl $id train "$t/runs/warm"; queue_up; until_true grep -qs '^state=training$' "$now"
+      $real/sleep 2; [ ! -e "$q/paused" ] || fail "paused a run that was not too hot"
+      echo 99 > heat/rtx3090; until_true grep -q "^stop --no-block gpu-train-$id\$" calls
+      grep -qx 'its memory was too hot' "$q/paused" || fail "did not say why it paused"
+      kill -TERM $qpid; wait $qpid || fail "a hot card is not a failure"
+      grep -q 'warm saved' queue.log && ls "$q/queue" | grep -q -- '-warm$' && ! ctl $id may-train || fail "a hot run was not kept for later"
+      ctl $id resume && [ ! -e "$q/paused" ] || fail "could not resume a run that was hot"
+      ctl $id pause && [ ! -s "$q/paused" ] || fail "a pause by hand claims to be about heat"
+      ctl $id drop warm; rm -r heat
 
       # Someone else's job has the card: wait, and leave the model alone.
       begin active; run late 'echo ran > ran'; exec 9>>locks/gpu.lock; flock -n 9 || fail "setup"

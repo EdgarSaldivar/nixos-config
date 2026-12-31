@@ -170,6 +170,10 @@ func TestTheTrainingQueue(t *testing.T) {
 	if s := first(f); s.Mode != "serving" || s.Paused != "recaps-v2" || s.Waiting != 0 {
 		t.Fatalf("paused: %+v", s)
 	}
+	f.files["/q/paused"] = "its memory was too hot\n"
+	if s := first(f); s.Paused != "recaps-v2" || s.PausedBy != "its memory was too hot" {
+		t.Fatalf("paused by itself: %+v", s)
+	}
 }
 
 func TestRunsThatCanBeStarted(t *testing.T) {

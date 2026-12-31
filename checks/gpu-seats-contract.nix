@@ -31,7 +31,7 @@ let
         echo '{"host":"nardol","seats":[{"id":"nardol-4090","card":"4090","mode":"serving","profile":"qwen4-35b-a3b","used_mib":22528,"total_mib":24564,"temp_c":61,"watts":310.4,"limit_w":320}]}' ;;
       http://erelas:${toString data.port}/seats)
         if [ "''${ERELAS:-}" = training ]; then
-          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","managed":true,"name":"recaps-v2","percent":62,"left_s":6480,"waiting":1,"ready":["boards_R3","notes-v1","x | bash=/bin/evil"],"failed":["notes-v1"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","paused":"boards","used_mib":1,"total_mib":12288}]}'
+          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","managed":true,"name":"recaps-v2","percent":62,"left_s":6480,"waiting":1,"ready":["boards_R3","notes-v1","x | bash=/bin/evil"],"failed":["notes-v1"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","paused":"boards","paused_why":"its memory was too hot | bash=/bin/evil","used_mib":1,"total_mib":12288}]}'
           exit 0
         fi
         if [ "''${ERELAS:-}" = serving ]; then
@@ -100,6 +100,7 @@ else
       grep -q '^--Pause training (saves first) | .*param1=erelas-3090 param2=pause ' rows || fail "no way to pause"
       grep -q '^--1 waiting to train | ' rows || fail "the queue is not shown"
       grep -q '^--Carry on training · boards | .*param1=erelas-3060 param2=resume ' rows || fail "no way to resume"
+      grep -q '^--It was paused because its memory was too hot  bashbinevil | color=' rows || fail "does not say why a run is paused"
       ! grep -q 'param2=serve' rows || fail "a training card offered a model"
       grep -q '^----boards_R3 | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=train param3=boards_R3 terminal=false' rows || fail "a run is not offered"
       grep -q '^----notes-v1 (failed last time) | ' rows || fail "a failed run is not marked"

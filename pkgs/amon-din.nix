@@ -182,6 +182,7 @@ let
             "--\($r | readings) | color=secondaryLabelColor size=11",
             (if $r.managed then "--Pause training (saves first) | bash=\($act) param1=\($s.id) param2=pause terminal=false refresh=true sfimage=pause.fill" else empty end),
             (if $r.paused then "--Carry on training · \($r.paused | clean) | bash=\($act) param1=\($s.id) param2=resume terminal=false refresh=true sfimage=play.fill" else empty end),
+            (if $r.paused and $r.paused_why then "--It was paused because \($r.paused_why | clean) | color=secondaryLabelColor size=11" else empty end),
             (if $r.waiting then "--\($r.waiting | tonumber) waiting to train | color=secondaryLabelColor size=11" else empty end),
             # Only names seatctl accepts: a changed name would be another run.
             ([$r.ready // [] | .[] | tostring | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$"))]
