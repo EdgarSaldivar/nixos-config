@@ -31,10 +31,6 @@ in
   };
   config = lib.mkMerge [
     {
-      environment.etc."nardol/steamwebhelper-runtime/_v2-entry-point" = {
-        source = ./wolf/steamwebhelper-runtime.sh;
-        mode = "0555";
-      };
       environment.etc."nardol/valheim-launch" = {
         source = ./wolf/valheim-launch.sh;
         mode = "0555";
