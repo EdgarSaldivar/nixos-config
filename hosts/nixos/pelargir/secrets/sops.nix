@@ -82,6 +82,9 @@ in
       palworld_admin_password = {
         sopsFile = ../../../../secrets/cluster-apps.yaml;
       };
+      vrising_server_password = {
+        sopsFile = ../../../../secrets/cluster-apps.yaml;
+      };
       # tracearr's JWT and cookie signing secrets. They were plaintext env values in the
       # compose file; this repository is PUBLIC, so they cannot be inline in a manifest.
       # ✅ ROTATED 2026-08-16 to two independent 256-bit values. Until then BOTH keys
@@ -383,6 +386,15 @@ in
         type: Opaque
         stringData:
           admin-password: "${config.sops.placeholder.palworld_admin_password}"
+        ---
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: vrising
+          namespace: games
+        type: Opaque
+        stringData:
+          password: "${config.sops.placeholder.vrising_server_password}"
         ---
         apiVersion: v1
         kind: Secret
