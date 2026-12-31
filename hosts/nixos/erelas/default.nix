@@ -34,6 +34,7 @@
     ../../../modules/nixos/fleet/gpu-serve.nix
     ../../../modules/nixos/fleet/disk-health.nix
     ../../../modules/nixos/fleet/vram-temp.nix
+    ../../../modules/nixos/fleet/rtx3090-fan-curve.nix
     ../../../users/edgar
   ];
 
@@ -44,6 +45,14 @@
   # Needed from the first boot: it is what the burn-in watches
   # (docs/runbooks/erelas/install.md), and the power cap is set from it.
   fleet.vramTemp.enable = true;
+
+  # Quieter fans while the 3090 works. Below 60 C the driver keeps them, and it
+  # stops them on an idle card; a model is always loaded here, so without that
+  # they would never stop.
+  fleet.rtx3090FanCurve = {
+    enable = true;
+    restBelow = 60;
+  };
 
   # The Beszel agent (tailscale0 only), plus btop with NVML, nvtop and glances.
   # The hub on minas-tirith starts polling erelas only once it is named in
@@ -73,38 +82,7 @@
     # The BMC, in-band (./recovery.nix loads ipmi_devintf); minas carries both.
     ipmitool
     freeipmi
-    # Fan control for the 3090 (see gpu-fan.service below).
-    linuxPackages.nvidia_x11.settings
   ];
-
-  # Gentle fan curve for the 3090: the stock curve pins 95% at 77C under
-  # inference load. Polls temperature every 5s and sets manual fan speed:
-  # <=49C: 30%, 50s: 40%, 60s: 50%, 70s: 60%, 80s: 75%, >=90C: 100%.
-  systemd.services.gpu-fan = {
-    description = "3090 fan curve";
-    wantedBy = [ "multi-user.target" ];
-    after = [ "nvidia-persistenced.service" ];
-    serviceConfig = {
-      Type = "simple";
-      ExecStart = pkgs.writeShellScript "gpu-fan" ''
-        while true; do
-          t=$(nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null)
-          case "$t" in
-            [0-4][0-9]) s=30;;
-            5[0-9]) s=40;;
-            6[0-9]) s=50;;
-            7[0-9]) s=60;;
-            8[0-9]) s=75;;
-            *) s=100;;
-          esac
-          nvidia-settings -a "[gpu:0]/GPUFanControlState=1" -a "[fan:0]/GPUTargetFanSpeed=$s" >/dev/null 2>&1
-          sleep 5
-        done
-      '';
-      Restart = "always";
-      RestartSec = 5;
-    };
-  };
 
   # Generic container runtime, not tied to any workload: GPU containers
   # (inference, the Stash VLM test rig) pin by UUID, as edoras does, so a
