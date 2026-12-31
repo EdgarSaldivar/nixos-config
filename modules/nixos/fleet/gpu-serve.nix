@@ -13,6 +13,7 @@
 # which trainer it uses is its own business. The contract is in
 # docs/operations/gpu-training.md.
 #
+#   sudo seatctl new <name>                  a run folder to fill in, in ~/training
 #   sudo seatctl erelas-3090 train <folder> [name]   or a name in ~/training
 #   sudo seatctl erelas-3090 pause            save, stop, and serve again
 #   sudo seatctl erelas-3090 resume
@@ -51,6 +52,9 @@ let
   seats = lib.filter (s: s.host == config.networking.hostName && models ? ${s.id}) (
     (import ../../../lib/gpu-seats.nix).seats
   );
+  allHere =
+    lib.filter (s: s.host == config.networking.hostName)
+      (import ../../../lib/gpu-seats.nix).seats;
   # The cards this module runs a server on; an external one has its own unit.
   servers = lib.filter (s: models.${s.id}.models != { } && !(cfg.external ? ${s.id})) seats;
   trainers = lib.filter (s: models.${s.id}.train) seats;
@@ -70,6 +74,10 @@ let
       unit = "";
       gate = [ ];
     };
+  # What `docker run --device` calls this card. nardol names its one card "all";
+  # the hosts with two name theirs by UUID.
+  byUuid = config.hardware.nvidia-container-toolkit.device-name-strategy == "uuid";
+  deviceOf = s: "nvidia.com/gpu=${if byUuid then s.uuid else "all"}";
   nvidiaSmi = "${config.hardware.nvidia.package.bin}/bin/nvidia-smi";
 
   # The full `docker run` for one model on one card. Published on loopback only;
@@ -148,6 +156,7 @@ let
         ${lib.concatMapStringsSep "\n" (s: ''
           ${s.id})
             uuid=${s.uuid}
+            device=${deviceOf s}
             port=${toString models.${s.id}.port}
             default=${models.${s.id}.default}
             models="${lib.concatStringsSep " " (lib.attrNames models.${s.id}.models)}"
@@ -249,6 +258,22 @@ let
           fi
           show_queue
         done
+        exit 0
+      fi
+
+      if [ "$1" = new ]; then
+        name=''${2:-}
+        [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]] || { echo "usage: seatctl new <name>: letters, digits, '.', '_' and '-', up to 48" >&2; exit 2; }
+        [ ! -e "$RUNS/$name" ] || { echo "$RUNS/$name is already there" >&2; exit 1; }
+        mkdir -p "$RUNS/$name"
+        # Not executable yet: until it is, the menu does not offer the run.
+        install -m 644 ${../../../pkgs/seat-run}/run.sh ${../../../pkgs/seat-run}/seat_run.py "$RUNS/$name/"
+        if [ "$(id -u)" = 0 ]; then
+          group=$(id -g "$TRAIN_USER")
+          chown "$TRAIN_USER:$group" "$RUNS"
+          chown -R "$TRAIN_USER:$group" "$RUNS/$name"
+        fi
+        echo "$RUNS/$name is ready to fill in; run.sh says how"
         exit 0
       fi
 
@@ -377,7 +402,7 @@ let
               exec setpriv --reuid="$TRAIN_USER" --regid="$(id -g "$TRAIN_USER")" --init-groups \
                 env -i HOME="$TRAIN_HOME" USER="$TRAIN_USER" LOGNAME="$TRAIN_USER" \
                 PATH=/run/wrappers/bin:/run/current-system/sw/bin \
-                CUDA_VISIBLE_DEVICES="$uuid" SEAT_GPU="$uuid" SEAT_LOCK_HELD=1 ./run.sh
+                CUDA_VISIBLE_DEVICES="$uuid" SEAT_GPU="$uuid" SEAT_DEVICE="$device" SEAT_LOCK_HELD=1 ./run.sh
             ) &
             child=$!
             [ "$stopping" = 0 ] || kill -TERM "$child" 2>/dev/null || true
@@ -446,7 +471,7 @@ let
           who=$(other_user)
           if [ -n "$who" ]; then echo "not starting $seat: $who"; exit 1; fi
           ;;
-        *) echo "usage: seatctl [<card> serve <model> | free | restore | train <folder> [name] | pause | resume | drop <name> | queue]" >&2; exit 2 ;;
+        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | train <folder> [name] | pause | resume | drop <name> | queue]" >&2; exit 2 ;;
       esac
     '';
   };
@@ -513,6 +538,10 @@ in
       {
         assertion = seats != [ ];
         message = "fleet.gpuServe: ${config.networking.hostName} has no card in lib/seat-models.nix";
+      }
+      {
+        assertion = trainers == [ ] || byUuid || lib.length allHere == 1;
+        message = "fleet.gpuServe: with two cards, containers must name them by UUID (device-name-strategy)";
       }
       {
         assertion = lib.all (s: lib.length (lib.attrNames models.${s.id}.models) <= 1) (
