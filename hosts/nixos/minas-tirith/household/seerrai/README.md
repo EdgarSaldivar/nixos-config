@@ -81,7 +81,8 @@ default, so rendering alone cannot detect intervening master changes.
 3. Require `/usr/local/etc/seerrai` to be absent, then copy the entire stopped
    tree to that path with ownership and permissions preserved. It must be a real
    directory writable by UID/GID 1000, with no symlinks or hardlinked files
-   shared with the old tree. Run
+   shared with the old tree. Before hardening, run the [stopped copy check](copycheck/README.md)
+   and stop on any failure. Then run
    `python3 settings.py harden` and `python3 settings.py check` from this
    directory. Both commands address only `/usr/local/etc/seerrai/settings.json`;
    the first writes an atomic replacement preserving mode and ownership.
