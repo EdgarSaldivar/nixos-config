@@ -21,10 +21,9 @@
 # supported GeForce dies by PCI vendor+device id, so `targets=all` unlocks the
 # 4090 and nothing else, and it keeps working if the card's PCI address changes.
 # It did change: the 2026-12-04 NVMe install moved the 4090 from 0000:0e:00.0 to
-# 0000:0f:00.0, which broke an address-pinned runtime script. `all` is correct
-# here precisely because there is nothing else to exclude. (edoras pins an
-# address instead — see hosts/nixos/edoras/gpu-unlock.nix — only because it has a
-# second card, the A4000, that is already full-rate and must not be reset.)
+# 0000:0f:00.0, which broke an address-pinned runtime script. edoras uses `all`
+# too (hosts/nixos/edoras/gpu-unlock.nix): its A4000 (10de:24b0) is not in the
+# recipe table, so the module leaves it alone.
 #
 # The recipe is the one in the nixpkgs manual (CUDA section, "Unlocking GeForce
 # tensor core throughput"): the module must load in the initrd before udev or
