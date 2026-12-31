@@ -56,6 +56,25 @@ class CopyCheckTests(unittest.TestCase):
         self.assertFalse((self.original / "db" / "db.sqlite3-wal").exists())
         self.assertFalse((self.clone / "db" / "db.sqlite3-wal").exists())
 
+    def test_rotation_aliases_only_in_original(self):
+        for tree in (self.original, self.clone):
+            (tree / "logs").mkdir()
+        for alias in ("seerr.log", "overseerr.log", ".machinelogs.json"):
+            link = self.original / "logs" / alias
+            target = link.stem + "-2026-12-31" + link.suffix
+            link.symlink_to(target)
+            verify.verify(self.original, self.clone)
+            other = self.clone / "logs" / alias
+            other.symlink_to(target)
+            with self.assertRaises(verify.VerificationError):
+                verify.verify(self.original, self.clone)
+            other.unlink()
+            link.unlink()
+            link.symlink_to("../" + target)
+            with self.assertRaises(verify.VerificationError):
+                verify.verify(self.original, self.clone)
+            link.unlink()
+
     def test_content_and_metadata_differences(self):
         target = self.clone / "other" / "data"
         target.write_bytes(b"different")

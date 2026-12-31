@@ -79,7 +79,8 @@ default, so rendering alone cannot detect intervening master changes.
    do not commit or print them. Record a digest of the old DB files for later
    comparison.
 3. Require `/usr/local/etc/seerrai` to be absent, then copy the entire stopped
-   tree to that path with ownership and permissions preserved. It must be a real
+   tree to that path with ownership and permissions preserved. Omit only the
+   [source log rotation aliases](copycheck/README.md) from this clone. It must be a real
    directory writable by UID/GID 1000, with no symlinks or hardlinked files
    shared with the old tree. Before hardening, run the [stopped copy check](copycheck/README.md)
    and stop on any failure. Then run

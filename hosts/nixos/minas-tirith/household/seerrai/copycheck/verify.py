@@ -2,6 +2,7 @@
 """Read-only comparison of two stopped Seerr configuration trees."""
 
 import os
+import re
 import sqlite3
 import stat
 import sys
@@ -20,7 +21,16 @@ def _root(path):
     return path.resolve(strict=True), info
 
 
-def _inventory(root, root_info):
+def _rotation_alias(name, entry):
+    if name.parent != Path("logs") or name.name not in {
+        "seerr.log", "overseerr.log", ".machinelogs.json",
+    }:
+        return False
+    pattern = re.escape(name.stem) + r"-[0-9]{4}-[0-9]{2}-[0-9]{2}" + re.escape(name.suffix)
+    return re.fullmatch(pattern, os.readlink(entry.path)) is not None
+
+
+def _inventory(root, root_info, *, original=False):
     items = {Path("."): (root_info, None)}
     pending = [(root, Path("."))]
     while pending:
@@ -29,6 +39,8 @@ def _inventory(root, root_info):
             for entry in entries:
                 name = relative / entry.name
                 info = entry.stat(follow_symlinks=False)
+                if original and stat.S_ISLNK(info.st_mode) and _rotation_alias(name, entry):
+                    continue
                 if stat.S_ISDIR(info.st_mode):
                     items[name] = (info, None)
                     pending.append((Path(entry.path), name))
@@ -87,7 +99,7 @@ def verify(original, clone):
             (second_info.st_dev, second_info.st_ino)):
         raise VerificationError("overlapping trees")
 
-    first = _inventory(first_root, first_info)
+    first = _inventory(first_root, first_info, original=True)
     second = _inventory(second_root, second_info)
     if first.keys() != second.keys():
         raise VerificationError("trees differ")
@@ -119,7 +131,7 @@ def main(argv=None):
         # Never print an OS/SQLite exception: it may contain paths or content.
         print("FAIL: copy verification failed")
         return 1
-    print("PASS: stopped copies match and both databases pass integrity_check")
+    print("PASS: stopped files match excluding source log aliases and both databases pass integrity_check")
     return 0
 
 
