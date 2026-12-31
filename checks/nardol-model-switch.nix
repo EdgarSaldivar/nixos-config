@@ -11,6 +11,10 @@
 # choice still named it. This runs nardol's own script, as built, against a fake systemctl and curl
 # and a temporary serving file, and asserts it restarts unless the serving file says the wanted
 # profile started without a fallback, keeping the tried-profile staleness rule.
+#
+# It also runs the unit's own start and post-stop steps against a fake docker, to assert that a
+# profile's fallback serves after two failed starts, that a clean stop clears the count, and that a
+# start skipped because a game owns the GPU is not counted as a failure.
 let
   nardol = nixosConfigurations.nardol.config;
   nardolModel = lib.findFirst (
@@ -21,6 +25,13 @@ let
   script = builtins.unsafeDiscardStringContext nardolModel.text;
   stateDir = builtins.dirOf nardol.nardol.inference.profileStateFile;
   profileData = import ../lib/inference-profiles.nix;
+  unit = nardol.systemd.services.docker-ikllama;
+  launcher = builtins.unsafeDiscardStringContext unit.script;
+  postStop = builtins.unsafeDiscardStringContext unit.postStop;
+  paired = lib.head (lib.attrNames (lib.filterAttrs (_: p: p.fallback != null) profileData.profiles));
+  pairedImage = profileData.profiles.${paired}.image;
+  pairedFallback = profileData.profiles.${paired}.fallback;
+  pairedFallbackImage = profileData.profiles.${pairedFallback}.image;
   fallbackProfile = profileData.default;
   want = lib.head (lib.filter (n: n != fallbackProfile) (lib.attrNames profileData.profiles));
 in
@@ -39,10 +50,21 @@ pkgs.runCommand "nardol-model-switch"
       stateDir
       want
       fallbackProfile
+      launcher
+      postStop
+      paired
+      pairedImage
+      pairedFallback
+      pairedFallbackImage
       ;
+    defaultImage = profileData.profiles.${fallbackProfile}.image;
     wantEngine = profileData.profiles.${want}.engine;
     fallbackEngine = profileData.profiles.${fallbackProfile}.engine;
-    passAsFile = [ "script" ];
+    passAsFile = [
+      "script"
+      "launcher"
+      "postStop"
+    ];
   }
   ''
     set -euo pipefail
@@ -119,6 +141,50 @@ pkgs.runCommand "nardol-model-switch"
     setup "$tried"; echo '{}' > "$tmp/state/profiles.d/$tried.json"
     serving "$tried" vllm "$((now - 100))" 0; switch "$tried"
     restarted "$tried" "tried, tweaked since it started"
+
+    # The endpoint answers, but the launcher had to serve the fallback: not a successful switch.
+    setup "$want"; serving "$fallbackProfile" "$fallbackEngine" "$now" 1
+    ! bash "$tmp/nardol-model" switch "$want" > "$tmp/out" 2>&1 || fail "a fallback was reported as a switch"
+    grep -q "$want failed to start" "$tmp/out" || fail "a fallback was not named: $(cat "$tmp/out")"
+
+    # The unit's own start and post-stop steps, on the scratch dirs, against a fake docker.
+    for step in launcher postStop; do
+      path="''${step}Path"
+      sed -e "s|$stateDir|$tmp/state|g" "''${!path}" > "$tmp/$step"
+      ! grep -q "$stateDir" "$tmp/$step" || fail "a host path survived in $step"
+    done
+    printf '#!%s\necho "$*" >> "%s"\n' "${pkgs.runtimeShell}" "$tmp/docker-calls" > "$tmp/bin/docker"
+    chmod +x "$tmp/bin/docker"
+    export RUNTIME_DIRECTORY="$tmp/run"
+    # start: what one start runs. ended RESULT: the post-stop step, then systemd's own cleanup.
+    start() { : > "$tmp/docker-calls"; bash -e "$tmp/launcher" 2> "$tmp/log" || fail "the launcher failed: $(cat "$tmp/log")"; }
+    ended() { SERVICE_RESULT="$1" bash -e "$tmp/postStop" || fail "the post-stop step failed on $1"; rm -f "$tmp/run/serving"; }
+    ran() {
+      grep -qF -- "$2" "$tmp/docker-calls" || fail "$4: did not run $2: $(cat "$tmp/docker-calls")"
+      grep -qx "profile=$1" "$tmp/run/serving" || fail "$4: not reported as $1"
+      grep -qx "fallback=$3" "$tmp/run/serving" || fail "$4: fallback is not $3"
+    }
+
+    setup "$paired"
+    start; ran "$paired" "$pairedImage" 0 "first start"
+    ended exit-code
+    start; ran "$paired" "$pairedImage" 0 "after one failure"
+    ended exit-code
+    start; ran "$pairedFallback" "$pairedFallbackImage" 1 "after two failures"
+    # The fallback stays through its own restart, and a clean stop tries the first choice again.
+    ended exit-code
+    start; ran "$pairedFallback" "$pairedFallbackImage" 1 "the fallback restarted"
+    ended success
+    start; ran "$paired" "$pairedImage" 0 "after a clean stop"
+
+    # Starts skipped for a game are not failures.
+    ended success
+    for _ in 1 2 3; do ended exec-condition; done
+    start; ran "$paired" "$pairedImage" 0 "after skipped starts"
+
+    # An unknown saved choice serves the default.
+    setup no-such-profile
+    start; ran "$fallbackProfile" "$defaultImage" 1 "unknown saved choice"
 
     touch "$out"
   ''

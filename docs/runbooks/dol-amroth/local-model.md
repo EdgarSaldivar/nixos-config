@@ -93,7 +93,7 @@ In **both** Nardol entries (thinking and fast), add
 `// amon-din:nardol-input` to the line containing the entire `input` array.
 Put numeric `context` and `output` together on one line followed by
 `// amon-din:nardol-context amon-din:nardol-output`. See the
-[example](../nardol/inference-profiles.md#muse-glimmer-and-qwen4-on-ninfer-all).
+[example](../nardol/inference-profiles.md#muse-glimmer-and-qwen4).
 
 Update the standalone `amon-din-menubar` package. With polling enabled and
 Nardol ready, refresh Amon Dîn. Verify both marked IDs against
