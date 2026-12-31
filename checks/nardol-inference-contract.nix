@@ -13,23 +13,31 @@ let
   cfg = nixosConfigurations.nardol.config;
   inference = cfg.nardol.inference;
   profileData = import ../lib/inference-profiles.nix;
-  qengine = import ../lib/engines/qengine.nix;
+  # The engines whose own file says what a profile must set.
+  fileEngines = lib.genAttrs [ "basalt" "ninfer" "qengine" ] (
+    e: import (../lib/engines + "/${e}.nix")
+  );
   amonDinPackages = import ../pkgs/amon-din.nix { inherit pkgs; };
   profileNames = lib.attrNames profileData.profiles;
   muse = profileData.profiles."muse-glimmer-1.5-30b-uncensored";
-  museNinfer = profileData.profiles."muse-glimmer-1.5-30b-uncensored-ninfer";
-  qwen4 = profileData.profiles."qwen4-35b-a3b";
+  coding = profileData.profiles."qwen4-35b-a3b-fast";
+  video = profileData.profiles."qwen4-35b-a3b-vision";
 
   # Inspect the generated command for each named profile, rather than only
   # checking that the argument-building source contains a flag somewhere.
   profileCommand =
     name:
     lib.findFirst (line: lib.hasInfix "exec docker " line) "" (
-      lib.splitString "\n" (builtins.elemAt (lib.splitString "\n${name})\n" launcherText) 1)
+      lib.splitString "\n" (
+        builtins.elemAt (lib.splitString ''
+
+          ${name})
+        '' launcherText) 1
+      )
     );
   museCommand = profileCommand "muse-glimmer-1.5-30b-uncensored";
-  museNinferCommand = profileCommand "muse-glimmer-1.5-30b-uncensored-ninfer";
-  qwen4Command = profileCommand "qwen4-35b-a3b";
+  codingCommand = profileCommand "qwen4-35b-a3b-fast";
+  videoCommand = profileCommand "qwen4-35b-a3b-vision";
 
   # The unit the arbitration, restore and inhibit paths all name by hand.
   ikUnit = cfg.systemd.services."docker-ikllama" or null;
@@ -55,9 +63,7 @@ let
       fi
     '';
   };
-  localProbeUnderTest = pkgs.callPackage ../pkgs/nardol-local-seat-probe.nix {
-    curl = fakeCurl;
-  };
+  localProbeUnderTest = pkgs.callPackage ../pkgs/nardol-local-seat-probe.nix { curl = fakeCurl; };
   leaseSource = builtins.readFile ../pkgs/nardol-lease/main.go;
   leaseExec = cfg.systemd.services.nardol-lease.serviceConfig.ExecStart;
 
@@ -94,23 +100,12 @@ let
     bad p.modelDir || bad p.draftDir
   ) profileNames;
 
-  # A fallback must exist, run on another engine (the same one would fail the
-  # same way), answer to the same model ID and window so clients do not notice
-  # it, and end there: a chain would need its own failure counting.
-  badFallbacks = lib.filter (
+  badBasaltFiles = lib.filter (
     name:
     let
-      p = profileData.profiles.${name};
-      f = profileData.profiles.${p.fallback} or null;
+      f = profileData.profiles.${name}.basaltFile;
     in
-    p.fallback != null
-    && (
-      f == null
-      || f.fallback != null
-      || f.engine == p.engine
-      || f.modelId != p.modelId
-      || f.maxModelLen != p.maxModelLen
-    )
+    f != null && builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*[.]basalt" f == null
   ) profileNames;
 
   # A field that belongs to another engine is ignored by this one, so setting
@@ -144,7 +139,10 @@ let
   qengineOnly = [
     "modelDir"
     "draftDir"
+    "draftOption"
+    "idleRam"
   ];
+  basaltOnly = [ "basaltFile" ];
 
   # A profile's own image must be content-addressed like the module's: a
   # registry digest, or a local build pinned by its image ID. A tag on a local
@@ -157,11 +155,12 @@ let
     i != null && !(lib.hasInfix "@sha256:" i || lib.hasPrefix "sha256:" i)
   ) profileNames;
   foreign = {
-    ik-llama = vllmOnly ++ ninferOnly ++ qengineOnly;
+    ik-llama = vllmOnly ++ ninferOnly ++ qengineOnly ++ basaltOnly;
     llama-cpp =
       vllmOnly
       ++ ninferOnly
       ++ qengineOnly
+      ++ basaltOnly
       ++ [
         "specStages"
         "mtpRequantizeOutputTensor"
@@ -170,12 +169,14 @@ let
         "batchSize"
         "ubatchSize"
       ];
-    vllm = ggufOnly ++ ninferOnly ++ qengineOnly;
+    vllm = ggufOnly ++ ninferOnly ++ qengineOnly ++ basaltOnly;
     # nInfer needs its own digest-pinned image just like vLLM, but none of
     # vLLM's checkpoint or allocator knobs apply to it.
-    ninfer = ggufOnly ++ qengineOnly ++ (lib.remove "image" vllmOnly);
+    ninfer = ggufOnly ++ qengineOnly ++ basaltOnly ++ (lib.remove "image" vllmOnly);
+    basalt = ggufOnly ++ qengineOnly ++ [ "ninferFile" ] ++ (lib.remove "image" vllmOnly);
     qengine =
       ggufOnly
+      ++ basaltOnly
       ++ (lib.remove "image" vllmOnly)
       ++ [
         "ninferFile"
@@ -214,11 +215,7 @@ let
       ]
       && p.ggufFile == null
     )
-    || (
-      p.engine == "ninfer"
-      && (p.ninferFile == null || p.modelId == null || p.kvType == null || p.image == null)
-    )
-    || (p.engine == "qengine" && lib.any (f: p.${f} == null) qengine.required)
+    || lib.any (f: p.${f} == null) (fileEngines.${p.engine}.required or [ ])
   ) profileNames;
 
   # A profile asking for an mtp stage without a draft head only works when the
@@ -233,8 +230,8 @@ let
     in
     p.draftModel != null && !lib.any (s: lib.hasPrefix "mtp" s) stages
   ) profileNames;
-in
 
+in
 if !lib.elem profileData.default profileNames then
   throw "nardol inference: default profile '${profileData.default}' is not in lib/inference-profiles.nix"
 
@@ -247,8 +244,8 @@ else if badNinferFiles != [ ] then
 else if badQengineDirs != [ ] then
   throw "nardol inference: QEngine folder(s) of ${toString badQengineDirs} must be plain names under the read-only /models mount"
 
-else if badFallbacks != [ ] then
-  throw "nardol inference: the fallback of ${toString badFallbacks} must be another engine's profile with the same model ID and window, and no fallback of its own"
+else if badBasaltFiles != [ ] then
+  throw "nardol inference: Basalt file(s) of ${toString badBasaltFiles} must be a plain .basalt name under the read-only /models mount"
 
 else if badEngine != [ ] then
   throw "nardol inference: profile(s) ${toString badEngine} name an engine the launcher does not know"
@@ -263,7 +260,6 @@ else if
   profileData.default != "muse-glimmer-1.5-30b-uncensored"
   || muse.engine != "qengine"
   || muse.modelId != "muse-glimmer-1.5"
-  || muse.fallback != "muse-glimmer-1.5-30b-uncensored-ninfer"
   || !(lib.hasPrefix "ghcr.io/bpx03/qengine@sha256:" muse.image)
   || muse.maxModelLen != 262144
   || lib.hasInfix "9393" museCommand
@@ -280,56 +276,48 @@ else if
     "--free-ram 16"
   ])
 then
-  throw "nardol inference: Muse Glimmer must default to its pinned QEngine image, named drafter, model ID, 262144-token window and RAM limits, with NInfer as its fallback"
+  throw "nardol inference: Muse Glimmer must default to its pinned QEngine image, named drafter, model ID, 262144-token window and RAM limits"
 
 else if
-  museNinfer.engine != "ninfer"
-  || museNinfer.ninferFile != "Muse-Glimmer-1.5-30B-Uncensored-NVFP4-ninferall-v4.ninfer"
-  || museNinfer.modelId != "muse-glimmer-1.5"
-  || !(lib.hasPrefix "ghcr.io/iamwavecut/ninfer-all@sha256:" museNinfer.image)
-  || museNinfer.maxModelLen != 262144
-  || !(lib.all (arg: lib.hasInfix arg museNinferCommand) [
+  coding.engine != "qengine"
+  || coding.modelId != "qwen4-35b-a3b"
+  || !(lib.hasPrefix "ghcr.io/bpx03/qengine@sha256:" coding.image)
+  # The plain image has no PyTorch and stops at start with `--vision 1`.
+  || coding.image == muse.image
+  || coding.maxModelLen != 262144
+  || !(lib.all (arg: lib.hasInfix arg codingCommand) [
     "${ggufRoot}:/models:ro"
-    "${museNinfer.image} serve /models/${museNinfer.ninferFile}"
-    "--model-id muse-glimmer-1.5"
-    "--max-context 262144"
-    "--kv-dtype sk4v4"
-    "--nvfp4-w4a8-int"
-    "--vision --vision-residency overlay"
-    "--default-max-tokens 32768"
-    "--kv-capacity auto"
-    "--max-concurrency 4"
-    "--host 0.0.0.0 --port 8080"
+    "QE_MODEL=/models/${coding.modelDir}"
+    "QE_DIAG_LOG="
+    "QE_LOG_FILE=0"
+    "${coding.image} --drafts /models/${coding.draftDir}"
+    "--served-name qwen4-35b-a3b"
+    "--max-ctx 262144"
+    "--idle-ram 16"
+    "--max-seqs 4"
+    "--vision 1"
   ])
 then
-  throw "nardol inference: Muse Glimmer's fallback must use its pinned nInfer image, model ID, relative NVFP4 file, and configured 262144-token window"
+  throw "nardol inference: Qwen4 for coding must use the pinned QEngine image with PyTorch, its named drafter, images, four requests and a 262144-token window"
 
 else if
-  qwen4.engine != "ninfer"
-  || qwen4.ninferFile != "Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer"
-  || qwen4.modelId != "qwen4-35b-a3b"
-  || qwen4.image != museNinfer.image
-  || qwen4.maxModelLen != 262144
-  || qwen4.kvType != "int8"
-  || !(lib.all (arg: lib.hasInfix arg qwen4Command) [
+  video.engine != "basalt"
+  || video.modelId != "qwen4-35b-a3b"
+  || video.maxModelLen != 262144
+  || !(lib.all (arg: lib.hasInfix arg videoCommand) [
     "${ggufRoot}:/models:ro"
-    "${qwen4.image} serve /models/${qwen4.ninferFile}"
-    "--model-id qwen4-35b-a3b"
+    "${video.image} serve /models/${video.basaltFile}"
+    "--alias qwen4-35b-a3b"
+    "--kv int8"
     "--max-context 262144"
-    "--kv-dtype int8"
-    "--expert-residency host"
-    "--ngram-table /models/Qwen4-35B-A3B-ngram-table-BF16-ninfer-v3.ninfer"
-    "--ngram-residency ram"
-    "--spec mtp"
-    "--draft-tokens 3"
-    "--lm-head-draft"
-    "--vision --vision-residency overlay"
-    "--default-max-tokens 32768"
-    "--max-concurrency 1"
     "--host 0.0.0.0 --port 8080"
+    "--health-loading 503"
+    "--ple-io ram"
+    "--vision dynamic"
+    "--video-max-tokens 32768"
   ])
 then
-  throw "nardol inference: Qwen4 35B A3B must use its pinned nInfer image, n-gram table, MTP flags, and 262144-token window"
+  throw "nardol inference: Qwen4 for video must use the pinned Basalt image, its .basalt file, video, and a 262144-token window"
 
 else if
   nixosConfigurations.nardol.options.nardol.inference ? powerLimitWatts
@@ -368,7 +356,15 @@ else if ikUnit == null || inference.containerName != "ikllama" then
 else if !lib.hasInfix "read -r PROFILE < /var/lib/nardol-inference/profile" launcherText then
   throw "nardol inference: the launcher no longer reads the profile state file; every switch would silently serve the default"
 
-else if lib.any (name: !lib.hasInfix "\n${name})\n" ("\n" + launcherText)) profileNames then
+else if
+  lib.any (
+    name:
+    !lib.hasInfix ''
+
+      ${name})
+    '' ("\n" + launcherText)
+  ) profileNames
+then
   throw "nardol inference: a profile has no branch in the launcher, so selecting it serves the default"
 
 else if

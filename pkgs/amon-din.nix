@@ -34,20 +34,21 @@
 }:
 let
   # Which engine a model runs on, for its row in the menu. The A4000's model is
-  # another module's unit, and that takes it from nardol's list by this name.
+  # another module's unit, which its entry says by naming no `engine`.
   engineOf =
-    name: m:
+    m:
     let
-      e = m.engine or profiles.profiles.${name}.engine or "";
+      e = m.engine or m.shownEngine or "";
     in
     {
+      basalt = "Basalt";
       ninfer = "NInfer";
       qengine = "QEngine";
       seppia = "Seppia";
       vllm = "vLLM";
     }
     .${e} or e;
-  onEngine = name: m: lib.optionalString (engineOf name m != "") " · ${engineOf name m}";
+  onEngine = m: lib.optionalString (engineOf m != "") " · ${engineOf m}";
 
   # A wired relay, kept as redundancy rather than necessity.
   #
@@ -162,7 +163,7 @@ let
                 map (name: {
                   inherit name;
                   inherit (s.models.${name}) label summary;
-                  on = onEngine name s.models.${name};
+                  on = onEngine s.models.${name};
                 }) (lib.sort (a: _: a == s.default) (lib.attrNames s.models))
               ) (lib.filterAttrs (_: s: s.models != { }) seatModels)
             )
@@ -170,7 +171,7 @@ let
         } '
         def clean: tostring | gsub("[^A-Za-z0-9 ._()-]"; "");
         def gb: . / 1024 * 10 | round / 10;
-        def model: if . == null or . == "" then "a model" else ($labels[.] // . | clean) end;
+        def model: if . == null or . == "" then "a model" else ($labels[.] // clean) end;
         def named($what): if .name then "\($what) · \(.name | clean)" else $what end;
         def left: if . >= 5400 then "\(. / 3600 * 10 | round / 10) h" else "\([. / 60 | round, 1] | max) min" end;
         def progress: (if .percent != null then "  \(.percent | round)%" else "" end) + (if .left_s != null then ", \(.left_s | left) left" else "" end);
@@ -330,7 +331,7 @@ let
       modelChanged=0
       inputChanged=0
       if grep -q "$CONTEXT_MARK" "$OC"; then
-        ctx=$(printf '%s' "$models" | jq -r '.data[0].max_model_len // empty' 2>/dev/null || true)
+        ctx=$(printf '%s' "$models" | jq -r '.data[0] | .max_model_len // .context_length // empty' 2>/dev/null || true)
         if ! [[ "$ctx" =~ ^[0-9]+$ ]] || [ "$ctx" -lt 8192 ]; then
           echo "amon-din-opencode-sync: nardol reported no usable context ('$ctx'); left as is" >&2
           exit 1
@@ -752,7 +753,7 @@ let
         map (name: ''
           mark=""; [ "$current" = "${name}" ] && mark=" ✓"
           echo "--${
-            profiles.profiles.${name}.label + onEngine name profiles.profiles.${name}
+            profiles.profiles.${name}.label + onEngine profiles.profiles.${name}
           }$mark | bash=${amonDinModel}/bin/amon-din-model param1=${name} terminal=false refresh=true tooltip=\"${
             profiles.profiles.${name}.summary
           }\""'') ([ profiles.default ] ++ (lib.remove profiles.default (lib.attrNames profiles.profiles)))

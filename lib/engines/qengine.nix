@@ -14,6 +14,25 @@
 #
 # Both passed the same three small coding-agent tasks and two video questions,
 # which were too easy to rank the two on quality.
+#
+# It also serves Qwen4 35B (bpx03's KF4 conversion of the official model), chosen
+# for coding the same day, 262k context, against Seppia with the UD-IQ4_XS file:
+#
+#                         nardol 4090, 320 W    erelas 3090, 280 W
+#                         QEngine    Seppia     QEngine    Seppia
+#   prose                 329        323        266        255 tok/s
+#   code                  622        606        495        417 tok/s
+#   JSON                  634        490        500        413 tok/s
+#   four at once          707        614        579        429 tok/s
+#   reading a long prompt 17k        18k        9.1k       9.7k tok/s
+#
+# ⚠️ Different files of the model, so this compares the choices, not the engines
+# alone. Qwen4 with images needs the `-vision` image and `--vision 1`; it takes no
+# video on this engine. Muse takes images and video in the plain image.
+let
+  # nardol's profiles name every field, with null for the ones left out.
+  orElse = d: v: if v == null then d else v;
+in
 {
   # Profile fields this engine cannot start without.
   required = [
@@ -52,11 +71,18 @@
       "QE_DIAG_LOG="
       "-e"
       "QE_LOG_FILE=0"
+    ]
+    ++ builtins.concatMap (e: [
+      "-e"
+      e
+    ]) (orElse [ ] (p.env or null))
+    ++ [
       p.image
       # ⛔ NAMED, NOT LEFT TO THE "<model>-assistant" DEFAULT: a named drafter
-      # that is missing stops the start, so the fallback profile serves. An
-      # unnamed one could go missing and only cost speed.
-      "--assistant"
+      # that is missing stops the start, which the menu shows as failed. An
+      # unnamed one could go missing and only cost speed. Muse's is given with
+      # `--assistant`, Qwen4's with `--drafts`.
+      (orElse "--assistant" (p.draftOption or null))
       "/models/${p.draftDir}"
       "--served-name"
       p.modelId
@@ -65,7 +91,7 @@
       # Conversations waiting for their next message are kept in host RAM. The
       # default is 35% of it (47 GB on nardol), which other work here needs.
       "--idle-ram"
-      "32"
+      (toString (orElse 32 (p.idleRam or null)))
       "--free-ram"
       "16"
     ]

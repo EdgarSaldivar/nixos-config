@@ -68,9 +68,17 @@ Under `/srv/vlm-temp/models`:
 | Model | Files |
 |---|---|
 | `qwen4-35b-a3b-vision` | the `.ninfer` checkpoint and the BF16 n-gram table named in its entry |
-| `qwen4-35b-a3b-fast` | `seppia/`: both parts of `Qwen4-35B-A3B-UD-IQ4_XS`, and the drafter folder `Qwen4-35B-A3B-dflash2` |
+| `qwen4-35b-a3b-fast` | `qwen4-35b-a3b-kf4`, and the drafter folder `seppia/Qwen4-35B-A3B-dflash2` |
+| `muse-glimmer-1.5-30b-uncensored` | `muse-glimmer-1.5-30b-uncensored-int4` and `muse-glimmer-1.5-30b-int4-assistant` |
 
-Seppia publishes programs, not images. Build the image on erelas from
+The folders of the last two are the ones nardol uses, fetched
+[the same way](../runbooks/nardol/inference-profiles.md#get-the-files) with
+`root=/srv/vlm-temp/models` and the drafter's folder as named here. Two of this 3090's cores
+are off (`pkgs/skipcore`), and Muse has to be told so, which its entry does: without that it
+hangs the card for ten seconds and stops.
+
+No card serves a model on Seppia now; its engine file stays for the next one that does.
+Seppia publishes programs, not images. Build the image on the host from
 [`pkgs/seppia-image`](../../pkgs/seppia-image/Dockerfile), then put its ID in the entry. A
 rebuild gets a new ID.
 
