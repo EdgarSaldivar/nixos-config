@@ -1,0 +1,111 @@
+# Fresh vanilla PC PvE world, separate from BOTH legacy vrising and vrising1.
+# Operations: docs/runbooks/minas-tirith/vrising.md.
+# Delivered by pelargir as minas-vrising.yaml (frozen k3s AddOn basename).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vrising
+  namespace: games
+  labels:
+    app: vrising
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vrising
+  # One writer per world and one owner of each hostPort.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: vrising
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: minas-tirith
+        kubernetes.io/arch: amd64
+      # Leave time for the image's SIGTERM handler (30 s internal wait + cleanup).
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: vrising
+          image: docker.io/rhavinx/vrising@sha256:1f881e804dda9818bdf0cf30d51a56dbad8e11f45b7e8035d00d08594255d02d
+          imagePullPolicy: IfNotPresent
+          # Keep the upstream root entrypoint: it owns/chowns the new directories
+          # and launches Wine/the server as steam with PUID/PGID below.
+          ports:
+            - { name: game, containerPort: 9876, hostPort: 9876, protocol: UDP }
+            - { name: query, containerPort: 9877, hostPort: 9877, protocol: UDP }
+          env:
+            - { name: PUID, value: "1000" }
+            - { name: PGID, value: "1000" }
+            - { name: TZ, value: "America/Los_Angeles" }
+            - { name: SERVER_NAME, value: "Minas V Rising" }
+            # Stable identity: changing this starts a different world.
+            - { name: SAVE_NAME, value: "minas-pve" }
+            - { name: MAX_PLAYERS, value: "12" }
+            - { name: GAME_PORT, value: "9876" }
+            - { name: QUERY_PORT, value: "9877" }
+            # Official server overrides; no custom rates, mods or PvP overrides.
+            - { name: VR_PRESET, value: "StandardPvE" }
+            - { name: VR_LIST_ON_EOS, value: "false" }
+            - { name: LIST_ON_STEAM, value: "false" }
+            - { name: VR_RCON_ENABLED, value: "false" }
+            # SteamCMD updates on boot; the image digest pins the wrapper, not
+            # the downloaded game version. Never clear either volume on restart.
+            - { name: SKIP_UPDATE, value: "0" }
+            - { name: REMOVE_SERVER_FILES, value: "0" }
+            # VR_PASSWORD is read directly by the official server. Do NOT use
+            # SERVER_PASSWORD: the image writes that into persistent JSON and
+            # passes it through jq argv. Missing Secret/key must block startup.
+            - name: VR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: vrising
+                  key: password
+                  optional: false
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+            limits:
+              memory: 12Gi
+          # 9876 = 0x2694. Require a bound, unconnected UDP game socket in the
+          # Pod network namespace, not just a Wine process or a TCP handshake.
+          # awk is available in the base image; do not assume ss is installed.
+          # First boot downloads Steam assets and initializes Wine: allow 30 min.
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  awk '$2 ~ /^0+:2694$/ && $4 == "07" { ready=1 }
+                       END { exit !ready }' /proc/net/udp /proc/net/udp6
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 180
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  awk '$2 ~ /^0+:2694$/ && $4 == "07" { ready=1 }
+                       END { exit !ready }' /proc/net/udp /proc/net/udp6
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - { name: server, mountPath: /home/steam/vrising/server }
+            - { name: data, mountPath: /home/steam/vrising/data }
+      volumes:
+        - name: server
+          hostPath:
+            path: /etc/gameservers/vrising-pve/server
+            type: DirectoryOrCreate
+        - name: data
+          hostPath:
+            path: /etc/gameservers/vrising-pve/data
+            type: DirectoryOrCreate
+# No Service, ingress, RCON exposure or API credential: clients use hostPort UDP.

@@ -48,6 +48,11 @@
     name = "minas-palworld.yaml";
     path = ../../minas-tirith/manifests/palworld.yaml;
   }
+  # Frozen AddOn basename; the fresh PvE world never mounts the legacy saves.
+  {
+    name = "minas-vrising.yaml";
+    path = ../../minas-tirith/manifests/vrising.yaml;
+  }
   # Independent service entries; their frozen basenames are not wave ordering.
   {
     name = "minas-kavita.yaml";
