@@ -3,21 +3,33 @@
 # and append `script` after the applier's API readiness check. The script expects
 # its existing set -euo pipefail, KUBECONFIG and k3s/coreutils PATH.
 #
-# Both gates default off: secrets = { }; script = "". No household.yaml or
+# All gates default off: secrets = { }; script = "". No household.yaml or
 # config.sops.secrets paths are evaluated in that case. Before enabling a gate,
 # provision its prefixed top-level keys in secrets/household.yaml and deliver its
 # namespace. This helper neither creates namespaces nor enables workloads.
+#
+# Komga enrollment is separate from Pocket ID availability. First enroll its
+# client and provision komga_oidc_client_id and komga_oidc_client_secret in
+# secrets/household.yaml. Then set komgaOidcEnabled = true in the household
+# release.nix, after media exists. Both callers default a missing gate to false,
+# so pre-enrollment activation requires neither key. The enabled applier creates
+# media/komga-oidc with client-id and client-secret from /run; value rotations
+# restart the applier. This does not configure OIDC or restart Komga: consumer
+# configuration and any restart needed to reload credentials are separate changes.
+# Disabling the gate stops delivery; it does not delete an existing cluster Secret.
 {
   lib,
   config ? { },
   bookorbitEnabled ? false,
   pocketIdEnabled ? false,
+  komgaOidcEnabled ? false,
 }:
 assert builtins.isBool bookorbitEnabled;
 assert builtins.isBool pocketIdEnabled;
+assert builtins.isBool komgaOidcEnabled;
 let
   # Kubernetes keys use hyphens; SOPS keys and declaration names use underscores.
-  # Prefixes isolate the two applications within the shared SOPS document.
+  # Prefixes isolate the applications within the shared SOPS document.
   applications =
     lib.optional bookorbitEnabled {
       namespace = "bookorbit";
@@ -34,6 +46,15 @@ let
       name = "pocket-id-runtime";
       prefix = "pocket_id";
       keys = [ "encryption-key" ];
+    }
+    ++ lib.optional komgaOidcEnabled {
+      namespace = "media";
+      name = "komga-oidc";
+      prefix = "komga_oidc";
+      keys = [
+        "client-id"
+        "client-secret"
+      ];
     };
   secretName = app: key: "${app.prefix}_${lib.replaceStrings [ "-" ] [ "_" ] key}";
   secretPath = app: key: config.sops.secrets.${secretName app key}.path;

@@ -4,5 +4,6 @@
   # removing objects from a delivered AddOn can prune their state.
   bookorbitEnabled = true;
   pocketIdEnabled = true;
+  komgaOidcEnabled = true;
   issuer = "https://id.saldivar.io";
 }

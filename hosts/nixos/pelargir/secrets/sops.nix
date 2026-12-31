@@ -8,6 +8,7 @@ let
   household = import ./household.nix {
     inherit lib config;
     inherit (import ../../minas-tirith/household/release.nix) bookorbitEnabled pocketIdEnabled;
+    komgaOidcEnabled = (import ../../minas-tirith/household/release.nix).komgaOidcEnabled or false;
   };
   # Through the contract's assertSecretsPresent: a release gate declared here before its secret is in
   # secrets/pin-collector.yaml fails evaluation, naming the key.
