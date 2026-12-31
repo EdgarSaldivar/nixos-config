@@ -148,7 +148,6 @@ mounts = [
     "/etc/nardol/wolf-client-mic.sh:/etc/cont-init.d/95-nardol-client-mic.sh:ro",
     "/etc/nardol/valheim-launch:/etc/nardol/valheim-launch:ro",
     "/etc/nardol/sway-game-focus.conf:/etc/sway/config.d/60-nardol-game-focus.conf:ro",
-    "/etc/nardol/steamwebhelper-runtime:/etc/nardol/steamwebhelper-runtime:ro",
 ]
 env = [
     "PROTON_LOG=1",
@@ -157,7 +156,6 @@ env = [
     "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/50_mesa.json",
     "STEAM_DIR=/home/retro/.steam/steam",
     "__GL_SHADER_DISK_CACHE_SIZE=12000000000",
-    "STEAM_RUNTIME_STEAMRT=/etc/nardol/steamwebhelper-runtime",
 ]
 devices = []
 ports = []
