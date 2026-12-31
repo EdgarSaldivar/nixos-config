@@ -211,6 +211,10 @@ let
     || !lib.elem "nardol-inference-restore.service" handover.after
     || !(handover.serviceConfig.RemainAfterExit or false)
     || (handover.serviceConfig.TimeoutStartSec or "") != "1140s"
+    # A switch that restarts either one ends gaming mode: the target requires
+    # the handover, and a stop is passed on to whatever requires it.
+    || handover.restartIfChanged
+    || restore.restartIfChanged
     || !lib.hasInfix "systemctl stop docker-ikllama.service" handover.script
     # A game takes the card from training too: the run saves before the release
     # probe, and carries on when gaming ends. A model never loads over a run.

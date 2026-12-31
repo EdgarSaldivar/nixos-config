@@ -64,6 +64,11 @@ lib.mkIf cfg.enable {
     # On target stop, reverse ordering releases this claim before restore's
     # ExecStop asks systemd to start inference again.
     after = [ "nardol-inference-restore.service" ];
+    # ⛔ A switch must never restart this unit. The target requires it, and
+    # systemd passes a stop on to whatever requires the stopped unit: a changed
+    # script here would end gaming mode and load a model in the middle of a game.
+    # The new version is used from the next Play.
+    restartIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -138,6 +143,9 @@ lib.mkIf cfg.enable {
     # so "is the target still active?" finally distinguishes "gaming ended"
     # from "somebody restarted this helper".
     before = [ "nardol-gaming.target" ];
+    # Left alone by a switch, like the handover above. The new ExecStop still
+    # applies when this game ends: systemd rereads the unit without a restart.
+    restartIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
