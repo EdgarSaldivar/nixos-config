@@ -1,0 +1,210 @@
+# Render with gateway/render.rb only after the controller resolves and records the
+# pinned oauth2-proxy image digest. Nothing in this repository supplies one.
+# Inert candidate: no catalog reads this file. A later reviewed change appends these
+# documents to the existing Pocket ID AddOn; never a new auto-deploy basename.
+#
+# One route only: anime.saldivar.io (traefik-routes/catalog.nix, key `animearr`).
+# The gateway answers Traefik's ForwardAuth check and the browser's /oauth2/ paths.
+# It never proxies the application: Traefik keeps routing anime.saldivar.io to
+# animearr.media.svc.cluster.local:8989 itself, and Sonarr's own login stays on.
+#
+# Isolation first. The namespace default-deny already covers these Pods; the
+# three policies below admit exactly Traefik -> gateway, gateway -> Pocket ID,
+# via the private TLS issuer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-animearr-ingress
+  namespace: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway-animearr
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # Both selectors apply to the same peer (namespace AND pod label).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app: traefik
+      ports:
+        - { protocol: TCP, port: 4180 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-animearr-egress
+  namespace: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway-animearr
+  policyTypes: [Egress]
+  egress:
+    # Token redemption, JWKS and userinfo go to Pocket ID inside the namespace.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: bookorbit-issuer
+      ports:
+        - { protocol: TCP, port: 8443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pocket-id-gateway-animearr-ingress
+  namespace: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app: bookorbit-issuer
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway-animearr
+      ports:
+        - { protocol: TCP, port: 8443 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-animearr
+  namespace: pocket-id
+spec:
+  type: ClusterIP
+  selector:
+    app: gateway-animearr
+  ports:
+    - { name: http, port: 4180, targetPort: http, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-animearr
+  namespace: pocket-id
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # Sessions live in the cookie; a second replica adds nothing.
+  selector:
+    matchLabels:
+      app: gateway-animearr
+  template:
+    metadata:
+      labels:
+        app: gateway-animearr
+    spec:
+      hostAliases:
+        - ip: "10.43.0.42"
+          hostnames: ["id.saldivar.io"]
+      nodeSelector:
+        kubernetes.io/hostname: minas-tirith
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 2000
+        runAsGroup: 2000
+        fsGroup: 2000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: oauth2-proxy
+          image: @@OAUTH2_PROXY_IMAGE_JSON@@
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 4180, protocol: TCP }
+          # Every flag is explicit so the offline contract can compare the whole set.
+          # Verify each one against `--help` of the pinned binary before delivery.
+          args:
+            - --http-address=0.0.0.0:4180
+            # Traefik's ForwardAuth hits `/`, the proxy handler: an unauthenticated
+            # request receives the 302 to Pocket ID, an authenticated one the static
+            # 202. X-Forwarded-Host/Proto/Uri come from Traefik and nothing else can
+            # reach this port.
+            - --reverse-proxy=true
+            - --upstream=static://202
+            - --provider=oidc
+            - --oidc-issuer-url=https://id.saldivar.io
+            # No discovery fetch: the browser-facing login URL is the public origin,
+            # the server-side endpoints are Pocket ID's Service, on the same paths the
+            # BookOrbit issuer proxy allowlists. The `iss` claim is still verified.
+            - --skip-oidc-discovery=true
+            - --login-url=https://id.saldivar.io/authorize
+            - --redeem-url=https://id.saldivar.io/api/oidc/token
+            - --oidc-jwks-url=https://id.saldivar.io/.well-known/jwks.json
+            - --profile-url=https://id.saldivar.io/api/oidc/userinfo
+            - --client-secret-file=/run/secrets/gateway-animearr/client-secret
+            - --redirect-url=https://anime.saldivar.io/oauth2/callback
+            - --scope=openid email profile groups
+            - --code-challenge-method=S256
+            # Authorization is the dedicated group, enforced here and on the Pocket ID
+            # client. `*` only disables the unrelated email-domain filter.
+            - --email-domain=*
+            - --oidc-groups-claim=groups
+            - --allowed-group=gateway-animearr
+            - --skip-provider-button=true
+            - --whitelist-domain=anime.saldivar.io
+            # __Host- prefix: Secure, Path=/, no Domain, so no sibling host can set it.
+            - --cookie-name=__Host-gateway-animearr
+            - --cookie-secure=true
+            - --cookie-httponly=true
+            - --cookie-samesite=lax
+            - --cookie-expire=12h
+            - --silence-ping-logging=true
+          env:
+            # The binary has no file option for these two; the Secret is the only source.
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom:
+                secretKeyRef: { name: gateway-animearr-oidc, key: client-id, optional: false }
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef: { name: gateway-animearr-oidc, key: cookie-secret, optional: false }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: oidc, mountPath: /run/secrets/gateway-animearr, readOnly: true }
+          # /ping is served in-process. The Host header is explicit because kubelet
+          # otherwise sends the Pod IP (AGENTS.md §2).
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+              httpHeaders: [{ name: Host, value: anime.saldivar.io }]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+              httpHeaders: [{ name: Host, value: anime.saldivar.io }]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+              httpHeaders: [{ name: Host, value: anime.saldivar.io }]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 250m, memory: 128Mi }
+      volumes:
+        - name: oidc
+          secret:
+            secretName: gateway-animearr-oidc
+            optional: false
+            defaultMode: 0440 # Readable by fsGroup; no literal secret anywhere.
+            items:
+              - { key: client-secret, path: client-secret }

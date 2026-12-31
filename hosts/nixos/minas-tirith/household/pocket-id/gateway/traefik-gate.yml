@@ -1,0 +1,31 @@
+# Candidate dynamic configuration for Traefik's file provider. Not installed:
+# traefik-routes/delivery.nix manages only the names render.nix declares, so a
+# later reviewed change must render this beside k8s-authentik-gate.yml. The route
+# for anime.saldivar.io then attaches `pocket-gate-animearr@file` instead of
+# `authentik-forward-auth@file`; see k8s-animearr.candidate.yml.
+http:
+  middlewares:
+    pocket-gate-animearr:
+      forwardAuth:
+        # The gateway's proxy handler, not /oauth2/auth. Traefik returns its 302 to
+        # Pocket ID for an unauthenticated request and passes the request on a 202.
+        # No errors middleware and no chain are involved.
+        address: http://gateway-animearr.pocket-id.svc.cluster.local:4180/
+        # Traefik computes X-Forwarded-Method/Proto/Host/Uri/For itself. Nothing
+        # that reaches this entrypoint is trusted to supply them.
+        trustForwardHeader: false
+        # Sonarr consumes no identity header, so none is copied to the application.
+        authResponseHeaders: []
+  routers:
+    # Callback, start and sign-out paths reach the gateway directly, ungated,
+    # with the same precedence authentik-callback uses for its outpost paths.
+    pocket-gate-animearr-oauth2:
+      rule: "Host(`anime.saldivar.io`) && PathPrefix(`/oauth2/`)"
+      entryPoints: [https]
+      priority: 10000
+      service: pocket-gate-animearr
+  services:
+    pocket-gate-animearr:
+      loadBalancer:
+        servers:
+          - url: http://gateway-animearr.pocket-id.svc.cluster.local:4180
