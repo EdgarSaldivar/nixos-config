@@ -158,6 +158,9 @@ pkgs.writeShellApplication {
         name=$(jq -r .name <<<"$p"); text=$(jq -r .text <<<"$p"); until=$(jq -r '.until // empty' <<<"$p")
         printf '%s\n' "$text"
         [ "$verb" != preview ] || exit 0
+        # Whoever asked the question elsewhere (the Mac app) passes what was
+        # agreed to. Anything else is not done; the new text is the answer.
+        [ "$verb" != apply ] || [ -z "''${AGREED:-}" ] || [ "$AGREED" = "$text" ] || exit 3
         if [ "$verb" = ask ]; then
           ASKED=1
           confirm "$name" "$text" "Apply" || exit 0
@@ -182,7 +185,7 @@ pkgs.writeShellApplication {
         write_saved --arg id "$id" --argjson made "$made" '.[$id] = $made' && notify "Saved $name." ;;
       forget) write_saved --arg id "$scene" 'del(.[$id])' ;;
       opencode)
-        if why=$(use_for_opencode "$scene"); then notify "OpenCode now uses $scene."; else printf '%s\n' "$why" >&2; notify "$why"; fi ;;
+        if why=$(use_for_opencode "$scene"); then notify "OpenCode now uses $scene."; else printf '%s\n' "$why" >&2; notify "$why"; exit 1; fi ;;
       list) jq -n --slurpfile d ${dataFile} --argjson saved "$(saved)" '($d[0].scenes | map_values(. + {saved: false})) + ($saved | map_values(. + {saved: true}))' ;;
       *) echo "usage: amon-din-scene ask | preview | apply | forget <scene>, save, list, opencode <card>" >&2; exit 2 ;;
     esac

@@ -8,14 +8,36 @@ struct AmonDinApp: App {
     var body: some SwiftUI.Scene {
         Window("Amon Dîn", id: "panel") {
             PanelWindow(panel: panel).frame(minWidth: 900, minHeight: 680).preferredColorScheme(.dark)
+                .onAppear { delegate.panel = panel }
         }
         .defaultSize(width: 1040, height: 760)
         .windowToolbarStyle(.unified)
     }
 }
 
-/// Closing the window ends the app: it has nothing to do without one.
-final class Delegate: NSObject, NSApplicationDelegate {
+/// Closing the window ends the app: it has nothing to do without one. But not in
+/// the middle of a command, which would stop halfway, such as a Play that took
+/// the card and never opened the game. It then waits, and says so if it failed.
+@MainActor final class Delegate: NSObject, NSApplicationDelegate {
+    weak var panel: Panel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let panel, !panel.busy.isEmpty else { return .terminateNow }
+        let old = Set(panel.notes.map(\.id))
+        panel.idle = {
+            let failed = panel.notes.filter { $0.trouble && !old.contains($0.id) }
+            if !failed.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "Not everything worked"
+                alert.informativeText = failed.map(\.text).joined(separator: "\n")
+                sender.activate()
+                alert.runModal()
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     #if DEBUG

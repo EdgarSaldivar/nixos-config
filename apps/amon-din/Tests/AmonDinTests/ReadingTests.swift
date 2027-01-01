@@ -29,6 +29,11 @@ private func seat(_ json: String) throws -> Seat { try JSONDecoder().decode(Seat
     #expect(catalog.goesBack(try seat(#"{"mode":"serving","profile":"video"}"#), card) == "free")
 }
 
+@Test func oneBadCardDoesNotHideTheOthers() throws {
+    let r = try JSONDecoder().decode(Reading.self, from: Data(#"{"seats":{"a":{"mode":"free"},"b":{"mode":7},"c":null},"history":[{"at":"x"},{"at":1,"seat":"a","what":"free","ok":true,"by":"you"}]}"#.utf8))
+    #expect(r.seats.keys.sorted() == ["a"] && r.history.count == 1)
+}
+
 @Test func describesHistory() {
     #expect(catalog.describe(Change(at: 1, seat: "x", what: "serve", name: "muse", ok: false, by: "timer")) == "Muse did not start, time was up")
     #expect(catalog.describe(Change(at: 1, seat: "x", what: "play-end", name: nil, ok: true, by: "you")) == "Game ended")

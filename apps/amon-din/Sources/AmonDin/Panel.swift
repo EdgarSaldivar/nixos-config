@@ -7,9 +7,21 @@ struct Tools: Sendable {
     var folder = ProcessInfo.processInfo.environment["AMON_DIN_TOOLS"].map { URL(filePath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".nix-profile/bin")
 
-    struct Result: Sendable { var ok: Bool; var out: Data; var said: String }
+    struct Result: Sendable {
+        var status: Int32
+        var out = Data()
+        var err = ""
+        var ok: Bool { status == 0 }
+        var text: String { String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+        /// The commands end with what happened: their result on stdout, or on
+        /// stderr when they failed or only report progress.
+        var said: String {
+            let from = ok && !text.isEmpty ? text : err
+            return from.split(separator: "\n").last.map(String.init) ?? ""
+        }
+    }
 
-    func run(_ tool: String, _ args: [String] = [], yes: Bool = false) async -> Result {
+    func run(_ tool: String, _ args: [String] = [], env extra: [String: String] = [:]) async -> Result {
         let path = folder.appending(path: tool)
         return await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -18,12 +30,12 @@ struct Tools: Sendable {
                 p.arguments = args
                 var env = ProcessInfo.processInfo.environment
                 env["QUIET"] = "1" // say it here, not in an alert of its own
-                if yes { env["YES"] = "1" }
+                env.merge(extra) { $1 }
                 p.environment = env
                 p.standardOutput = out
                 p.standardError = err
                 do { try p.run() } catch {
-                    done.resume(returning: Result(ok: false, out: Data(), said: "\(tool) is not installed. Update Amon Dîn's packages."))
+                    done.resume(returning: Result(status: -1, err: "\(tool) is not installed. Update Amon Dîn's packages."))
                     return
                 }
                 // Both pipes are read at once: a full one would block the command.
@@ -33,8 +45,7 @@ struct Tools: Sendable {
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 group.wait()
                 p.waitUntilExit()
-                let lines = String(decoding: data + said, as: UTF8.self).split(separator: "\n")
-                done.resume(returning: Result(ok: p.terminationStatus == 0, out: data, said: lines.last.map(String.init) ?? ""))
+                done.resume(returning: Result(status: p.terminationStatus, out: data, err: String(decoding: said, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
             }
         }
     }
@@ -48,6 +59,15 @@ struct Question: Identifiable {
     var go: @MainActor () -> Void
 }
 
+/// How something went, for one card or scene. Trouble stays until it is
+/// dismissed or the same thing is tried again; another card cannot hide it.
+struct Note: Identifiable, Equatable {
+    let id = UUID()
+    var about: String
+    var text: String
+    var trouble: Bool
+}
+
 @MainActor @Observable
 final class Panel {
     var catalog = Catalog()
@@ -56,9 +76,10 @@ final class Panel {
     var opencode = "nardol-4090"
     var selected = "nardol-4090"
     var question: Question?
-    var message: String?
-    var trouble = false
-    var busy: [String: String] = [:] // card or scene -> what is happening to it
+    var notes: [Note] = []
+    var busy: [String: String] = [:] { didSet { if busy.isEmpty, !oldValue.isEmpty { idle?() } } } // card or scene -> what is happening to it
+    /// Called when the last running command has ended.
+    @ObservationIgnored var idle: (() -> Void)?
     /// Watts of the last half hour, for the small curve. Kept only while open.
     var watts: [String: [Double]] = [:]
     var loaded = false
@@ -70,18 +91,23 @@ final class Panel {
     func seat(_ id: String) -> Seat? { reading.seats[id] }
 
     func start() async {
-        let r = await tools.run("amon-din-seats", ["--catalog"])
-        guard r.ok, let c = try? JSONDecoder().decode(Catalog.self, from: r.out) else {
-            say(r.ok ? "Amon Dîn's packages are older than this app. Update them." : r.said, trouble: true)
-            loaded = true
-            return
-        }
-        catalog = c
-        await readScenes()
         while !Task.isCancelled {
-            await refresh()
+            if catalog.cards.isEmpty { await readCatalog() }
+            // Nobody sees it while it is hidden or minimized.
+            if !loaded || NSApp.occlusionState.contains(.visible) { await refresh() }
             try? await Task.sleep(for: .seconds(10))
         }
+    }
+
+    /// Tried again until it works: the packages can be updated while this is open.
+    private func readCatalog() async {
+        let r = await tools.run("amon-din-seats", ["--catalog"])
+        guard r.ok, let c = try? JSONDecoder().decode(Catalog.self, from: r.out) else {
+            return say("catalog", r.ok ? "Amon Dîn's packages are older than this app. Update them." : r.said, trouble: true)
+        }
+        catalog = c
+        dismiss("catalog")
+        await readScenes()
     }
 
     func refresh() async {
@@ -105,19 +131,28 @@ final class Panel {
         scenes = all.map { ($0.key, $0.value) }.sorted { ($0.scene.saved ? 1 : 0, $0.scene.name) < ($1.scene.saved ? 1 : 0, $1.scene.name) }
     }
 
-    func say(_ text: String, trouble: Bool = false) {
-        message = text.isEmpty ? nil : text
-        self.trouble = trouble
+    func say(_ about: String, _ text: String, trouble: Bool = false) {
+        dismiss(about)
+        guard !text.isEmpty else { return }
+        let note = Note(about: about, text: catalog.readable(text), trouble: trouble)
+        notes.append(note)
+        if !trouble {
+            Task { try? await Task.sleep(for: .seconds(12)); notes.removeAll { $0.id == note.id } }
+        }
     }
 
-    private func act(_ key: String, _ doing: String, _ tool: String, _ args: [String], yes: Bool = false, done: String? = nil) {
+    func dismiss(_ about: String) { notes.removeAll { $0.about == about } }
+
+    /// Runs a command and reports what it said itself: it can end well without
+    /// having done the thing, such as a model that is only recorded for later.
+    private func act(_ key: String, _ doing: String, _ tool: String, _ args: [String], env: [String: String] = [:], done: String? = nil) {
         guard busy[key] == nil else { return }
         busy[key] = doing
-        say("")
+        dismiss(key)
         Task {
-            let r = await tools.run(tool, args, yes: yes)
+            let r = await tools.run(tool, args, env: env)
+            if r.ok { say(key, done ?? r.said) } else { say(key, r.said.isEmpty ? "That did not work." : r.said, trouble: true) }
             busy[key] = nil
-            say(r.ok ? (done ?? r.said) : (r.said.isEmpty ? "That did not work." : r.said), trouble: !r.ok)
             await refresh()
         }
     }
@@ -125,18 +160,18 @@ final class Panel {
     // MARK: one card
 
     func serve(_ model: Catalog.Model, on card: Catalog.Card) {
-        act(card.id, "Loading \(model.label)…", "amon-din-seat", [card.id, "serve", model.name], done: "\(card.title) serves \(model.label).")
+        act(card.id, "Loading \(model.label)…", "amon-din-seat", [card.id, "serve", model.name])
     }
 
     func free(_ card: Catalog.Card) {
-        let go: @MainActor () -> Void = { self.act(card.id, "Freeing…", "amon-din-seat", [card.id, "free"], done: "\(card.title) is free, and stays free after a restart.") }
+        let go: @MainActor () -> Void = { self.act(card.id, "Freeing…", "amon-din-seat", [card.id, "free"]) }
         guard let note = card.note else { return go() }
         question = Question(title: "Free \(card.title)?", text: "\(note). That stops until a model is back here.", yes: "Free it", go: go)
     }
 
     func play(_ card: Catalog.Card) {
         let s = seat(card.id)
-        let go: @MainActor (Bool) -> Void = { yes in self.act(card.id, "Getting \(card.host) ready…", "amon-din", [], yes: yes, done: "\(card.host) is ready to play.") }
+        let go: @MainActor (Bool) -> Void = { yes in self.act(card.id, "Getting \(card.host) ready…", "amon-din", [], env: yes ? ["YES": "1"] : [:]) }
         if s?.mode == "training", s?.managed == true {
             question = Question(title: "Play on \(card.host)?", text: "\(s?.name ?? "A run") is training there. It saves first, which can take 15 minutes, and carries on after the game.", yes: "Save and play") { go(true) }
         } else { go(false) }
@@ -144,7 +179,7 @@ final class Panel {
 
     func endGame(_ card: Catalog.Card) {
         question = Question(title: "End the game on \(card.host)?", text: "This disconnects anyone who is playing. The card goes back to its model, or to training that was waiting.", yes: "End the game") {
-            self.act(card.id, "Ending the game…", "amon-din-serve", [], done: "The game on \(card.host) has ended.")
+            self.act(card.id, "Ending the game…", "amon-din-serve", [])
         }
     }
 
@@ -160,36 +195,47 @@ final class Panel {
     func askScene(_ id: String, _ name: String) {
         guard busy[id] == nil else { return }
         busy[id] = "Looking…"
+        dismiss(id)
         Task {
             let r = await tools.run("amon-din-scene", ["preview", id])
             busy[id] = nil
-            guard r.ok else { return say(r.said, trouble: true) }
-            let text = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            question = Question(title: name, text: text, yes: "Apply") { self.applyScene(id, name, agreed: text) }
+            guard r.ok else { return say(id, r.said, trouble: true) }
+            // Another question came up meanwhile. Never put this one under a
+            // hand that is about to answer that one.
+            guard question == nil else { return }
+            question = Question(title: name, text: r.text, yes: "Apply") { self.applyScene(id, name, agreed: r.text) }
         }
     }
 
-    /// The cards can change while the question is open, so look again first.
+    /// The command looks at the cards again and does only what was agreed to.
     private func applyScene(_ id: String, _ name: String, agreed: String) {
-        busy[id] = "Starting…"
+        guard busy[id] == nil else { return }
+        busy[id] = "Changing the cards…"
         Task {
-            let r = await tools.run("amon-din-scene", ["preview", id])
-            let text = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            busy[id] = nil
-            if r.ok, text != agreed {
-                question = Question(title: "\(name): the cards changed meanwhile", text: text, yes: "Apply") { self.applyScene(id, name, agreed: text) }
-            } else {
-                act(id, "Changing the cards…", "amon-din-scene", ["apply", id], done: "\(name) is on.")
+            let r = await tools.run("amon-din-scene", ["apply", id], env: ["AGREED": agreed])
+            if r.status == 3 {
+                question = Question(title: "\(name): the cards changed meanwhile", text: r.text, yes: "Apply") { self.applyScene(id, name, agreed: r.text) }
+            } else if r.ok { say(id, "\(name) is on.") } else {
+                // Every card that failed has a line of its own.
+                say(id, "\(name): not everything worked.\n\(r.err)", trouble: true)
             }
+            busy[id] = nil
+            await refresh()
         }
     }
 
     func saveScene(_ name: String) {
-        Task { let r = await tools.run("amon-din-scene", ["save", name]); say(r.ok ? "Saved \(name)." : r.said, trouble: !r.ok); await readScenes() }
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return say("scenes", "A scene needs a name.", trouble: true) }
+        Task {
+            let r = await tools.run("amon-din-scene", ["save", name])
+            say("scenes", r.ok ? "Saved \(name)." : r.said.isEmpty ? "Could not save \(name)." : r.said, trouble: !r.ok)
+            await readScenes()
+        }
     }
 
     func forgetScene(_ id: String, _ name: String) {
-        Task { _ = await tools.run("amon-din-scene", ["forget", id]); say("Forgot \(name)."); await readScenes() }
+        Task { _ = await tools.run("amon-din-scene", ["forget", id]); say("scenes", "Forgot \(name)."); await readScenes() }
     }
 
     func useForOpencode(_ card: Catalog.Card) {

@@ -8,7 +8,7 @@ struct PanelWindow: View {
     var body: some View {
         VStack(spacing: 0) {
             Ridge(panel: panel).frame(height: 300)
-            if let m = panel.message { notice(m) }
+            ForEach(panel.notes) { notice($0) }
             if let card = panel.card {
                 HStack(alignment: .top, spacing: 0) {
                     CardDetail(panel: panel, card: card).frame(maxWidth: .infinity, alignment: .topLeading).padding(24)
@@ -34,15 +34,15 @@ struct PanelWindow: View {
         .task { await panel.start() }
     }
 
-    private func notice(_ text: String) -> some View {
-        HStack {
-            Image(systemName: panel.trouble ? "exclamationmark.triangle.fill" : "checkmark")
-            Text(text).textSelection(.enabled)
+    private func notice(_ note: Note) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: note.trouble ? "exclamationmark.triangle.fill" : "checkmark")
+            Text(note.text).textSelection(.enabled)
             Spacer()
-            Button { panel.say("") } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss")
+            Button { panel.dismiss(note.about) } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss")
         }
         .font(.system(size: 13, weight: .medium)).padding(.horizontal, 24).padding(.vertical, 10)
-        .background(panel.trouble ? Ink.ember : Ink.raised)
+        .background(note.trouble ? Ink.ember : Ink.raised)
     }
 
     @ToolbarContentBuilder private var scenes: some ToolbarContent {
@@ -156,7 +156,7 @@ struct CardChoices: View {
     var body: some View {
         let seat = panel.seat(card.id)
         // nardol can be asleep: its command wakes it first.
-        let open = seat.map { ["serving", "loading", "failed", "free"].contains($0.mode) } ?? card.games
+        let open = seat.map { ["serving", "loading", "failed", "free"].contains($0.mode) } ?? (card.games && panel.loaded)
         VStack(alignment: .leading, spacing: 4) {
             if !card.models.isEmpty {
                 heading("Serve a model")
@@ -178,7 +178,7 @@ struct CardChoices: View {
             }
             if panel.catalog.opencode.contains(card.id) {
                 heading("Used by")
-                row("OpenCode", detail: nil, right: "", on: panel.opencode == card.id) { panel.useForOpencode(card) }.disabled(panel.busy["opencode"] != nil)
+                row("OpenCode", detail: seat?.mode == "serving" || panel.opencode == card.id ? nil : "No model is ready here", right: "", on: panel.opencode == card.id) { panel.useForOpencode(card) }.disabled(panel.busy["opencode"] != nil || seat?.mode != "serving")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

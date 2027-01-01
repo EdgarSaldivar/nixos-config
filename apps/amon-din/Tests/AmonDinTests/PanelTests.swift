@@ -15,7 +15,8 @@ import Testing
         panel = Panel(tools: Tools(folder: dir))
         for tool in ["amon-din", "amon-din-serve", "amon-din-seat"] { try fake(tool, "true") }
         try fake("amon-din-seats", "echo '{}'", quiet: true)
-        try fake("amon-din-scene", "[ \"$1\" != preview ] || cat '\(dir.path)/plan'")
+        // Like the real one: another plan than the agreed one is printed, not done.
+        try fake("amon-din-scene", "cat '\(dir.path)/plan'; [ $1 = preview ] && exit; [ \"$AGREED\" = \"$(cat '\(dir.path)/plan')\" ] || exit 3; echo applied >> '\(dir.path)/calls'")
         try plan("nardol 4090: play")
     }
     deinit { try? FileManager.default.removeItem(at: dir) }
@@ -74,10 +75,66 @@ import Testing
     try b.plan("nardol 4090: play\n\nThis stops someone's model.")
     first.go()
     try await b.settle()
-    #expect(!b.calls.contains { $0.contains("apply") } && b.panel.question?.text.contains("This stops") == true)
+    #expect(!b.calls.contains("applied") && b.panel.question?.text.contains("This stops") == true)
     b.panel.question?.go()
-    for _ in 0..<300 where !b.calls.contains("amon-din-scene apply game-night yes=") { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(b.calls.last == "amon-din-scene apply game-night yes=")
+    try await b.settle()
+    #expect(b.calls.last == "applied" && b.panel.notes.map(\.text) == ["Game night is on."])
+}
+
+@MainActor @Test func anOpenQuestionIsNotSwappedForAnother() async throws {
+    let b = try Bench()
+    b.panel.askScene("game-night", "Game night")
+    b.panel.endGame(b.nardol)
+    let open = b.panel.question?.id
+    try await b.settle()
+    #expect(open != nil && b.panel.question?.id == open)
+}
+
+@MainActor @Test func saysWhatTheCommandSaid() async throws {
+    let b = try Bench()
+    b.panel.catalog = Catalog(cards: [b.nardol], labels: ["muse": "Muse 30B", "muse-old": "Old Muse"])
+    let muse = Catalog.Model(name: "muse", label: "Muse 30B", summary: "", engine: "")
+    // It ended well, but the model is only noted for later.
+    try b.fake("amon-din-seat", "echo 'nardol-4090: serve muse...'; echo 'recorded muse; a game is on'")
+    b.panel.serve(muse, on: b.nardol)
+    try await b.settle()
+    #expect(b.panel.notes.map(\.text) == ["recorded Muse 30B; a game is on"])
+    // Cancelled in the command's own question.
+    try b.fake("amon-din", "echo 'recaps keeps training; not starting a game.' >&2")
+    b.panel.play(b.nardol)
+    try await b.settle()
+    #expect(b.panel.notes.map(\.text) == ["recaps keeps training; not starting a game."])
+    // OpenCode did not move.
+    try b.fake("amon-din-scene", "echo 'OpenCode moves there once it serves a model.' >&2; exit 1")
+    b.panel.useForOpencode(b.nardol)
+    try await b.settle()
+    #expect(b.panel.notes.last?.trouble == true && b.panel.notes.last?.text.hasPrefix("OpenCode moves there once") == true)
+}
+
+@MainActor @Test func troubleStaysAndASceneListsAllOfIt() async throws {
+    let b = try Bench()
+    try b.fake("amon-din-scene", "[ $1 = preview ] && echo plan && exit; echo 'nardol 4090: no'; printf 'nardol 4090: why\\nerelas 3090: because\\n' >&2; exit 1")
+    b.panel.askScene("game-night", "Game night")
+    try await b.settle()
+    b.panel.question?.go()
+    b.panel.question = nil
+    try await b.settle()
+    b.panel.keep(b.a4000, "2h")
+    try await b.settle()
+    #expect(b.panel.notes.first?.text == "Game night: not everything worked.\nnardol 4090: why\nerelas 3090: because")
+    b.panel.saveScene("  ")
+    #expect(!b.calls.contains { $0.contains("save") })
+}
+
+@MainActor @Test func tellsWhenTheLastCommandEnded() async throws {
+    let b = try Bench()
+    try b.fake("amon-din-seat", "sleep 0.2; echo no >&2; exit 1")
+    var trouble: [String] = []
+    b.panel.idle = { trouble = b.panel.notes.filter(\.trouble).map(\.text) }
+    b.panel.keep(b.nardol, "2h")
+    try await b.settle()
+    // Quitting waits for this, and by then the failure has to be known.
+    #expect(trouble == ["no"])
 }
 
 @MainActor @Test func oneActionAtATimeAndFailuresAreShown() async throws {
@@ -87,5 +144,5 @@ import Testing
     b.panel.keep(b.nardol, "8h")
     try await b.settle()
     #expect(b.calls == ["amon-din-seat nardol-4090 keep 2h yes="])
-    #expect(b.panel.trouble && b.panel.message == "a job has the card")
+    #expect(b.panel.notes.map(\.text) == ["a job has the card"] && b.panel.notes[0].trouble)
 }
