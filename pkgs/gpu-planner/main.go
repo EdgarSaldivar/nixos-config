@@ -25,60 +25,113 @@ type config struct {
 	Needs []need            `json:"needs"`
 }
 
-// entry is one suggestion from when it came up until its cause ended.
+// entry is one time a need's home card could not do its work, from when that had
+// lasted long enough until it was over. It holds what Auto would have done.
 type entry struct {
 	suggestion
 	At  int64 `json:"at"`
 	End int64 `json:"end,omitempty"`
+	// Somebody did just that.
+	Done bool `json:"done,omitempty"`
 }
 
 const (
-	// A cause has to last. A model switch or one lost answer is not a cause.
+	// A cause has to last, and so has its end. A model switch, a run that gives
+	// way to the next one or a lost answer is neither.
 	settle = 2 * time.Minute
-	keep   = 50
+	// No model here takes this long. systemd says "activating" between two
+	// failed starts too, so one that keeps dying never reads as failed.
+	stuck = 10 * time.Minute
+	// After this the card's new work is simply what it does.
+	offerBack = 12 * time.Hour
+	keep      = 50
 )
 
 type planner struct {
-	mu    sync.Mutex
-	since map[suggestion]time.Time
-	log   []entry // oldest first; those without an end are open
-	save  func([]entry)
+	needs   []need
+	mu      sync.Mutex
+	since   map[string]time.Time // need -> when its home card stopped serving it
+	seen    map[string]time.Time // need -> the last round that still found so
+	loading map[string]time.Time // card -> since when it loads
+	now     []suggestion
+	log     []entry // oldest first; those without an end are open
+	save    func([]entry)
 }
 
-// see takes one round of readings. A suggestion is made once it has held for
-// `settle`, and is closed in the first round that no longer gives it.
-func (p *planner) see(found []suggestion, now time.Time) {
+// resume takes up a log from before a restart. What was open stays open unless
+// it is really over: the readings decide, not the restart.
+func (p *planner) resume(l []entry, now time.Time) {
+	p.log = l
+	for _, e := range l {
+		if e.End == 0 {
+			p.since[e.Need], p.seen[e.Need] = time.Unix(e.At, 0), now
+		}
+	}
+}
+
+func newPlanner(needs []need) *planner {
+	return &planner{needs: needs, since: map[string]time.Time{}, seen: map[string]time.Time{}, loading: map[string]time.Time{}}
+}
+
+// round judges one set of readings.
+func (p *planner) round(read map[string]*seat, now time.Time) {
+	// Nobody answers: that is this host's own network, not five cards.
+	if len(read) == 0 {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	current := map[suggestion]time.Time{}
-	for _, s := range found {
-		current[s] = now
-		if at, ok := p.since[s]; ok {
-			current[s] = at
+	for id, s := range read {
+		if s.Mode != "loading" {
+			delete(p.loading, id)
+		} else if at, ok := p.loading[id]; !ok {
+			p.loading[id] = now
+		} else if now.Sub(at) >= stuck {
+			s.Mode = "failed"
 		}
 	}
-	p.since = current
+
 	changed := false
-	open := map[suggestion]bool{}
-	for i := range p.log {
-		e := &p.log[i]
-		if e.End != 0 {
-			continue
+	p.now = nil
+	found := map[string]bool{}
+	for _, s := range plan(p.needs, read) {
+		found[s.Need] = true
+		if _, ok := p.since[s.Need]; !ok {
+			p.since[s.Need] = now
 		}
-		if _, still := current[e.suggestion]; still {
-			open[e.suggestion] = true
-			continue
-		}
-		e.End, changed = now.Unix(), true
-		log.Printf("over: %s", line(e.suggestion))
-	}
-	for _, s := range found {
-		if !open[s] && now.Sub(current[s]) >= settle {
+		p.seen[s.Need] = now
+		e := p.open(s.Need)
+		if e == nil {
+			if now.Sub(p.since[s.Need]) < settle {
+				continue
+			}
 			p.log = append(p.log, entry{suggestion: s, At: now.Unix()})
 			changed = true
 			log.Printf("would: %s", line(s))
+		} else if !e.Done && !e.Already && s.Already && s.Seat == e.Seat && s.Model == e.Model {
+			e.Done, changed = true, true
+			log.Printf("done by someone: %s", line(e.suggestion))
+		} else if e.Seat == "" && s.Seat != "" {
+			// Nothing could take it at first, and now something can.
+			e.suggestion, changed = s, true
+			log.Printf("would: %s", line(s))
+		}
+		p.now = append(p.now, s)
+	}
+	for id := range p.since {
+		if found[id] {
+			continue
+		}
+		e := p.open(id)
+		if e == nil {
+			delete(p.since, id)
+		} else if now.Sub(p.seen[id]) >= settle {
+			e.End, changed = p.seen[id].Unix(), true
+			delete(p.since, id)
+			log.Printf("over: %s", line(e.suggestion))
 		}
 	}
+	p.back(read, now, found)
 	if len(p.log) > keep {
 		p.log = p.log[len(p.log)-keep:]
 	}
@@ -87,22 +140,46 @@ func (p *planner) see(found []suggestion, now time.Time) {
 	}
 }
 
+// back offers the way back from the newest episode of each need.
+func (p *planner) back(read map[string]*seat, now time.Time, found map[string]bool) {
+	for i := len(p.log) - 1; i >= 0; i-- {
+		e := p.log[i]
+		if found[e.Need] {
+			continue
+		}
+		found[e.Need] = true
+		if e.End == 0 || !e.Done || now.Sub(time.Unix(e.End, 0)) > offerBack {
+			continue
+		}
+		if s, ok := goBack(p.needs, e, read); ok {
+			p.now = append(p.now, s)
+		}
+	}
+}
+
+func (p *planner) open(need string) *entry {
+	for i := len(p.log) - 1; i >= 0; i-- {
+		if p.log[i].Need == need && p.log[i].End == 0 {
+			return &p.log[i]
+		}
+	}
+	return nil
+}
+
 func line(s suggestion) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
 
-// answer is what the menu and the app read: what holds now, and the newest log
-// entries first.
+// answer is what the menu and the app read: what holds now, and the newest
+// finished entries first.
 func (p *planner) answer() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now, past := []entry{}, []entry{}
-	for i := len(p.log) - 1; i >= 0; i-- {
-		if e := p.log[i]; e.End == 0 {
-			now = append(now, e)
-		} else if len(past) < 12 {
-			past = append(past, e)
+	now, past := append([]suggestion{}, p.now...), []entry{}
+	for i := len(p.log) - 1; i >= 0 && len(past) < 12; i-- {
+		if p.log[i].End != 0 {
+			past = append(past, p.log[i])
 		}
 	}
 	return map[string]any{"now": now, "log": past}
@@ -160,11 +237,14 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-	p := &planner{}
+	p := newPlanner(c.Needs)
 	if *state != "" {
 		if raw, err := os.ReadFile(*state); err == nil {
-			if err := json.Unmarshal(raw, &p.log); err != nil {
+			var l []entry
+			if err := json.Unmarshal(raw, &l); err != nil {
 				log.Printf("starting a new log: %v", err)
+			} else {
+				p.resume(l, time.Now())
 			}
 		}
 		p.save = func(l []entry) {
@@ -176,18 +256,10 @@ func main() {
 				log.Print(err)
 			}
 		}
-		// Still true after the restart or not, the first round decides; it does
-		// not have to settle again.
-		p.since = map[suggestion]time.Time{}
-		for _, e := range p.log {
-			if e.End == 0 {
-				p.since[e.suggestion] = time.Unix(e.At, 0)
-			}
-		}
 	}
 	go func() {
 		for {
-			p.see(plan(c.Needs, read(context.Background(), c.Hosts)), time.Now())
+			p.round(read(context.Background(), c.Hosts), time.Now())
 			time.Sleep(*every)
 		}
 	}()

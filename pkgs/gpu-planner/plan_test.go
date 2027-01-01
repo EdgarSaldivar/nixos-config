@@ -33,7 +33,6 @@ func cards(over map[string]*seat) map[string]*seat {
 }
 
 func TestPlan(t *testing.T) {
-	game := &seat{Mode: "gaming"}
 	coding := func(s suggestion) suggestion {
 		s.Need, s.Title, s.Home = "coding", "Coding", "n"
 		return s
@@ -110,40 +109,154 @@ func TestPlanNeverTakesABusyCard(t *testing.T) {
 	}
 }
 
-func TestASuggestionHasToHold(t *testing.T) {
-	saves := 0
-	p := &planner{save: func([]entry) { saves++ }}
-	s := suggestion{Need: "coding", Cause: "gaming", Seat: "d"}
-	t0 := time.Unix(1000, 0)
-	at := func(sec int, found ...suggestion) map[string]any {
-		p.see(found, t0.Add(time.Duration(sec)*time.Second))
-		return p.answer()
+// watch runs a planner round by round. Each step gives the cards that differ
+// from `cards` and how long that lasts, a round every 30 s like the real one.
+type watch struct {
+	*planner
+	t     time.Time
+	saves int
+}
+
+func newWatch() *watch {
+	w := &watch{planner: newPlanner(needs), t: time.Unix(100000, 0)}
+	w.save = func([]entry) { w.saves++ }
+	return w
+}
+
+func (w *watch) see(over map[string]*seat, d time.Duration) {
+	for end := w.t.Add(d); w.t.Before(end); w.t = w.t.Add(30 * time.Second) {
+		w.round(cards(over), w.t)
 	}
-	open := func(a map[string]any) int { return len(a["now"].([]entry)) }
-	if open(at(0, s)) != 0 || open(at(60, s)) != 0 {
+}
+
+func (w *watch) lines() (out []suggestion) { return w.answer()["now"].([]suggestion) }
+
+var (
+	game    = &seat{Mode: "gaming"}
+	museOnD = &seat{Mode: "serving", Profile: "muse"}
+	toD     = suggestion{Need: "coding", Title: "Coding", Home: "n", Cause: "gaming", Seat: "d", Model: "muse"}
+)
+
+func TestACauseHasToLast(t *testing.T) {
+	w := newWatch()
+	w.see(map[string]*seat{"n": game}, 2*time.Minute)
+	if len(w.log) != 0 || len(w.lines()) != 0 {
 		t.Fatal("suggested at once")
 	}
-	at(90) // gone for one round, so it starts again
-	if open(at(100, s)) != 0 || open(at(130, s)) != 0 {
+	w.see(nil, time.Minute)
+	w.see(map[string]*seat{"n": game}, 2*time.Minute)
+	if len(w.log) != 0 {
 		t.Fatal("counted the time before it went away")
 	}
-	if open(at(220, s)) != 1 || open(at(250, s)) != 1 || len(p.log) != 1 {
-		t.Fatal("not suggested, or twice")
+	w.see(map[string]*seat{"n": game}, time.Minute)
+	if got := w.lines(); len(got) != 1 || got[0] != toD {
+		t.Fatalf("%+v", got)
 	}
-	a := at(300)
-	if past := a["log"].([]entry); open(a) != 0 || len(past) != 1 || past[0].At != 1220 || past[0].End != 1300 {
-		t.Fatalf("did not close it: %+v", a)
+}
+
+// One game is one entry, whatever is lost or changes meanwhile.
+func TestOneEntryPerCause(t *testing.T) {
+	w := newWatch()
+	w.see(map[string]*seat{"n": game}, 5*time.Minute)
+	for _, blip := range []map[string]*seat{
+		{"n": nil}, {"n": game, "d": nil}, {"n": {Mode: "training"}}, {"n": {Mode: "job"}}, nil,
+		{"n": game, "d": {Mode: "job"}, "e": {Mode: "loading", Profile: "qwen-video"}},
+	} {
+		w.see(blip, 30*time.Second)
+		w.see(map[string]*seat{"n": game}, 5*time.Minute)
 	}
-	if saves != 2 {
-		t.Fatalf("saved %d times", saves)
+	// The tailnet is gone from here for an hour.
+	for i := 0; i < 120; i++ {
+		w.round(nil, w.t)
+		w.t = w.t.Add(30 * time.Second)
 	}
-	for i := 0; i < 2*keep; i++ {
-		at(1000+1000*i, s)
-		at(1000+1000*i+500, s)
-		at(1000 + 1000*i + 600)
+	w.see(map[string]*seat{"n": game}, time.Minute)
+	if len(w.log) != 1 || w.log[0].End != 0 || w.log[0].suggestion != toD {
+		t.Fatalf("%+v", w.log)
 	}
-	if len(p.log) != keep {
-		t.Fatalf("the log grew to %d", len(p.log))
+	last := w.t.Add(-30 * time.Second).Unix()
+	w.see(nil, time.Minute)
+	if len(w.lines()) != 0 {
+		t.Fatal("still suggested after the game")
+	}
+	w.see(nil, 2*time.Minute)
+	if len(w.log) != 1 || w.log[0].End != last || w.log[0].Done || w.saves != 2 {
+		t.Fatalf("%+v, %d saves", w.log, w.saves)
+	}
+}
+
+func TestARestartIsNotAnEnd(t *testing.T) {
+	w := newWatch()
+	w.see(map[string]*seat{"n": game}, 5*time.Minute)
+	again := newWatch()
+	again.t = w.t.Add(time.Hour)
+	again.resume(w.log, again.t)
+	again.round(nil, again.t)
+	again.see(nil, 30*time.Second) // nardol came up before the game did
+	again.see(map[string]*seat{"n": game}, time.Minute)
+	if len(again.log) != 1 || again.log[0].End != 0 || len(again.lines()) != 1 {
+		t.Fatalf("%+v", again.log)
+	}
+}
+
+func TestTheWayBack(t *testing.T) {
+	agreed := func(over map[string]*seat) *watch {
+		w := newWatch()
+		w.see(map[string]*seat{"n": game}, 5*time.Minute)
+		w.see(map[string]*seat{"n": game, "d": {Mode: "loading", Profile: "muse"}}, 2*time.Minute)
+		w.see(map[string]*seat{"n": game, "d": museOnD}, 30*time.Minute)
+		if len(w.log) != 1 || !w.log[0].Done || w.log[0].Already {
+			t.Fatalf("does not know it was done: %+v", w.log)
+		}
+		w.see(over, 5*time.Minute)
+		return w
+	}
+	w := agreed(map[string]*seat{"d": museOnD})
+	back := suggestion{Need: "coding", Title: "Coding", Home: "n", Seat: "d", Model: "free", Stops: "muse", Back: true}
+	if got := w.lines(); len(got) != 1 || got[0] != back {
+		t.Fatalf("%+v", got)
+	}
+	w.see(map[string]*seat{"d": museOnD}, 13*time.Hour)
+	if len(w.lines()) != 0 {
+		t.Fatal("asks forever")
+	}
+	// Gone back, given other work, or nardol is not ready yet.
+	for _, over := range []map[string]*seat{nil, {"d": {Mode: "training"}}, {"d": {Mode: "serving", Profile: "small"}}, {"d": museOnD, "n": {Mode: "free"}}} {
+		if got := agreed(over).lines(); len(got) != 0 {
+			t.Errorf("%v: %+v", over, got)
+		}
+	}
+	// What it stopped comes back, not an empty card.
+	busy := &seat{Mode: "job"}
+	w = newWatch()
+	w.see(map[string]*seat{"n": game, "d": busy}, 5*time.Minute)
+	w.see(map[string]*seat{"n": game, "d": busy, "e": museOnD}, 5*time.Minute)
+	w.see(map[string]*seat{"d": busy, "e": museOnD}, 5*time.Minute)
+	if got := w.lines(); len(got) != 1 || got[0].Seat != "e" || got[0].Model != "qwen-video" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAModelThatNeverLoadsIsACause(t *testing.T) {
+	w := newWatch()
+	w.see(map[string]*seat{"n": {Mode: "loading", Profile: "muse"}}, 10*time.Minute)
+	if len(w.log) != 0 {
+		t.Fatal("a slow start is not a failure")
+	}
+	w.see(map[string]*seat{"n": {Mode: "loading", Profile: "muse"}}, 5*time.Minute)
+	if got := w.lines(); len(got) != 1 || got[0].Cause != "failed" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestTheLogStaysShort(t *testing.T) {
+	w := newWatch()
+	for i := 0; i < keep+10; i++ {
+		w.see(map[string]*seat{"n": game}, 4*time.Minute)
+		w.see(nil, 4*time.Minute)
+	}
+	if len(w.log) != keep || len(w.answer()["log"].([]entry)) != 12 {
+		t.Fatalf("%d entries", len(w.log))
 	}
 }
 

@@ -43,6 +43,25 @@ type suggestion struct {
 	Already bool `json:"already,omitempty"`
 	// What serving it there would stop.
 	Stops string `json:"stops,omitempty"`
+	// The home card works again, and Seat still does what was agreed to
+	// meanwhile. Model is then what it did before, or "free".
+	Back bool `json:"back,omitempty"`
+}
+
+// goBack is the other half of an episode somebody agreed to, or nothing once
+// the card was given something else.
+func goBack(needs []need, e entry, now map[string]*seat) (suggestion, bool) {
+	s := e.suggestion
+	for _, n := range needs {
+		if n.ID == s.Need && serves(now[s.Home], n.MetBy) && serves(now[s.Seat], []string{s.Model}) {
+			s.Cause, s.Model, s.Stops, s.Back = "", s.Stops, s.Model, true
+			if s.Model == "" {
+				s.Model = "free"
+			}
+			return s, true
+		}
+	}
+	return suggestion{}, false
 }
 
 // cause says why a home card cannot do its work. A card that serves something

@@ -31,7 +31,11 @@ in
   systemd.services.gpu-planner = {
     description = "Say which GPU card could take over when another is busy";
     wantedBy = [ "multi-user.target" ];
-    after = [ "network-online.target" ];
+    # It reads the hosts over the tailnet.
+    after = [
+      "network-online.target"
+      "tailscaled.service"
+    ];
     wants = [ "network-online.target" ];
     serviceConfig = {
       ExecStart = lib.escapeShellArgs [

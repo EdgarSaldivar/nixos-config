@@ -108,12 +108,15 @@ else
     ''
       export HOME=$PWD
       fail() { echo "FAIL: $1"; cat out 2>/dev/null; exit 1; }
-      with() { jq --argjson s "$suggestion" ".plan = {log: [], now: [\$s | $1]}" "$readingPath" > r; amon-din-scene suggestion r > out 2>&1 || fail "stopped on a reading"; }
+      with() { jq --argjson s "$suggestion" ".plan = {log: [], now: [\$s | $1]} | ''${2:-.}" "$readingPath" > r; amon-din-scene suggestion r > out 2>&1 || fail "stopped on a reading"; }
 
       # The planner's answer travels with the reading, and its absence costs nothing.
-      echo '{"now":[],"log":[{"need":"coding"}]}' > plan
+      echo '{"now":[],"log":[{"need":"coding","title":"Coding","home":"nardol-4090","cause":"gaming","at":1798800000,"end":1798803600}]}' > plan
       amon-din-seats --json | jq -e '.plan.log[0].need == "coding" and .seats == {}' > /dev/null || fail "the plan is not in the reading"
       echo '<html>' > plan; amon-din-seats --json | jq -e '.plan == null and .seats == {}' > /dev/null || fail "a broken answer breaks the reading"
+      # Another version's entries are left out one by one.
+      jq -n --argjson s "$suggestion" '{now: ["x", 7, {seat: "edoras-3090"}, ($s | .model = 3), $s], log: [{need: "coding"}, ($s | .end = "x")]}' > plan
+      amon-din-seats --json | jq -e '(.plan.now | length) == 1 and .plan.log == []' > /dev/null || fail "kept an entry it cannot read"
       rm plan; amon-din-seats --json | jq -e '.plan == null' > /dev/null || fail "the reading needs the planner"
 
       with .; [ "$(cat out)" = "Suggested: Coding on edoras 3090" ] || fail "wrong line"
@@ -122,6 +125,19 @@ else
       mkdir -p .config/amon-din; echo opencode_card=erelas-3090 > .config/amon-din/config
       with '.seat = "erelas-3090" | .already = true'; [ ! -s out ] || fail "suggests what is already so"
       rm .config/amon-din/config
+      # OpenCode stays where the work is done already, whatever comes first in the list.
+      echo opencode_card=edoras-3090 > .config/amon-din/config
+      with '.seat = "erelas-3090" | .already = true' '.seats."edoras-3090" = {mode: "serving", profile: "muse-glimmer-1.5-30b-uncensored"}'
+      [ ! -s out ] || fail "moves OpenCode off a card that works"
+      # After the game: that card empty again, and OpenCode home.
+      with '.back = true | .model = "free"' '.seats."nardol-4090" = {mode: "serving", profile: "muse-glimmer-1.5-30b-uncensored"} | .seats."edoras-3090" = {mode: "serving", profile: "muse-glimmer-1.5-30b-uncensored"}'
+      [ "$(cat out)" = "Suggested: Coding back on nardol 4090" ] || fail "no way back"
+      rm .config/amon-din/config
+
+      # Agreed too late, or without a planner: say so, and keep the other scenes.
+      rm -f plan; amon-din-scene preview suggested > out 2>&1 && grep -qx 'There is nothing to suggest any more.' out || fail "no answer for a suggestion that ended"
+      amon-din-scene preview everything-serving > out 2>&1 || fail "no planner, no scenes"
+
       # Nothing to offer, and names this Mac does not know.
       with 'del(.seat, .model)'; [ ! -s out ] || fail "a line without a card"
       with '.seat = "x | bash=/bin/evil"'; [ ! -s out ] || fail "took a card it does not know"

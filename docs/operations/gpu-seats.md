@@ -144,6 +144,7 @@ minute. [`lib/gpu-needs.nix`](../../lib/gpu-needs.nix) lists what the cards are 
 can run. When a need's home card has a game, a training run or a job on it, failed, or does not answer
 for two minutes, the planner names the card that could take over: an empty one first, then one whose
 model matters less. It changes nothing. Setting a card yourself, or leaving it free, is never a reason.
+If you did what it said, it suggests going back once the home card serves again.
 
 The menu shows a **Suggested** line while there is one. Clicking it asks like any scene, then does it.
 **What Auto would have done** lists the earlier ones, to compare with what you did yourself.

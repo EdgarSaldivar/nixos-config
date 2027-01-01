@@ -109,6 +109,7 @@ let
           n:
           lib.nameValuePair n.id {
             inherit (n) title;
+            met_by = n.metBy;
             opencode = n.opencode or false;
           }
         ) needs.needs
@@ -219,8 +220,15 @@ let
         next=$(jq -c --slurpfile r "$tmp/$h" '.seats += ($r[0].seats | map({key: .id, value: .}) | from_entries)
           | .history = ([.history[], ($r[0].history // [])[]] | sort_by(-.at) | .[:12])' <<<"$got" 2>/dev/null) && got=$next
       done
-      # Without the planner everything else works the same.
-      next=$(jq -c --slurpfile p "$tmp/.plan" '.plan = ($p[0] | {now: [.now[]], log: [.log[]]})' <<<"$got" 2>/dev/null) && got=$next
+      # Without the planner everything else works the same, and so it does with one
+      # of another version: an entry of a shape not known here is left out.
+      next=$(jq -c --slurpfile p "$tmp/.plan" '
+        def text($k): (.[$k] | type) == "string";
+        def maybe($k): .[$k] == null or text($k);
+        def entry: type == "object" and text("need") and text("title") and text("home") and maybe("cause") and maybe("seat") and maybe("model");
+        .plan = ($p[0] | {
+          now: [.now[] | select(entry and .seat and .model)],
+          log: [.log[] | select(entry and (.at | type) == "number" and (.end | type) == "number")]})' <<<"$got" 2>/dev/null) && got=$next
       fi
       if [ "''${1:-}" = --json ]; then printf '%s\n' "$got"; exit 0; fi
       jq -rn --argjson got "$got" \
@@ -914,8 +922,8 @@ let
               "What Auto would have done | sfimage=lightbulb",
               (if .plan.log == [] then "--Nothing yet | color=secondaryLabelColor" else
                 (.plan.log[] | "--\(.at | strflocaltime("%a %-I:%M %p")) to \(.end | strflocaltime("%-I:%M %p"))  \(.title | clean) · \(
-                  {gaming: "a game", training: "training", job: "a job", failed: "an error", away: "no answer"}[.cause] // "busy") on \($names[.home] // (.home | clean)): \(
-                  if .seat == null then "no card was free for it" elif .already then "\($names[.seat] // (.seat | clean)) already had it" else "\(.model | model) on \($names[.seat] // (.seat | clean))" end) | color=secondaryLabelColor size=12") end),
+                  {gaming: "a game", training: "training", job: "a job", failed: "an error", away: "no answer"}[.cause // ""] // "busy") on \($names[.home] // (.home | clean)): \(
+                  if .seat == null then "no card was free for it" elif .already then "\($names[.seat] // (.seat | clean)) already had it" else "\(.model // "" | model) on \($names[.seat] // (.seat | clean))\(if .done then ", and you did" else "" end)" end) | color=secondaryLabelColor size=12") end),
               "--Auto only watches for now. It changes nothing | color=secondaryLabelColor size=11" end)' "$cards"
         echo "---"
       fi
