@@ -4,7 +4,7 @@
 # takes a manual suspend. The lease stays: it is cheap, it still closes that
 # race, and its /status is what the Amon Dîn menu reads.
 #
-# ⛔ WHAT THIS FIXES, PRECISELY. pelargir's wake gateway can observe nardol
+# ⛔ WHAT THIS FIXES, PRECISELY. pelargir's router can observe nardol
 # ready and still lose: a suspend may land a moment later, while the request
 # is in flight. Polling /slots cannot prevent it, because polling
 # inverts systemd's contract — the contract is take-the-lock-THEN-work, and an

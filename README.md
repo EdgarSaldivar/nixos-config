@@ -17,7 +17,7 @@ plus the k3s cluster they run.
 | `osgiliath` | x86_64-linux | k3s agent for Frigate — **declared, not yet deployed** |
 | `edoras` | x86_64-linux | RTX 3090 + RTX A4000 at a friend's house: the always-on inference host. vLLM (`qwen3.5-9b-fp8-batch`) on the A4000, on the tailnet only (HTTPS, and TCP 8000 at its address); not a k3s node |
 | `erelas` | x86_64-linux | EPYC 7532 (BMC, ECC), RTX 3090 + RTX 3060 on the home LAN: a switchable model server on the 3090, games on the 3060; no disk encryption; not a k3s node |
-| `pelargir` | aarch64-linux | Raspberry Pi 5; k3s **server**, Home Assistant, and the wake gateway |
+| `pelargir` | aarch64-linux | Raspberry Pi 5; k3s **server**, Home Assistant, and the GPU router |
 | `dol-amroth` | aarch64-darwin | Mac; drives remote fleet builds |
 
 `imladris` (aarch64-linux, Raspberry Pi 5) is part of the fleet but is defined in a
@@ -45,8 +45,8 @@ Spoken command in, lights out, no cloud in either direction:
 |---|---|---|
 | speech to text, text to speech | `imladris` | always awake — see below |
 | Home Assistant, Assist pipeline | `pelargir` | already the home-automation host |
-| wake gateway | `pelargir` | nardol cannot host the service that wakes nardol |
-| language model | `nardol` | the only GPU |
+| GPU router | `pelargir` | always on, and nardol cannot host the service that wakes nardol |
+| language model | `nardol`, else `erelas` or `edoras` | the first card that serves a model for it: [`lib/gpu-apps.nix`](lib/gpu-apps.nix) |
 
 ⛔ **The GPU host can be asleep, and that shapes every other placement.**
 `nardol` no longer suspends itself when idle (the owner removed automatic sleep
@@ -55,9 +55,9 @@ powered off, and an HTTP connection attempt does not send a magic packet — so 
 request to a sleeping host fails rather than waits. Two components exist
 because of this:
 
-- [`inference-gateway.nix`](hosts/nixos/pelargir/inference-gateway.nix) on
-  pelargir wakes the host, waits for the model server to be genuinely ready, and
-  forwards the request that triggered the wake **exactly once**. Chat
+- [`gpu-router.nix`](hosts/nixos/pelargir/gpu-router.nix) on pelargir picks the
+  card. When no other card can answer, it wakes the host, waits for the model
+  server to be genuinely ready, and forwards the request **exactly once**. Chat
   completions fire tool calls, and tool calls are side effects; a replay can
   turn "the light did not come on" into "it came on twice".
 - [`inference-lease.nix`](hosts/nixos/nardol/inference-lease.nix) on nardol makes
@@ -111,7 +111,7 @@ work on this fleet at all.
 
 ## Checks
 
-`nix flake check` enforces 64 invariants, most encoding a mistake actually
+`nix flake check` enforces 65 invariants, most encoding a mistake actually
 made here. They live one per file in [`checks/`](checks/), and run natively on
 both `x86_64-linux` and `aarch64-darwin`.
 

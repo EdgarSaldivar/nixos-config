@@ -48,3 +48,14 @@ private func seat(_ json: String) throws -> Seat { try JSONDecoder().decode(Seat
     let big = await Tools(folder: URL(filePath: "/bin")).run("sh", ["-c", "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2"])
     #expect(big.ok && big.out.count == 300_000)
 }
+
+@Test func saysWhichAppsLandOnACard() throws {
+    let json = #"{"seats":{},"apps":[{"id":"home","state":"ready","card":"n"},{"id":"coding","state":"ready","card":"n"},{"id":"new","state":"ready","card":"n"},{"id":"sheets","state":"loading","card":"n"},7]}"#
+    let r = try JSONDecoder().decode(Reading.self, from: Data(json.utf8))
+    let c = try JSONDecoder().decode(Catalog.self, from: Data(#"{"cards":[{"id":"n","host":"h","card":"c","games":false,"models":[]}],"labels":{},"opencode":["n"],"apps":[{"id":"home","title":"Home Assistant"},{"id":"coding","title":"OpenCode"},{"id":"sheets","title":"Sheets"}]}"#.utf8))
+    #expect(c.landing(on: c.cards[0], r, opencode: "n") == ["Home Assistant"])
+    #expect(c.landing(on: c.cards[0], r, opencode: "shared") == ["Home Assistant", "OpenCode"])
+    // Packages or a router from before this: nothing to say, and nothing breaks.
+    let old = try JSONDecoder().decode(Reading.self, from: Data(#"{"seats":{}}"#.utf8))
+    #expect(old.apps == nil && Catalog().landing(on: c.cards[0], r, opencode: "n").isEmpty)
+}

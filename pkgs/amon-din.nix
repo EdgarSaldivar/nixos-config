@@ -30,6 +30,8 @@
   scenes ? import ../lib/gpu-scenes.nix,
   # What the cards are for, shared with the planner on pelargir.
   needs ? import ../lib/gpu-needs.nix,
+  # The apps that use the cards through the router on pelargir.
+  apps ? import ../lib/gpu-apps.nix,
   # Overridable so the checks for the opencode sync and the card list can answer
   # every request. ⚠️ As a lexical binding it also wins over `with pkgs;` below, which
   # is the same package unless a check substitutes it.
@@ -76,11 +78,19 @@ let
     ofNardol s
     || lib.any (m: m.maxModelLen or 0 >= 65536) (lib.attrValues (seatModels.${s.id}.models or { }))
   ) gpuSeats.seats;
+  # The router's address for one app. OpenCode's is the choice "shared": its
+  # requests then follow the models, and nothing here has to move it.
+  appUrl = id: "http://${apps.host}:${toString apps.port}/${id}/v1";
+
   # Everything that does not change while the cards work, for the Mac app.
   catalog = pkgs.writeText "amon-din-catalog.json" (
     builtins.toJSON {
       inherit labels;
       opencode = map (s: s.id) forOpencode;
+      apps = map (a: {
+        inherit (a) id title;
+        address = appUrl a.id;
+      }) apps.apps;
       cards = map (
         s:
         let
@@ -123,7 +133,7 @@ let
         nardol-4090 = lib.attrNames profiles.profiles;
       }
       // lib.mapAttrs (_: s: lib.attrNames s.models) (lib.filterAttrs (_: s: s.models != { }) seatModels);
-      opencode = map (s: s.id) forOpencode;
+      opencode = map (s: s.id) forOpencode ++ [ "shared" ];
       games = map (s: s.id) playing;
       wakes = lib.attrNames (lib.filterAttrs (_: h: h ? mac) gpuSeats.hosts);
     };
@@ -220,12 +230,17 @@ let
         curl -fsS --connect-timeout 2 --max-time 4 "http://$h:${toString gpuSeats.port}/seats" > "$tmp/$h" 2>/dev/null &
       done
       curl -fsS --connect-timeout 2 --max-time 4 "http://${needs.host}:${toString needs.port}/plan" > "$tmp/.plan" 2>/dev/null &
+      curl -fsS --connect-timeout 2 --max-time 4 "http://${apps.host}:${toString apps.port}/apps" > "$tmp/.apps" 2>/dev/null &
       wait
       got='{"seats":{},"history":[]}'
       for h in "''${hosts[@]}"; do
         next=$(jq -c --slurpfile r "$tmp/$h" '.seats += ($r[0].seats | map({key: .id, value: .}) | from_entries)
           | .history = ([.history[], ($r[0].history // [])[]] | sort_by(-.at) | .[:12])' <<<"$got" 2>/dev/null) && got=$next
       done
+      # Which card each app would land on, told by the router the same way.
+      next=$(jq -c --slurpfile a "$tmp/.apps" '
+        .apps = [$a[0].apps[] | select(type == "object" and (.id | type) == "string" and (.state | type) == "string")
+          | {id, state, card, model} | select(all(.card, .model; . == null or type == "string"))]' <<<"$got" 2>/dev/null) && got=$next
       # Without the planner everything else works the same, and so it does with one
       # of another version: an entry of a shape not known here is left out.
       next=$(jq -c --slurpfile p "$tmp/.plan" '
@@ -364,10 +379,23 @@ let
     '';
   };
 
+  copyAddress = pkgs.writeShellScriptBin "amon-din-copy" ''
+    printf %s "$1" | /usr/bin/pbcopy
+    [ "$(sed -n 's/^notify=//p' "$HOME/.config/amon-din/config" 2>/dev/null)" = 0 ] || /usr/bin/osascript \
+      -e 'on run a' -e 'display notification (item 1 of a) with title "Address copied"' -e 'end run' "$1" >/dev/null
+  '';
+
   # This Mac's own model, for opencode subagents. See pkgs/amon-din-local.nix.
   localSeat = import ./amon-din-local.nix { inherit pkgs lib; };
   localCtl = "${localSeat.amon-din-local}/bin/amon-din-local";
-  profilesHash = builtins.hashString "sha256" (builtins.toJSON profiles);
+  # Everything a limit in OpenCode's config can come from.
+  profilesHash = builtins.hashString "sha256" (
+    builtins.toJSON [
+      profiles
+      seatModels
+      apps
+    ]
+  );
 
   # Keep opencode's context limit for nardol equal to what nardol is serving.
   #
@@ -412,6 +440,7 @@ let
       ${lib.concatMapStringsSep "\n" (
         s: "  ${s.id}) url=${cardUrl s}/v1; ask=${if ofNardol s then "http://$HOST:8000" else cardUrl s} ;;"
       ) forOpencode}
+        shared) url=${appUrl "coding"}; ask=''${url%/v1} ;;
         *) echo "amon-din-opencode-sync: OpenCode cannot use '$CARD'" >&2; exit 1 ;;
       esac
       OC=''${OPENCODE_CONFIG_FILE:-$(pref opencode_config)}
@@ -479,7 +508,7 @@ let
         # can use 32k, but never reserve more than half the served window.
         output=16384
         outputModel=$(printf '%s' "$models" | jq -r '.data[0].id // empty' 2>/dev/null || true)
-        if [ "$ctx" = 262144 ] && { [ "$outputModel" = muse-glimmer-1.5 ] || [ "$outputModel" = qwen4-35b-a3b ]; }; then
+        if [ "$ctx" = 262144 ] && { [ "$outputModel" = muse-glimmer-1.5 ] || [ "$outputModel" = qwen4-35b-a3b ] || [ "$outputModel" = coding ]; }; then
           output=32768
         fi
         halfContext=$((ctx / 2))
@@ -801,6 +830,10 @@ let
         if [ "$oc" != nardol-4090 ] && [[ "$ocServes" =~ ^[A-Za-z0-9._-]+$ ]]; then
           ( ${amonDinOpencodeSync}/bin/amon-din-opencode-sync "$ocServes" >/dev/null 2>&1 & )
         fi
+        # Its stamp makes this one request per change of the shipped models.
+        if [ "$oc" = shared ]; then
+          ( ${amonDinOpencodeSync}/bin/amon-din-opencode-sync shared >/dev/null 2>&1 & )
+        fi
         # Say once when a model stops with an error, not at every refresh.
         failed=$(jq -r '.seats | to_entries[] | select(.value.mode == "failed") | .key' "$cards" 2>/dev/null | tr '\n' ' ')
         was=$(get failed)
@@ -839,6 +872,15 @@ let
               }) forOpencode
             )
           )
+        } --arg copy ${copyAddress}/bin/amon-din-copy --argjson apps ${
+          lib.escapeShellArg (
+            builtins.toJSON (
+              map (a: {
+                inherit (a) id title;
+                address = appUrl a.id;
+              }) apps.apps
+            )
+          )
         } --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} --argjson names ${
           lib.escapeShellArg (
             builtins.toJSON (
@@ -849,9 +891,19 @@ let
           def clean: tostring | gsub("[^A-Za-z0-9 ._()-]"; "");
           def model: $labels[.] // clean;
           .seats as $seats
-          | "OpenCode uses \($names[$oc] // $oc) | sfimage=chevron.left.forwardslash.chevron.right",
+          | "OpenCode uses \(if $oc == "shared" then "any ready card" else $names[$oc] // $oc end) | sfimage=chevron.left.forwardslash.chevron.right",
             ($cards[] | $seats[.id] as $r
               | "--\(.name) · \(if $r.mode == "serving" then ($r.profile | model) else "no model ready there" end)\(if .id == $oc then " ✓" else "" end) | bash=\($act) param1=opencode param2=\(.id) terminal=false refresh=true"),
+            "--Any ready card\(if $oc == "shared" then " ✓" else "" end) | bash=\($act) param1=opencode param2=shared terminal=false refresh=true tooltip=\"Through the shared address: the first card with a coding model\"",
+            "Shared address | sfimage=arrow.triangle.branch",
+            (if .apps == null then "--It does not answer | color=secondaryLabelColor" else
+              (.apps as $at | $apps[] | . as $a | ($at[] | select(.id == $a.id)) as $r
+                | "--\($a.title) · \(
+                  if $r.state == "ready" then "\($names[$r.card] // "another card"), \($r.model // "" | model)"
+                  elif $r.state == "loading" then "\($names[$r.card] // "another card") is loading"
+                  elif $r.state == "asleep" then "wakes \($names[$r.card] // "a card")"
+                  else "no card has a model for it" end) | bash=\($copy) param1=\($a.address) terminal=false tooltip=\"Copy \($a.address)\""),
+              "--Where each app would go now. Click one to copy its address | color=secondaryLabelColor size=11" end),
             "Recent changes | sfimage=clock.arrow.circlepath",
             (if .history == [] then "--Nothing yet | color=secondaryLabelColor" else
               (.history[] | (.name // "") as $n

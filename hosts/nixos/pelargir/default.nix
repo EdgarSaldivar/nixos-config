@@ -22,7 +22,7 @@
     # bluetoothd over its read-only /run/dbus mount.
     raspberry-pi-5.bluetooth
 
-    ./inference-gateway.nix
+    ./gpu-router.nix
     ./gpu-planner.nix
 
     ./disko.nix

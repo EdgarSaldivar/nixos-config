@@ -137,13 +137,47 @@ amon-din-scene apply game-night      # without asking
 
 ## Choose the card OpenCode uses
 
-**OpenCode uses** in the menu, or `amon-din-scene opencode erelas-3090`. Amon Dîn then rewrites the
+**OpenCode uses** in the menu, or `amon-din-scene opencode erelas-3090`. **Any ready card**
+(`amon-din-scene opencode shared`) is the [shared address](#give-an-app-the-shared-address): OpenCode then follows
+its models by itself, and no scene or suggestion moves it. For one card, Amon Dîn rewrites the
 address, model name and context size in OpenCode's config once that card serves a model. It changes
 only lines with a marker, and another card needs one beside the address:
 
 ```jsonc
 "baseURL": "http://nardol:8000/v1", // amon-din:nardol-url
 ```
+
+## Give an app the shared address
+
+[`gpu-router`](../../hosts/nixos/pelargir/gpu-router.nix) on pelargir is one OpenAI-style address for the models on
+every card. It is configured to listen on the tailnet only and has no login. Each request goes to the first card that
+serves a model good enough for that app right now, so an app keeps working while you play on another card.
+[`lib/gpu-apps.nix`](../../lib/gpu-apps.nix) lists the apps, and for each its models, cards and needs.
+
+| The app lets you set | Use |
+|---|---|
+| only an address | `http://pelargir:8005/<app>/v1`, with any model name and any key |
+| an address and a model | `http://pelargir:8005/v1`, and the app's id as the model |
+| exactly one model, on any card | `http://pelargir:8005/v1`, and the model's own name, such as `qwen4-35b-a3b-fast` |
+
+A card is passed over when it has a game, a training run or a job on it, is free, or serves a model that is not on
+the app's list. A request with an image, a video or tools goes only to a model that takes them. With no card for it
+the app gets an error that says what each card is doing. That comes at once when they are all taken, after 20
+seconds when one is empty (it may be changing its model), and after 90 when one is loading or waking. The router loads, stops and moves nothing, and never sends a
+request twice.
+
+```sh
+curl -s http://pelargir:8005/apps         # where each app would go now, or why nowhere
+curl -s http://pelargir:8005/v1/models    # everything that can be asked for
+ssh pelargir journalctl -u gpu-router     # moves, waits and refusals; never what was asked
+```
+
+To add an app, add an entry to `lib/gpu-apps.nix` and deploy pelargir. Try it with every model you list: an app that
+was only checked with one must name that one alone. An app that sends related requests one after another, such as
+counting tokens and then completing them, needs a single model too.
+
+Home Assistant uses the same router on pelargir itself, at `127.0.0.1:8001`. For it and for OpenCode the router may
+wake nardol.
 
 ## See what changed
 
@@ -189,6 +223,7 @@ update. Once the app is installed, the menu has **Open Amon Dîn…**.
 3. To serve models or take training runs, give it an entry in `lib/seat-models.nix`. With a second
    card in the machine, set `hardware.nvidia-container-toolkit.device-name-strategy = "uuid"`.
 4. To let scenes, OpenCode or the planner use it, name it in `lib/gpu-scenes.nix` or `lib/gpu-needs.nix`.
+   To let apps reach it, add it to their `cards` in `lib/gpu-apps.nix`.
 5. Deploy the host as AGENTS.md describes, then update Amon Dîn and its app on the Mac.
 
 Nothing else names cards: the menu, the app and the planner take them from that list.

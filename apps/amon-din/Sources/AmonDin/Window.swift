@@ -184,6 +184,12 @@ struct CardChoices: View {
                 heading("Train")
                 ForEach(runs, id: \.self) { r in row(r, detail: nil, right: seat?.failed?.contains(r) == true ? "failed last time" : "", on: false) { panel.training(card, "train", r) }.disabled(panel.busy[card.id] != nil) }
             }
+            let landing = panel.catalog.landing(on: card, panel.reading, opencode: panel.opencode)
+            if !landing.isEmpty {
+                heading("Shared address")
+                Text("\(landing.formatted(.list(type: .and))) would use this card now.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.soft).padding(.horizontal, 12)
+            }
             if panel.catalog.opencode.contains(card.id) {
                 heading("Used by")
                 row("OpenCode", detail: seat?.mode == "serving" || panel.opencode == card.id ? nil : "No model is ready here", right: "", on: panel.opencode == card.id) { panel.useForOpencode(card) }.disabled(panel.busy["opencode"] != nil || seat?.mode != "serving")

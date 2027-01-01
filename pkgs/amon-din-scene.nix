@@ -5,7 +5,7 @@
 #   amon-din-scene apply <scene>     without asking
 #   amon-din-scene suggestion <reading>   the planner's, if it has one; its scene is "suggested"
 #   amon-din-scene save | forget <scene> | list
-#   amon-din-scene opencode <card>   which card OpenCode talks to
+#   amon-din-scene opencode <card>   which card OpenCode talks to, or `shared`
 #
 # It decides from the hosts' status over HTTP and changes cards only through
 # amon-din-seat and amon-din, so a scene can do nothing that a click cannot, and
@@ -68,7 +68,7 @@ let
       ($cards.seats[$using]) as $u
       | [$cards.plan.now[]? | select(known(.seat) and known(.home)) | . as $x | $d.needs[.need] as $n | select($n)
           | .title = $n.title
-          | .opencode = (if $n.opencode | not then null
+          | .opencode = (if $using == "shared" or ($n.opencode | not) then null
               elif .back then (if $using == .seat then .home else null end)
               elif $u.mode == "serving" and ($n.met_by | index($u.profile // "")) then null
               else .seat end)
@@ -80,7 +80,8 @@ let
     ($d.scenes + $saved + suggested)[$scene] as $s
     | if $s == null then error("no such scene") else . end
     | [$d.seats[].id as $id | $s.cards[$id] // empty | step($id; .)] as $steps
-    | {name: $s.name, until: $s.until, opencode: $s.opencode, steps: $steps, changes: [$steps[] | select(.change)]}
+    # On the shared address OpenCode finds its card by itself.
+    | {name: $s.name, until: $s.until, opencode: (if $using == "shared" then null else $s.opencode end), steps: $steps, changes: [$steps[] | select(.change)]}
     | .text = ([
         (if .changes == [] and .opencode and .opencode != $using then empty
          elif $scene == "suggested" and .steps == [] then "There is nothing to suggest any more."
@@ -206,13 +207,13 @@ pkgs.writeShellApplication {
         id=saved-$(tr 'A-Z ' 'a-z-' <<<"$name" | tr -cd 'a-z0-9-')
         [ "$id" != saved- ] || { echo "a scene needs a name" >&2; exit 2; }
         made=$(jq -nc --argjson cards "$(status)" --arg name "$name" --arg using "$(using)" '
-          {name: $name, opencode: $using, cards: ($cards.seats | map_values(
+          {name: $name, opencode: (if $using == "shared" then null else $using end), cards: ($cards.seats | map_values(
             if .mode == "serving" or .mode == "loading" then .profile elif .mode == "gaming" then "play" elif .mode == "free" then "free" else empty end))}')
         [ "$(jq '.cards | length' <<<"$made")" -gt 0 ] || { notify "No card answered, so there is nothing to save."; exit 1; }
         write_saved --arg id "$id" --argjson made "$made" '.[$id] = $made' && notify "Saved $name." ;;
       forget) write_saved --arg id "$scene" 'del(.[$id])' ;;
       opencode)
-        if why=$(use_for_opencode "$scene"); then notify "OpenCode now uses $scene."; else printf '%s\n' "$why" >&2; notify "$why"; exit 1; fi ;;
+        if why=$(use_for_opencode "$scene"); then notify "OpenCode now uses $([ "$scene" = shared ] && echo "any ready card" || echo "$scene")."; else printf '%s\n' "$why" >&2; notify "$why"; exit 1; fi ;;
       list) jq -n --slurpfile d ${dataFile} --argjson saved "$(saved)" '($d[0].scenes | map_values(. + {saved: false})) + ($saved | map_values(. + {saved: true}))' ;;
       *) echo "usage: amon-din-scene ask | preview | apply | forget <scene>, save, list, opencode <card>, suggestion <reading>" >&2; exit 2 ;;
     esac

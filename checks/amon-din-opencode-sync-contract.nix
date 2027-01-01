@@ -231,6 +231,11 @@ else
       grep -q '"baseURL": "http://erelas:8080/v1", //' url.jsonc && grep -q '"context": 262144' url.jsonc || fail "did not move to the other card"
       grep -q '"baseURL": "http://127.0.0.1:8080/v1" }' url.jsonc || fail "changed an address that is not marked"
       grep -qx 'http://erelas:8080/v1/models' "$FAKE_LOG" && ! grep -q 8000 "$FAKE_LOG" || fail "asked the wrong card"
+      # The shared address: one request per change, and the long reply it allows.
+      sed -i 's/^opencode_card=.*/opencode_card=shared/' .config/amon-din/config; : > "$FAKE_LOG"
+      for i in 1 2; do FAKE_CTX=262144 FAKE_ID='"coding"' amon-din-opencode-sync shared; done
+      grep -q '"baseURL": "http://pelargir:8005/coding/v1", //' url.jsonc || fail "did not move to the shared address"
+      [ "$(cat "$FAKE_LOG")" = http://pelargir:8005/coding/v1/models ] || fail "asked something else, or asked twice: $(cat "$FAKE_LOG")"
       sed -i 's/^opencode_card=.*/opencode_card=nardol-4090/' .config/amon-din/config
       FAKE_CTX=262144 amon-din-opencode-sync m; grep -q '"baseURL": "http://nardol:8000/v1", //' url.jsonc || fail "did not come back, though the profile has the same name"
       touch $out

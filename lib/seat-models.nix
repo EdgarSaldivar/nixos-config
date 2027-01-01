@@ -19,7 +19,7 @@
 # lists just that model's label, summary and `shownEngine` (for the menu), to be
 # stopped and brought back. Naming no `engine` is what marks it.
 #
-# Fields of a model: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
+# Fields of a model: label, summary, `can` (of "images", "video" and "tools"), engine (a file in lib/engines), maxModelLen, extraArgs,
 # and what that engine's file lists as required. Paths are relative to the
 # host's fleet.gpuServe.modelRoot. `ramLimit` (GB) caps the host RAM a model may take.
 {
@@ -40,6 +40,11 @@
       "muse-glimmer-1.5-30b-uncensored" = {
         label = "Coding + video: Muse 30B";
         summary = "Uncensored. Images and video, 262k context, up to 16 at once from one shared pool.";
+        can = [
+          "images"
+          "video"
+          "tools"
+        ];
         engine = "qengine";
         # 2.7.3
         image = "ghcr.io/bpx03/qengine@sha256:74eb84c2baf362848938cc76526f76a0985bcae684f89dd969f189b8ca33719a";
@@ -61,6 +66,10 @@
       "qwen4-35b-a3b-fast" = {
         label = "Coding: Qwen4 35B (fastest)";
         summary = "The official model, not uncensored. Images but no video, 262k context, up to 4 at once from one shared pool.";
+        can = [
+          "images"
+          "tools"
+        ];
         engine = "qengine";
         # 2.7.3-vision
         image = "ghcr.io/bpx03/qengine@sha256:63267e63ef406d1bf6c740f025c95ad47e8231f08b96994133eb7ed83ba06db4";
@@ -89,6 +98,10 @@
       "qwen3.5-9b" = {
         label = "Many small jobs: Qwen3.5-9B";
         summary = "Images but no video, up to 128k context, up to 32 at once from one shared pool.";
+        can = [
+          "images"
+          "tools"
+        ];
         engine = "vllm";
         # The digest nardol and the A4000 run.
         image = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40";
@@ -139,7 +152,13 @@
     models."qwen3.5-9b-fp8-batch" = {
       label = "Pin Collector: Qwen3.5-9B";
       summary = "Reads its sheets. Images up to 4 MP but no video, 16k context, 4 at once.";
+      can = [
+        "images"
+        "tools"
+      ];
       shownEngine = "vllm";
+      modelId = "default";
+      maxModelLen = 16384;
     };
   };
 
@@ -167,6 +186,11 @@
       "qwen4-35b-a3b-vision" = {
         label = "Video: Qwen4 35B";
         summary = "Uncensored. Images and video, 262k context, one at a time.";
+        can = [
+          "images"
+          "video"
+          "tools"
+        ];
         engine = "ninfer";
         image = "ghcr.io/iamwavecut/ninfer-all@sha256:77d0db02b12750d80f03bbaf05ca45151d20eb4d616977a37e8142fdd6348c92";
         modelId = "qwen4-35b-a3b";
@@ -203,6 +227,10 @@
       "qwen4-35b-a3b-fast" = {
         label = "Coding: Qwen4 35B (fastest)";
         summary = "The official model, not uncensored. Images but no video, 262k context, up to 4 at once from one shared pool.";
+        can = [
+          "images"
+          "tools"
+        ];
         engine = "qengine";
         # 2.7.3-vision
         image = "ghcr.io/bpx03/qengine@sha256:63267e63ef406d1bf6c740f025c95ad47e8231f08b96994133eb7ed83ba06db4";
@@ -225,6 +253,11 @@
       "muse-glimmer-1.5-30b-uncensored" = {
         label = "Coding + video: Muse 30B";
         summary = "Uncensored. Images and video, 262k context, up to 16 at once from one shared pool.";
+        can = [
+          "images"
+          "video"
+          "tools"
+        ];
         engine = "qengine";
         # 2.7.3
         image = "ghcr.io/bpx03/qengine@sha256:74eb84c2baf362848938cc76526f76a0985bcae684f89dd969f189b8ca33719a";
