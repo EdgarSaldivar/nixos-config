@@ -219,6 +219,10 @@ let
       # A new choice ends a timed one, and remembers what it replaced.
       save() {
         local old
+        # The timer only ends the choice it read: someone may have just made another.
+        if [ -n "''${SEAT_STILL:-}" ] && [ "$(cat "$STATE/$seat.until" 2>/dev/null || true)" != "$SEAT_STILL" ]; then
+          echo "$seat: changed meanwhile; left as it is"; exit 1
+        fi
         old=$(chosen)
         mkdir -p "$STATE"
         [ "$old" = "$1" ] || echo "$old" > "$STATE/$seat.before"
@@ -243,7 +247,7 @@ let
         fi
       }
       # An external unit with a model list has just the one, and records nothing.
-      serving() { if [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
+      serving() { if [ -n "$switch" ]; then "$switch" current; elif [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
 
       # The queue is one file per run, named <number>-<name>, holding its folder.
       runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
@@ -360,7 +364,7 @@ let
             read -r at back < "$f" || continue
             [[ "$at" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -ge "$at" ] || continue
             rc=0
-            SEAT_BY=timer "$BASH" "$0" "$s" end-timed "$back" || rc=$?
+            SEAT_BY=timer SEAT_STILL="$at $back" "$BASH" "$0" "$s" end-timed "$back" || rc=$?
             # 75 is "not yet": a job has the card. Any other end is the end of
             # it, unless a new one was set meanwhile.
             [ "$rc" = 75 ] || [ "$(cat "$f" 2>/dev/null || true)" != "$at $back" ] || rm -f "$f"
@@ -634,6 +638,7 @@ let
           save "$want"
           ;;
         choice) chosen ;;
+        who-else) other_user ;;
         noted) note "$want" "''${4:-}" "''${5:-ok}" ;;
         keep)
           now=$(date +%s)
@@ -668,7 +673,16 @@ let
               who=$(other_user)
               if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
             fi
-            exec "$switch" switch "$want"
+            "$switch" switch "$want"
+            # It leaves a server that was stopped by hand alone. This was asked to
+            # serve, so start it; the unit itself refuses during a game.
+            if gate_open && [ -z "$(training)" ] && [ "$(systemctl show -P ActiveState "$unit")" != active ]; then
+              systemctl reset-failed "$unit" 2>/dev/null || true
+              systemctl start "$unit"
+              port=$publish
+              wait_ready "$want" || { note serve "$want" failed; exit 1; }
+            fi
+            exit 0
           fi
           case " $models " in
             *" $want "*) [ -n "$want" ] ;;

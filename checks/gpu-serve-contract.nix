@@ -245,6 +245,9 @@ else
       : > calls; bash ./seatctl run-timed 9>&- > out 2>&1 || true
       ! grep -q '^restart' calls && [ -s "state/$id.until" ] || fail "took the card from a job when the time was up, or forgot"
       exec 9>&-; timed; grep -q '^restart' calls && [ "$(cat "state/$id")" = "$other" ] && [ ! -e "state/$id.until" ] || fail "did not go back after the job"
+      # A click while the timer is busy wins over it.
+      echo "99 $other" > "state/$id.until"; : > calls; ! SEAT_STILL="1 $default" ctl $id serve $default || fail "the timer undid a newer choice"
+      [ "$(cat "state/$id")" = "$other" ] && [ -e "state/$id.until" ] && ! grep -q '^restart' calls || fail "the timer changed a newer choice"
       # A model that has left the list cannot be tried for ever.
       echo "1 gone" > "state/$id.until"; timed; [ ! -e "state/$id.until" ] || fail "keeps trying a model that is gone"
       fake sleep 'exit 0'
@@ -414,11 +417,14 @@ else
       fake gate 'exit 0'; nctl $n after-train; grep -q '^start --no-block docker-ikllama$' calls || fail "nardol's model does not come back"
       # Its models are switched by its own command; `free` is seatctl's.
       fake nardol-model 'case "$1" in current) echo muse ;; *) echo "nardol-model $*" >> '"$t"'/calls ;; esac'
+      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1" in show) cat '"$t"'/unit ;; start | restart) echo active > '"$t"'/unit ;; stop) echo inactive > '"$t"'/unit ;; esac'
       rm -rf state/*; echo active > unit; : > calls
       nctl $n free && grep -qx 'stop docker-ikllama' calls || fail "could not free nardol's card"
       ! nctl $n may-load && [ "$(nctl $n choice; cat out)" = free ] || fail "nardol's model would load on a card set to free"
       [ "$(cat state/$n.before)" = muse ] && nctl $n keep 2h && grep -q ' muse$' "state/$n.until" || fail "nardol does not go back to its model"
       echo inactive > unit; : > calls; nctl $n end-timed muse && grep -qx 'nardol-model switch muse' calls || fail "nardol's own command does not bring its model back"
+      grep -qx 'start docker-ikllama' calls || fail "serve must start a stopped server"
+      fake gate 'exit 1'; echo inactive > unit; : > calls; nctl $n end-timed muse; ! grep -qE '^(re)?start' calls || fail "a timer loaded a model during a game"; fake gate 'exit 0'
       nctl $n chose muse && nctl $n may-load && [ ! -e "state/$n.until" ] || fail "a model chosen on nardol must end free"
       ! nctl $n serve 'x; y' || fail "accepted a bad name for nardol"
       fake gate 'exit 1'; echo "$(sed -n "s|^ *uuid=||p" nardolctl | head -1), 1, 9000" > apps

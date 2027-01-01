@@ -350,7 +350,7 @@ let
       pref() { [ -f "$CFG" ] && sed -n "s/^$1=//p" "$CFG" | head -1 || true; }
       HOST=''${NARDOL:-$(pref host)}; HOST=''${HOST:-${nardolIp}}
       # The card OpenCode uses ("OpenCode" in the menu), and its address.
-      CARD=$(pref opencode_card); CARD=''${CARD:-nardol-4090}
+      CARD=''${OPENCODE_CARD:-$(pref opencode_card)}; CARD=''${CARD:-nardol-4090}
       case "$CARD" in
       ${lib.concatMapStringsSep "\n" (
         s:
@@ -387,13 +387,14 @@ let
       # The other cards' settings must not reach a config that still asks nardol.
       if ! grep -q "$URL_MARK" "$OC"; then
         if [ "$CARD" != nardol-4090 ]; then
-          echo "amon-din-opencode-sync: mark OpenCode's baseURL line with $URL_MARK to use another card" >&2
+          echo "OpenCode stays on nardol: its config has no $URL_MARK beside nardol's baseURL." >&2
           exit 1
         fi
       elif grep "$URL_MARK" "$OC" | grep -Ev '"baseURL":[[:space:]]*"[^"]*"' >/dev/null; then
         echo "amon-din-opencode-sync: place the url marker beside its baseURL" >&2
         exit 1
       fi
+      [ "$profile" != --check ] || exit 0
       models=$(curl -fs --max-time 5 "$ask/v1/models" 2>/dev/null || true)
       printf '%s' "$models" | jq -e '.data[0] | type == "object"' >/dev/null || exit 1
       # A misplaced marker must not advance the stamp after a no-op edit.

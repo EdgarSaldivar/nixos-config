@@ -98,6 +98,7 @@ pkgs.runCommand "nardol-model-switch"
     #!${pkgs.runtimeShell}
     case "\$2" in
       who-trains) [ -z "\''${TRAINS:-}" ] || echo "\$TRAINS" ;;
+      who-else) [ -z "\''${ELSE:-}" ] || echo "\$ELSE" ;;
       choice) echo "\''${CHOICE:-model}" ;;
       *) echo "\''${*:2}" >> "$tmp/seat-calls" ;;
     esac
@@ -153,6 +154,21 @@ pkgs.runCommand "nardol-model-switch"
     ! grep -q '^restart ' "$tmp/calls" || fail "a free card in training: restarted"
     setup "$want"; CHOICE=free UNIT_ACTIVE=0 GAMING=1 switch "$want"
     ! grep -q '^restart ' "$tmp/calls" || fail "a free card in a game: restarted"
+
+    # A job may have a card that is free, and keeps it.
+    setup "$fallbackProfile"; CHOICE=free UNIT_ACTIVE=0 ELSE="a job holds gpu.lock" switch "$want"
+    ! grep -q '^restart ' "$tmp/calls" && [ ! -s "$tmp/seat-calls" ] && [ "$(cat "$tmp/state/profile")" = "$fallbackProfile" ] || fail "loaded a model over a job"
+    grep -q 'busy: a job holds gpu.lock' "$tmp/out" || fail "did not say who has the card: $(cat "$tmp/out")"
+    setup "$want"; ! CHOICE=free UNIT_ACTIVE=0 ELSE="a job" bash "$tmp/nardol-model" serve > "$tmp/out" 2>&1 || fail "served over a job"
+    ! grep -qE '^(re)?start ' "$tmp/calls" || fail "serve started over a job"
+    # Serving the same model again is no new choice: it must not cancel its end time.
+    setup "$want"; serving "$want" "$wantEngine" "$now" 0; bash "$tmp/nardol-model" serve > "$tmp/out" 2>&1 || fail "serve"
+    told "noted serve $want ok" "serve with the same model"
+    # Forgetting a tried model does not fill a card that is free.
+    setup gone-soon; echo '{}' > "$tmp/state/profiles.d/gone-soon.json"
+    sed 's|^\( *\)rm -rf "/[^"]*"|\1:|' "$tmp/nardol-model" > "$tmp/nardol-model-forget"
+    CHOICE=free UNIT_ACTIVE=0 bash "$tmp/nardol-model-forget" forget gone-soon > "$tmp/out" 2>&1 || fail "forget: $(cat "$tmp/out")"
+    ! grep -qE '^(re)?start ' "$tmp/calls" && [ "$(cat "$tmp/state/profile")" = "$fallbackProfile" ] || fail "forget loaded a model on a free card"
 
     # Five failed starts: nothing serves, and the switch must lift systemd's limit and start.
     setup "$want"; UNIT_ACTIVE=0 FAILED=1 switch "$want"

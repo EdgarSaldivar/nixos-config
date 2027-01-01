@@ -33,23 +33,29 @@ let
       ($cards.seats[$id]) as $r | ($r.mode) as $mode
       | {id: $id, want: $want, name: card($id)}
         + if $want != "free" and $want != "play" and ($d.models[$id] // [] | index($want) | not) then {skip: "no longer has \($want)"}
-          elif $r == null and ($id | startswith("nardol")) then (if $want == "free" then {same: true} else {change: true, wake: true} end)
+          # No answer can also mean awake with Tailscale off here, so nothing is
+          # taken for granted about it: Play then asks about training itself.
+          elif $r == null and ($id | startswith("nardol")) and $want != "free" then {change: true, wake: true}
           elif $r == null then {skip: "does not answer"}
+          elif $mode == "unknown" then {skip: "cannot say what it is doing"}
           elif $mode == "trying" then {skip: "is trying \($r.name // "a model")"}
           elif $mode == "job" or $mode == "other" then {skip: "is busy with \($r.name // "another program")"}
           elif $want == "play" then
             if $mode == "gaming" then {same: true}
-            elif $mode == "training" and $r.managed then {change: true, stops: "\($r.name) training on \(card($id)), which saves first and carries on after the game"}
+            elif $mode == "training" and $r.managed then {change: true, pauses: true, stops: "\($r.name) training on \(card($id)), which saves first and carries on after the game"}
             elif $mode == "training" then {skip: "is training \($r.name // "")"}
             elif $mode == "serving" or $mode == "loading" then {change: true, stops: "\($r.profile | titled) on \(card($id))"}
             else {change: true} end
           elif $mode == "training" then {skip: "is training \($r.name // "")"}
-          elif $mode == "gaming" then (if $want == "free" then {skip: "has a game on"} else {change: true, game: true, stops: "the game on \(card($id))"} end)
+          elif $mode == "gaming" then (if $want == "free" then {skip: "has a game on"}
+            elif ($r.waiting // 0) > 0 then {skip: "has a game on, and a training run waiting behind it"} else {change: true, game: true, stops: "the game on \(card($id))"} end)
           elif $want == "free" then (if $mode == "free" then {same: true} else {change: true, stops: "\($r.profile | titled) on \(card($id))"} end)
           elif ($mode == "serving" or $mode == "loading") and $r.profile == $want then {same: true}
           elif $mode == "serving" or $mode == "loading" then {change: true, stops: "\($r.profile | titled) on \(card($id))"}
           elif $mode == "free" or $mode == "failed" then {change: true}
-          else {skip: "cannot say what it is doing"} end;
+          else {skip: "cannot say what it is doing"} end
+      # Already so, but about to end: nothing restarts, only its end time moves.
+      | if .same and $r.until then del(.same) + {change: true, extend: true} else . end;
     def clock: split(":") | (.[0] | tonumber) as $h | "\(if $h % 12 == 0 then 12 else $h % 12 end)\(if .[1] == "00" then "" else ":" + .[1] end) \(if $h < 12 then "AM" else "PM" end)";
     ($d.scenes + $saved)[$scene] as $s
     | if $s == null then error("no such scene") else . end
@@ -57,8 +63,9 @@ let
     | {name: $s.name, until: $s.until, opencode: $s.opencode, steps: $steps, changes: [$steps[] | select(.change)]}
     | .text = ([
         (if .changes == [] then "Nothing to change: the cards are already like this."
-         else (.changes[] | "\(.name): \(if .want == "play" then "play" elif .want == "free" then "free" else (.want | titled) end)\(if .wake then " (wakes it)" else "" end)") end),
-        (if .until and .changes != [] then "Each goes back to what it does now at \(.until | clock)." else empty end),
+         else (.changes[] | "\(.name): \(if .want == "play" then "play" elif .want == "free" then "free" else (.want | titled) end)\(if .wake then " (wakes it if it sleeps)" elif .extend then ", as it is now" else "" end)") end),
+        (if .until and .changes != [] then "Each goes back to what it did before at \(.until | clock)."
+         elif any(.changes[]; .extend) then "Nothing changes back by itself any more." else empty end),
         (if .opencode and .opencode != $using then "OpenCode moves to \(card(.opencode))." else empty end),
         ([.changes[] | .stops // empty] | if . == [] then empty else "\nThis stops \(joined)." end),
         ([$steps[] | select(.skip) | "\(.name) \(.skip)"] | if . == [] then empty else "\nLeft alone: \(joined)." end)
@@ -93,23 +100,28 @@ pkgs.writeShellApplication {
       jq -n --slurpfile data ${dataFile} --argjson cards "$1" --argjson saved "$(saved)" --arg scene "$2" --arg using "$(using)" \
         '$data[0] as $d | '"$(cat ${plan})"
     }
+    # 2 means it cannot move there; 1 means it will, once that card serves.
     use_for_opencode() {
-      jq -ne --arg c "$1" --slurpfile d ${dataFile} '$d[0].opencode | index($c)' >/dev/null || { echo "OpenCode cannot use $1" >&2; return 2; }
+      jq -ne --arg c "$1" --slurpfile d ${dataFile} '$d[0].opencode | index($c)' >/dev/null || { echo "OpenCode cannot use $1."; return 2; }
+      OPENCODE_CARD=$1 ${sync}/bin/amon-din-opencode-sync --check 2>&1 || return 2
       if grep -qs '^opencode_card=' "$CFG"; then sed -i "s/^opencode_card=.*/opencode_card=$1/" "$CFG"; else printf 'opencode_card=%s\n' "$1" >> "$CFG"; fi
       # Without an argument it asks the card what it serves, now.
-      ${sync}/bin/amon-din-opencode-sync
+      ${sync}/bin/amon-din-opencode-sync >/dev/null 2>&1 || { echo "OpenCode moves to $1 once it serves a model."; return 1; }
     }
 
     apply() {
-      local p=$1 tmp failed="" n id want game
+      local p=$1 tmp failed="" n id want game pauses extend why
       tmp=$(mktemp -d)
       n=$(jq '.changes | length' <<<"$p")
       for i in $(seq 0 $((n - 1))); do
         id=$(jq -r ".changes[$i].id" <<<"$p"); want=$(jq -r ".changes[$i].want" <<<"$p"); game=$(jq -r ".changes[$i].game // false" <<<"$p")
+        pauses=$(jq -r ".changes[$i].pauses // false" <<<"$p"); extend=$(jq -r ".changes[$i].extend // false" <<<"$p")
         (
           export QUIET=1
+          if [ "$extend" = true ]; then ${seat}/bin/amon-din-seat "$id" keep "''${until:-always}"; exit; fi
           case "$want" in
-            play) YES=1 ${play}/bin/amon-din ;;
+            # Yes to its own question only when this scene's question had it.
+            play) if [ "$pauses" = true ]; then export YES=1; fi; ${play}/bin/amon-din ;;
             free) ${seat}/bin/amon-din-seat "$id" free ;;
             *) ${seat}/bin/amon-din-seat "$id" serve "$want" && { [ "$game" = false ] || ${serve}/bin/amon-din-serve; } ;;
           esac && { [ "$want" = play ] || [ -z "$until" ] || ${seat}/bin/amon-din-seat "$id" keep "$until"; }
@@ -127,7 +139,7 @@ pkgs.writeShellApplication {
         if [ -e "$tmp/$oc.failed" ] || jq -e --arg c "$oc" 'any(.steps[]; .id == $c and .skip)' <<<"$p" >/dev/null; then
           failed="''${failed}OpenCode stays where it was."
         else
-          use_for_opencode "$oc" || failed="''${failed}OpenCode did not move yet; it follows once $oc serves a model."
+          why=$(use_for_opencode "$oc") || failed="$failed$why"
         fi
       fi
       rm -rf "$tmp"
@@ -151,11 +163,10 @@ pkgs.writeShellApplication {
           confirm "$name" "$text" "Apply" || exit 0
           # The dialog can sit there for hours. Ask the cards again, and if the
           # answer changed, show the new one rather than do something unseen.
-          now=$(make_plan "$(status)" "$scene") || exit 1
-          if [ "$(jq -r .text <<<"$now")" != "$text" ]; then
-            confirm "$name" "The cards changed meanwhile. Now:"$'\n\n'"$(jq -r .text <<<"$now")" "Apply" || exit 0
-          fi
-          p=$now
+          while p=$(make_plan "$(status)" "$scene") || exit 1; [ "$(jq -r .text <<<"$p")" != "$text" ]; do
+            text=$(jq -r .text <<<"$p")
+            confirm "$name" "The cards changed meanwhile. Now:"$'\n\n'"$text" "Apply" || exit 0
+          done
           notify "Starting $name..."
         fi
         apply "$p" ;;
@@ -171,7 +182,7 @@ pkgs.writeShellApplication {
         write_saved --arg id "$id" --argjson made "$made" '.[$id] = $made' && notify "Saved $name." ;;
       forget) write_saved --arg id "$scene" 'del(.[$id])' ;;
       opencode)
-        if use_for_opencode "$scene"; then notify "OpenCode now uses $scene."; else notify "OpenCode will use $scene once it serves a model."; fi ;;
+        if why=$(use_for_opencode "$scene"); then notify "OpenCode now uses $scene."; else printf '%s\n' "$why" >&2; notify "$why"; fi ;;
       list) jq -n --slurpfile d ${dataFile} --argjson saved "$(saved)" '($d[0].scenes | map_values(. + {saved: false})) + ($saved | map_values(. + {saved: true}))' ;;
       *) echo "usage: amon-din-scene ask | preview | apply | forget <scene>, save, list, opencode <card>" >&2; exit 2 ;;
     esac

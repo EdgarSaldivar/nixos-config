@@ -74,7 +74,10 @@ let
       [ ! -e "$T/meanwhile" ] || mv "$T/meanwhile" "$T/cards"
       [ -n "''${YES:-}" ]
     ''}/bin/osascript";
-    sync = fake "amon-din-opencode-sync" ''echo "sync $*" >> "$T/calls"'';
+    sync = fake "amon-din-opencode-sync" ''
+      if [ "$1" = --check ]; then [ -z "''${NOMARK:-}" ] || { echo "no marker for $OPENCODE_CARD"; exit 1; }; exit 0; fi
+      echo "sync $*" >> "$T/calls"
+    '';
   };
 in
 if badCards != [ ] then
@@ -111,12 +114,12 @@ else
       YES=1 run ask train-overnight && grep -q 'nardol-4090 free' calls || fail "a yes did nothing"
       # Something started training while the question was open: ask again.
       begin serving:$muse free free; cards training::recaps free free; mv cards meanwhile; cards serving:$muse free free; : > asked
-      YES=1 run ask train-overnight; [ ! -s calls ] && [ "$(grep -c 'The cards changed meanwhile' asked)" = 1 ] || fail "acted on an old answer"
+      YES=1 run ask train-overnight || true; [ ! -s calls ] && [ "$(grep -c 'The cards changed meanwhile' asked)" = 1 ] || fail "acted on an old answer"
       begin serving:$muse serving:$video free
       ! run preview nope && ! run apply nope && [ ! -s calls ] || fail "accepted an unknown scene"
 
       run apply game-night || fail "could not apply"
-      did "play yes=1" "seat erelas-3090 serve $muse quiet=1" "sync "
+      did "play yes=" "seat erelas-3090 serve $muse quiet=1" "sync "
       grep -qx opencode_card=erelas-3090 $CFG || fail "OpenCode did not move"
       # Already so: nothing is restarted.
       begin gaming serving:$muse free; echo opencode_card=erelas-3090 >> $CFG; run apply game-night || fail "again"; [ ! -s calls ] || fail "changed cards that were already right"
@@ -137,20 +140,35 @@ else
       begin training::recaps free free; run preview game-night
       grep -q 'This stops recaps training on nardol 4090, which saves first' out || fail "does not warn about the training run"
 
+      : > calls; run apply game-night || true; grep -qx "play yes=1" calls || fail "asks twice about the training run"
+      # A config that cannot follow: say so, and do not claim it moved.
+      begin free serving:$muse free; ! NOMARK=1 run apply game-night || fail "OpenCode did not move, but that was a success"
+      grep -q 'no marker for erelas-3090' out && ! grep -q opencode_card $CFG || fail "does not say why OpenCode stays"
+
       # A game ends only when a scene puts a model there, and it is named.
-      begin gaming serving:$video serving:$fast; run preview everything-serving; grep -q 'This stops the game on nardol 4090\.' out || fail "does not say the game ends"
+      begin gaming serving:$video serving:$fast; run preview everything-serving || true; grep -q 'This stops the game on nardol 4090\.' out || fail "does not say the game ends"
       run apply everything-serving || fail "ending a game"; did "seat nardol-4090 serve $muse quiet=1" "end the game"
-      begin gaming free free; run apply train-overnight; [ ! -s calls ] || fail "emptying the cards touched a game"
+      begin gaming free free; run apply train-overnight || true; [ ! -s calls ] || fail "emptying the cards touched a game"
 
       # Timed: only the cards it changed get an end, and only once they changed.
       begin serving:$muse serving:$video free; run apply train-overnight || fail "timed"
       did "seat nardol-4090 free quiet=1" "seat nardol-4090 keep 07:00 quiet=1" "seat erelas-3090 free quiet=1" "seat erelas-3090 keep 07:00 quiet=1"
-      grep -q 'goes back to what it does now at 7 AM' out || fail "does not say when it ends"
-      : > calls; ! FAIL=erelas-3090 run apply train-overnight; ! grep -q 'erelas-3090 keep' calls || fail "timed a change that did not happen"
+      grep -q 'goes back to what it did before at 7 AM' out || fail "does not say when it ends"
+      : > calls; ! FAIL=erelas-3090 run apply train-overnight || true; ! grep -q 'erelas-3090 keep' calls || fail "timed a change that did not happen"
 
       # Hosts that are off: nardol is woken for a model, the others are left.
-      begin "" "" serving:$fast; run preview everything-serving; grep -q 'nardol 4090: Coding + video: Muse 30B (wakes it)' out && grep -q 'erelas 3090 does not answer' out || fail "hosts that are off"
-      run apply train-overnight; did "seat edoras-3090 free quiet=1" "seat edoras-3090 keep 07:00 quiet=1"
+      begin "" "" serving:$fast; run preview game-night || true; run apply game-night || true; grep -qx "play yes=" calls || fail "answered for a training run nobody was told of"
+      begin "" "" serving:$fast; run preview everything-serving || true; grep -q 'nardol 4090: Coding + video: Muse 30B (wakes it if it sleeps)' out && grep -q 'erelas 3090 does not answer' out || fail "hosts that are off"
+      run apply train-overnight || true; did "seat edoras-3090 free quiet=1" "seat edoras-3090 keep 07:00 quiet=1"
+
+      grep -q 'nardol 4090 does not answer' out || fail "called an unreachable card free"
+      # Already free, but not until 7: only the end time moves.
+      begin free unknown serving:$fast; jq '.seats."nardol-4090".until = 99' cards > c2; mv c2 cards; run apply train-overnight
+      did "seat nardol-4090 keep 07:00 quiet=1" "seat edoras-3090 free quiet=1" "seat edoras-3090 keep 07:00 quiet=1"
+      begin serving:$muse serving:$video serving:$fast; jq '.seats."nardol-4090".until = 99' cards > c2; mv c2 cards; run apply everything-serving
+      did "seat nardol-4090 keep always quiet=1"
+      # A training run waiting behind a game would get the card, not the model.
+      begin gaming serving:$video serving:$fast; jq '.seats."nardol-4090".waiting = 1' cards > c2; mv c2 cards; run apply everything-serving || true; [ ! -s calls ] || fail "ended a game for a model that would not load"
 
       # Save the cards as they are, use it, and forget it.
       begin serving:$fast training::recaps free; run save 'Mine | bash=x' || fail "could not save"
@@ -158,7 +176,7 @@ else
       jq -e --arg m $fast '.[].cards == {"nardol-4090": $m, "edoras-3090": "free", "edoras-a4000": "qwen3.5-9b-fp8-batch"}' .config/amon-din/scenes.json > /dev/null || fail "saved the wrong cards"
       cards serving:$muse free free; run apply "$id" || fail "could not use a saved scene"; did "seat nardol-4090 serve $fast quiet=1"
       # A model that has since left the menu is not asked for.
-      sed -i "s/$fast/gone/" .config/amon-din/scenes.json; : > calls; run apply "$id"; [ ! -s calls ] && grep -q 'nardol 4090 no longer has gone' out || fail "asked for a model that is gone"
+      sed -i "s/$fast/gone/" .config/amon-din/scenes.json; : > calls; run apply "$id" || true; [ ! -s calls ] && grep -q 'nardol 4090 no longer has gone' out || fail "asked for a model that is gone"
       run forget "$id" && [ "$(jq length .config/amon-din/scenes.json)" = 0 ] || fail "could not forget"
       echo broken > .config/amon-din/scenes.json; run list || fail "a broken file hides the scenes"
       ! run opencode edoras-a4000 || true; ! grep -q opencode_card $CFG || fail "OpenCode moved to a card it cannot use"

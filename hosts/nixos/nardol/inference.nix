@@ -419,10 +419,17 @@ let
       # A new choice, for the card's history and its timed changes. It also ends
       # "free", which seatctl keeps: until then no model loads.
       acted=
-      choose() {
-        seat chose "$1"
+      choose() { seat chose "$1"; noting "$1"; }
+      noting() {
         acted=$1
         trap 'rc=$?; [ -z "$acted" ] || seat noted serve "$acted" "$([ "$rc" = 0 ] && echo ok || echo failed)"' EXIT
+      }
+      # While the card is empty a job may have it, and that one goes first.
+      not_taken() {
+        local who
+        systemctl is-active --quiet docker-ikllama && return 0
+        who=$(seat who-else)
+        [ -z "$who" ] || { echo "nardol's card is busy: $who. Nothing was changed." >&2; exit 1; }
       }
       current() { [ -r "$STATE" ] && cat "$STATE" || echo "$DEFAULT"; }
       USERDIR=${userDir}
@@ -507,7 +514,11 @@ let
             echo "$trains has the card for training; pause it to serve a model" >&2
             exit 1
           fi
-          choose "$(current)"
+          free=0
+          [ "$(seat choice)" != free ] || free=1
+          if ! systemctl is-active --quiet nardol-gaming.target; then not_taken; fi
+          # The same model as before is no new choice, and leaves its end time be.
+          if [ "$free" = 1 ]; then choose "$(current)"; else noting "$(current)"; fi
           # This command is the deliberate operator override: serving wins even
           # over a live Moonlight session. Stopping the target performs the
           # ordered GPU handoff and intentionally disconnects any current game.
@@ -541,6 +552,7 @@ let
           # Set to free, it starts below; otherwise a stopped server stays stopped.
           free=0
           [ "$(seat choice)" != free ] || free=1
+          if [ "$free" = 1 ] && ! systemctl is-active --quiet nardol-gaming.target; then not_taken; fi
           choose "$want"
           # A tried profile tweaked since it started is not "already serving":
           # its settings changed, so restart it.
@@ -763,7 +775,10 @@ let
           name="''${2:-}"
           is_tried "$name" || { echo "no tried profile '$name'" >&2; exit 1; }
           f="$USERDIR/$name.json"
-          if [ "$(current)" = "$name" ]; then "$0" switch "$DEFAULT" || true; fi
+          if [ "$(current)" = "$name" ]; then
+            # A card that is free stays free.
+            if [ "$(seat choice)" = free ]; then echo "$DEFAULT" > "$STATE"; else "$0" switch "$DEFAULT" || true; fi
+          fi
           rm -rf "${ggufRoot}/user/$name"
           model=$(jq -r '.model // empty' "$f")
           shared=0
