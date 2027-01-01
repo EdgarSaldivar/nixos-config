@@ -272,9 +272,11 @@ let
       other_user() {
         local l
         for l in "''${locks[@]}"; do
-          # Shared and instant: it fails only while a job holds the lock. Never
-          # on a missing file, which flock would create as root's.
-          if [ -e "$l" ] && ! flock -n -s "$l" true; then
+          # Shared and instant: it fails only while a job holds the lock. Opened
+          # here, for reading: flock itself opens with O_CREAT, which the kernel
+          # refuses even to root for another user's file in /tmp
+          # (fs.protected_regular), and that looked like a held lock.
+          if [ -e "$l" ] && ! flock -n -s 8 8< "$l"; then
             echo "a job holds $(basename "$(dirname "$l")")/$(basename "$l")"
             return
           fi

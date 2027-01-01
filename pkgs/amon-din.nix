@@ -670,8 +670,14 @@ let
       fi
       say "claiming the GPU for gaming..."
       if ! ssh_n 'sudo systemctl start nardol-gaming.target' 2>/dev/null; then
-        say "could not claim the GPU — inference may still hold it."
         ssh_n 'systemctl status nardol-gpu-handover --no-pager -n 15' 2>/dev/null || true
+        # The handover already stopped the model. Only when it is known to have
+        # failed: a dropped connection is not a failed start.
+        if ssh_n 'systemctl is-failed --quiet nardol-gpu-handover && sudo nardol-model serve' >/dev/null 2>&1; then
+          say "could not start gaming mode: something still holds the GPU. The model is back."
+        else
+          say "could not start gaming mode: something still holds the GPU."
+        fi
         exit 1
       fi
 

@@ -435,8 +435,29 @@ else
   pkgs.runCommand "nardol-gaming-contract-ok"
     {
       GATE_SCRIPT = ../hosts/nixos/nardol/inference-gaming-gate.sh;
+      handover = builtins.unsafeDiscardStringContext handover.script;
+      passAsFile = [ "handover" ];
+      nativeBuildInputs = [ pkgs.gawk ];
     }
     ''
       bash ${./nardol-gaming-gate-test.sh}
+
+      # The handover against a fake driver. Wolf keeps a CUDA context after its
+      # first stream; anything else on the card must still refuse the game.
+      mkdir bin
+      printf '#!%s\ncase "$1" in *compute-apps*) cat apps ;; *) cat used ;; esac\n' "$BASH" > bin/smi
+      printf '#!%s\n[ "$1" != show ] || echo inactive\n' "$BASH" > bin/systemctl
+      chmod +x bin/*
+      sed -E -e "s|/nix/store/[^ ]*/nvidia-smi|$PWD/bin/smi|" -e "s|/nix/store/[^ ]*/systemctl|$PWD/bin/systemctl|g" \
+        -e 's|/nix/store/[^ ]*/awk|awk|' -e 's|^( *)[^ ]*seatctl |\1true |' "$handoverPath" > handover
+      ! grep -q /nix/store/ handover || { grep /nix/store/ handover; exit 1; }
+      sleep() { :; }; export -f sleep
+      hand() { printf '%b' "$1" > apps; echo "$2" > used; bash -e handover > out 2>&1; }
+      bad() { echo "handover: $1"; cat out; exit 1; }
+      hand "" 1 || bad "refused an empty card"
+      hand '/wolf/wolf, 412\n' 777 || bad "Wolf's own context refuses the game"
+      ! hand '/wolf/wolf, 412\npython3, 300\n' 1000 || bad "started over another program"
+      ! hand 'python3, 300\n' 400 || bad "started over a small program"
+      ! hand '/wolf/wolf, 412\n' 9000 || bad "started before the memory was back"
       touch $out
     ''
