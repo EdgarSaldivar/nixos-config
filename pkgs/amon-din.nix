@@ -69,6 +69,32 @@ let
     s.host == "nardol"
     || lib.any (m: m.maxModelLen or 0 >= 65536) (lib.attrValues (seatModels.${s.id}.models or { }))
   ) gpuSeats.seats;
+  # Everything that does not change while the cards work, for the Mac app.
+  catalog = pkgs.writeText "amon-din-catalog.json" (
+    builtins.toJSON {
+      inherit labels;
+      opencode = map (s: s.id) forOpencode;
+      cards = map (
+        s:
+        let
+          nardol = s.host == "nardol";
+          default = if nardol then profiles.default else seatModels.${s.id}.default or null;
+          models = if nardol then profiles.profiles else seatModels.${s.id}.models or { };
+        in
+        {
+          inherit (s) id host card;
+          games = nardol;
+          note = seatModels.${s.id}.note or null;
+          fallback = default;
+          models = map (name: {
+            inherit name;
+            inherit (models.${name}) label summary;
+            engine = engineOf models.${name};
+          }) (lib.sort (a: _: a == default) (lib.attrNames models));
+        }
+      ) gpuSeats.seats;
+    }
+  );
   cardUrl = s: "http://${s.host}:${toString (seatModels.${s.id}.port or 8000)}";
 
   scene = import ./amon-din-scene.nix {
@@ -165,6 +191,7 @@ let
     ];
     text = ''
       set -uo pipefail
+      if [ "''${1:-}" = --catalog ]; then cat ${catalog}; exit 0; fi
       # --json prints the reading itself; --from draws the menu from one taken before.
       tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
       if [ "''${1:-}" = --from ]; then
@@ -982,6 +1009,11 @@ let
       else
         echo "Sleep | bash=${sleepNow}/bin/amon-din-sleep terminal=false refresh=true"
       fi
+      # The window (apps/amon-din), when it is installed. The earlier app of this
+      # name only started a game, so look for the new one's program.
+      if [ -x "/Applications/Amon Dîn.app/Contents/MacOS/AmonDin" ]; then
+        echo "Open Amon Dîn… | bash=/usr/bin/open param1=-b param2=io.saldivar.amon-din terminal=false sfimage=macwindow"
+      fi
       echo "Settings"
       echo "--Launch Moonlight after Play $([ "$(get launch_moonlight)" = 1 ] && echo '✓') | bash=$SELF param1=toggle param2=launch_moonlight terminal=false refresh=true"
       echo "--Show notifications $([ "$(get notify)" = 1 ] && echo '✓') | bash=$SELF param1=toggle param2=notify terminal=false refresh=true"
@@ -1086,57 +1118,10 @@ let
         'sudo systemctl suspend' 2>/dev/null || true
     '';
   };
-
-  # Amon Dîn — the beacon that signals TO Nardol. Lighting it is what summons the
-  # machine, which is as close to a literal description of this program as a name
-  # is likely to get.
-  #
-  # A double-clickable app, because "run a terminal command" is not a way to
-  # start a game. nix-darwin links anything under $out/Applications into
-  # /Applications/Nix Apps, so this shows up in Finder, Spotlight and the Dock
-  # like any other app and can be pinned there.
-  #
-  # It reports progress through notifications rather than a terminal window: the
-  # wake takes ~7s from S3 and ~58s from a cold boot, which is long enough that
-  # silence reads as failure.
-  nardolPlayApp = pkgs.runCommand "amon-din-app" { } ''
-    app="$out/Applications/Amon Dîn.app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-
-    cat > "$app/Contents/Info.plist" <<'PLIST'
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-      <key>CFBundleName</key><string>Amon Dîn</string>
-      <key>CFBundleDisplayName</key><string>Amon Dîn</string>
-      <key>CFBundleIdentifier</key><string>io.saldivar.amon-din</string>
-      <key>CFBundleVersion</key><string>1.0</string>
-      <key>CFBundlePackageType</key><string>APPL</string>
-      <key>CFBundleExecutable</key><string>amon-din-app</string>
-      <key>LSUIElement</key><true/>
-    </dict>
-    </plist>
-    PLIST
-
-    cat > "$app/Contents/MacOS/amon-din-app" <<'SH'
-    #!/bin/sh
-    notify() { /usr/bin/osascript -e "display notification \"$1\" with title \"Amon Dîn\"" >/dev/null 2>&1; }
-    notify "Waking nardol..."
-    if out=$(${nardolPlay}/bin/amon-din 2>&1); then
-      notify "Ready. Launching Moonlight."
-    else
-      /usr/bin/osascript -e "display alert \"nardol is not ready\" message \"$out\"" >/dev/null 2>&1
-      exit 1
-    fi
-    SH
-    chmod +x "$app/Contents/MacOS/amon-din-app"
-  '';
 in
 {
   # kebab-case so `nix run .#amon-din` reads naturally.
   amon-din = nardolPlay;
-  amon-din-app = nardolPlayApp;
   amon-din-status = amonDinStatus;
   amon-din-menubar = amonDinPlugin;
   amon-din-sleep = sleepNow;
