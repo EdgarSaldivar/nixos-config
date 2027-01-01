@@ -163,8 +163,9 @@ come from `amon-din-seats --catalog`. It is Swift, needs Xcode, and is built out
 apps/amon-din/build.sh --install    # test, build, and put it in /Applications
 ```
 
-Update Amon Dîn's packages first: the app uses the commands in `~/.nix-profile/bin`. Once it is
-installed, the menu has **Open Amon Dîn…**.
+Update Amon Dîn's packages first: the app uses the commands in `~/.nix-profile/bin`. A profile that
+still has the earlier `amon-din-app` package needs `nix profile remove amon-din-app` before that
+update. Once the app is installed, the menu has **Open Amon Dîn…**.
 
 ## Add a card
 

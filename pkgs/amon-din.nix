@@ -333,14 +333,9 @@ let
       # It goes into a command line on the host.
       [[ "$what" =~ ^([A-Za-z0-9][A-Za-z0-9.:_-]{0,47})?$ ]] || { echo "bad name" >&2; exit 2; }
       ${wakeLib}
-      # A scene says how it went for all its cards at once.
-      if [ -n "''${QUIET:-}" ]; then
-        notify() { echo "$1"; }
-        alert() { echo "$2" >&2; }
-      fi
       [ "$host" != nardol ] || wake_nardol
       notify "$seat: $verb $what..."
-      if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $what" 2>&1); then
+      if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $what" 2>&1); then
         notify "$out"
       else
         alert "Could not change $seat" "''${out//\"/}"; exit 1
@@ -556,13 +551,18 @@ let
     say() { printf '%s\n' "$*" >&2; }
     notify() { /usr/bin/osascript -e "display notification \"$1\" with title \"Amon Dîn\"" >/dev/null 2>&1 || true; }
     alert() { /usr/bin/osascript -e "display alert \"$1\" message \"$2\"" >/dev/null 2>&1 || true; }
-    ssh_n() { ssh -o ConnectTimeout=4 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$NARDOL" "$@"; }
+    # A scene and the Mac app say how it went themselves.
+    if [ -n "''${QUIET:-}" ]; then
+      notify() { echo "$1"; }
+      alert() { echo "$1: $2" >&2; }
+    fi
+    ssh_n() { ssh -o ConnectTimeout=4 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$NARDOL" "$@"; }
     wake_nardol() {
       ssh_n true 2>/dev/null && return 0
       say "waking nardol..."; notify "Waking nardol..."
       wakeonlan "$MAC" >/dev/null 2>&1 || true
       wakeonlan -i 10.0.0.255 "$MAC" >/dev/null 2>&1 || true
-      ( ssh -o ConnectTimeout=6 -o BatchMode=yes "$RELAY" \
+      ( ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$RELAY" \
           "wakeonlan $MAC >/dev/null 2>&1 || nix run --quiet nixpkgs#wakeonlan -- $MAC >/dev/null 2>&1" \
           >/dev/null 2>&1 || true ) &
       start=$(date +%s)
@@ -633,7 +633,7 @@ let
       [ "''${1:-}" = "--no-launch" ] && LAUNCH=0
 
       say() { printf '%s\n' "$*" >&2; }
-      ssh_n() { ssh -o ConnectTimeout=4 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$NARDOL" "$@"; }
+      ssh_n() { ssh -o ConnectTimeout=4 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$NARDOL" "$@"; }
 
       if ssh_n true 2>/dev/null; then
         say "nardol is already up."
@@ -648,7 +648,7 @@ let
         # thing it is backing up — the direct send above has already gone out,
         # and the poll below is what actually decides success.
         (
-          ssh -o ConnectTimeout=6 -o BatchMode=yes "$RELAY" \
+          ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$RELAY" \
             "wakeonlan $MAC >/dev/null 2>&1 || nix run --quiet nixpkgs#wakeonlan -- $MAC >/dev/null 2>&1" \
             >/dev/null 2>&1 || true
         ) &
@@ -1139,7 +1139,7 @@ let
     runtimeInputs = with pkgs; [ openssh ];
     text = ''
       set -euo pipefail
-      ssh -o ConnectTimeout=6 -o BatchMode=yes "${sshUser}@${nardolIp}" \
+      ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "${sshUser}@${nardolIp}" \
         'sudo systemctl suspend' 2>/dev/null || true
     '';
   };

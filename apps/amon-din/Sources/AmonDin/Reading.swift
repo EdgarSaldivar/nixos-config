@@ -4,6 +4,19 @@ import Foundation
 struct Reading: Decodable, Equatable {
     var seats: [String: Seat] = [:]
     var history: [Change] = []
+
+    init() {}
+    /// One card this version cannot read must not hide the others.
+    init(from decoder: Decoder) throws {
+        struct Maybe<T: Decodable>: Decodable {
+            var value: T?
+            init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+        }
+        let c = try decoder.container(keyedBy: Keys.self)
+        seats = try c.decode([String: Maybe<Seat>].self, forKey: .seats).compactMapValues(\.value)
+        history = (try c.decodeIfPresent([Maybe<Change>].self, forKey: .history) ?? []).compactMap(\.value)
+    }
+    private enum Keys: CodingKey { case seats, history }
 }
 
 struct Seat: Decodable, Equatable {
@@ -101,6 +114,13 @@ extension Catalog {
     func label(_ name: String?) -> String {
         guard let name, !name.isEmpty else { return "a model" }
         return labels[name] ?? name
+    }
+
+    /// What a command said, with the names people know instead of ids.
+    func readable(_ text: String) -> String {
+        let names = labels.merging(cards.map { ($0.id, $0.title) }) { a, _ in a }
+        // Longest first: one id can begin with another.
+        return names.sorted { $0.key.count > $1.key.count }.reduce(text) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
     }
 
     /// One line for a card, in the menu's words.
