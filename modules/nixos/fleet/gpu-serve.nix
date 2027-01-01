@@ -348,7 +348,7 @@ let
             echo "$seat: $(chosen) ($(systemctl show -P ActiveState "$unit"))"
             for m in $models; do echo "  $m"; done
           else
-            echo "$seat: training''${external:+; its models are switched with their own command}"
+            echo "$seat: $([ "$trains" = 1 ] && echo training || echo games)''${external:+; its models are switched with their own command}"
           fi
           show_queue
         done

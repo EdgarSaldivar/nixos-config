@@ -175,6 +175,7 @@ in
     (import ./wolf/readiness-assertions.nix {
       inherit config lib pkgs;
       inherit (cfg) name title renderNode;
+      inherit only;
       inherit (containerGpuRuntime)
         docker
         nvidiaAllocatorHostPath

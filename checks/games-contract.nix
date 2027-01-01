@@ -76,6 +76,8 @@ else if
   || !lib.hasInfix "test -c ${node}" ready
   || !lib.hasInfix "readlink -f ${node}" ready
   || lib.hasInfix "renderD128" ready
+  # Nor must a renumbered one pass for it.
+  || !lib.hasInfix "-i ${seat.uuid} --query-gpu=pci.bus_id" ready
   || !lib.hasInfix "default-kind = \"fleet.games/gpu\"" runtime
   ||
     lib.hasInfix "default-kind"

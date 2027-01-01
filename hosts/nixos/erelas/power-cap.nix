@@ -58,9 +58,10 @@
 # retries every 30 s rather than capping the wrong card. "NVIDIA GeForce RTX
 # 3060" does not match a 3060 Ti, whose name carries the suffix.
 #
-# THE 3060 IS OPTIONAL: it is not in the machine (2026-12-28), and may return.
-# Without it its service is skipped, not failed; before this it retried every
-# 30 s for good and made each switch exit 4. The entry stays because of the PSU
+# THE 3060 IS OPTIONAL HERE: it was out of the machine for a while. Without it
+# its service is skipped, not failed; before this it retried every 30 s for good
+# and made each switch exit 4. ⚠️ Games on it are not: before pulling the card,
+# drop its `games` in lib/gpu-seats.nix and ../../../modules/nixos/games here. The entry stays because of the PSU
 # budget above: a 3060 that is put back is capped from its first boot. The 3090
 # is not optional, so one that falls off the bus still shows as a failure.
 #
