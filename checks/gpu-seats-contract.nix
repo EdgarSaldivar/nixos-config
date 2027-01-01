@@ -123,6 +123,9 @@ else
       grep -q '^--Free this card | .*param1=edoras-a4000 param2=free ' rows || fail "no way to free the A4000"
       grep -q '^--Pin Collector reads sheets with this model | ' rows || fail "the A4000 does not say who needs it"
       grep -q '^--Many small jobs: Qwen3.5-9B · vLLM | .*param1=edoras-3090 param2=serve param3=qwen3.5-9b ' rows || fail "the 3090's model is not offered"
+      for m in muse-glimmer-1.5-30b-uncensored qwen4-35b-a3b-fast; do
+        grep -q "^--Coding.* · QEngine | .*param1=edoras-3090 param2=serve param3=$m " rows || fail "the 3090's $m is not offered"
+      done
       ! grep -q 'param1=edoras-3090 param2=free' rows || fail "offered to free an empty card"
       test -x "$seatd/bin/gpu-seatd"
       touch $out

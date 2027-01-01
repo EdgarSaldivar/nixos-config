@@ -89,6 +89,14 @@ let
     ) runs
   ) (lib.attrNames models);
 
+  # edoras has 31 GB of RAM and no swap, and Pin Collector's model lives in it.
+  # 20 GB is what the host has left beside that model and the system.
+  greedy = lib.filter (name: (models.edoras-3090.models.${name}.ramLimit or 999) > 20) (
+    lib.attrNames models.edoras-3090.models
+  );
+  limited = lib.all (
+    r: !lib.hasInfix "exec docker run" r || lib.hasInfix "g' '--oom-score-adj=1000' " r
+  ) (lib.splitString "\n" edoras.systemd.services.gpu-seat-edoras-3090.script);
   erelas = nixosConfigurations.erelas.config;
   nardol = nixosConfigurations.nardol.config;
   edoras = nixosConfigurations.edoras.config;
@@ -130,6 +138,14 @@ else if badQueues != [ ] then
   throw "gpu-serve: the training queue of ${toString badQueues} is missing or could cut a run off unsaved"
 else if exposed != [ ] then
   throw "gpu-serve: a server on ${toString exposed} must use its own card by UUID and publish on loopback only"
+else if greedy != [ ] then
+  throw "gpu-serve: ${toString greedy} on edoras's 3090 needs a ramLimit of 20 or less, or could take Pin Collector's RAM"
+else if !limited then
+  throw "gpu-serve: a ramLimit does not reach the container it is for"
+else if
+  toString erelas.systemd.services."gpu-seat-${id}".serviceConfig.RestartForceExitStatus != "137"
+then
+  throw "gpu-serve: a model killed for memory would stay down and look like a free card"
 else
   pkgs.runCommand "gpu-serve-contract-ok"
     {
