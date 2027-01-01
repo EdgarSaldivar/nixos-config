@@ -3,6 +3,7 @@
 #   amon-din-scene ask <scene>       preview in a dialog, then apply   (the menu)
 #   amon-din-scene preview <scene>   the same text, and change nothing
 #   amon-din-scene apply <scene>     without asking
+#   amon-din-scene suggestion <reading>   the planner's, if it has one; its scene is "suggested"
 #   amon-din-scene save | forget <scene> | list
 #   amon-din-scene opencode <card>   which card OpenCode talks to
 #
@@ -57,12 +58,21 @@ let
       # Already so, but about to end: nothing restarts, only its end time moves.
       | if .same and $r.until then del(.same) + {change: true, extend: true} else . end;
     def clock: split(":") | (.[0] | tonumber) as $h | "\(if $h % 12 == 0 then 12 else $h % 12 end)\(if .[1] == "00" then "" else ":" + .[1] end) \(if $h < 12 then "AM" else "PM" end)";
-    ($d.scenes + $saved)[$scene] as $s
+    # What the planner on pelargir would do now (lib/gpu-needs.nix), as a scene.
+    # Only names this Mac knows; the steps below judge each card as always.
+    def suggested: [$cards.plan.now[]? | select(.seat as $s | any($d.seats[]; .id == $s))] as $now
+      | if $now == [] then {} else {suggested: {
+          name: "Suggested: \([$now[] | .need as $n | "\($d.needs[$n].title // "a model") on \(card(.seat))"] | joined)",
+          cards: ([$now[] | select(.already | not) | {key: .seat, value: .model}] | from_entries),
+          opencode: (first($now[] | select($d.needs[.need].opencode)) | .seat) // null
+        }} end;
+    ($d.scenes + $saved + suggested)[$scene] as $s
     | if $s == null then error("no such scene") else . end
     | [$d.seats[].id as $id | $s.cards[$id] // empty | step($id; .)] as $steps
     | {name: $s.name, until: $s.until, opencode: $s.opencode, steps: $steps, changes: [$steps[] | select(.change)]}
     | .text = ([
-        (if .changes == [] then "Nothing to change: the cards are already like this."
+        (if .changes == [] and .opencode and .opencode != $using then empty
+         elif .changes == [] then "Nothing to change: the cards are already like this."
          else (.changes[] | "\(.name): \(if .want == "play" then "play" elif .want == "free" then "free" else (.want | titled) end)\(if .wake then " (wakes it if it sleeps)" elif .extend then ", as it is now" else "" end)") end),
         (if .until and .changes != [] then "Each goes back to what it did before at \(.until | clock)."
          elif any(.changes[]; .extend) then "Nothing changes back by itself any more." else empty end),
@@ -170,6 +180,11 @@ pkgs.writeShellApplication {
           notify "Starting $name..."
         fi
         apply "$p" ;;
+      # The planner's suggestion in one line, from a reading taken before, or
+      # nothing when agreeing would change nothing.
+      suggestion)
+        p=$(make_plan "$(cat "$scene")" suggested 2>/dev/null) || exit 0
+        jq -r --arg using "$(using)" 'select(.changes != [] or (.opencode and .opencode != $using)) | .name' <<<"$p" ;;
       save)
         name=''${2:-$(osa -e 'text returned of (display dialog "Save what every card is doing now as a scene. Cards that train or run a job are left out." default answer "" with title "Amon Dîn" buttons {"Cancel", "Save"} default button 2 cancel button 1)')} || exit 0
         name=$(tr -cd 'A-Za-z0-9 ._()-' <<<"$name" | sed 's/^ *//; s/ *$//' | cut -c1-40)
@@ -184,7 +199,7 @@ pkgs.writeShellApplication {
       opencode)
         if why=$(use_for_opencode "$scene"); then notify "OpenCode now uses $scene."; else printf '%s\n' "$why" >&2; notify "$why"; fi ;;
       list) jq -n --slurpfile d ${dataFile} --argjson saved "$(saved)" '($d[0].scenes | map_values(. + {saved: false})) + ($saved | map_values(. + {saved: true}))' ;;
-      *) echo "usage: amon-din-scene ask | preview | apply | forget <scene>, save, list, opencode <card>" >&2; exit 2 ;;
+      *) echo "usage: amon-din-scene ask | preview | apply | forget <scene>, save, list, opencode <card>, suggestion <reading>" >&2; exit 2 ;;
     esac
   '';
 }

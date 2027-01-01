@@ -137,6 +137,22 @@ only lines with a marker, and another card needs one beside the address:
 choices that ended. Each host keeps its own in `/var/lib/gpu-seats/history`, and serves them
 without a login, by model or run name only.
 
+## See what Auto would do
+
+[`gpu-planner`](../../hosts/nixos/pelargir/gpu-planner.nix) on pelargir reads every host's cards twice a
+minute. [`lib/gpu-needs.nix`](../../lib/gpu-needs.nix) lists what the cards are for and where each need
+can run. When a need's home card has a game, a training run or a job on it, failed, or does not answer
+for two minutes, the planner names the card that could take over: an empty one first, then one whose
+model matters less. It changes nothing. Setting a card yourself, or leaving it free, is never a reason.
+
+The menu shows a **Suggested** line while there is one. Clicking it asks like any scene, then does it.
+**What Auto would have done** lists the earlier ones, to compare with what you did yourself.
+
+```sh
+curl -s http://pelargir:8004/plan          # now, and the log
+amon-din-scene preview suggested           # what agreeing would change
+```
+
 ## The Mac app
 
 **Amon Dîn.app** is a window with the same cards and choices. It runs the same commands as the
