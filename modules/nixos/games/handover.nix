@@ -27,6 +27,8 @@
 let
   cfg = config.fleet.games;
   inherit (cfg) card name;
+  uuid =
+    (lib.findFirst (s: s.id == card) { uuid = ""; } (import ../../../lib/gpu-seats.nix).seats).uuid;
   # The model server this card has, whoever declares it, or null.
   inferenceUnit = (config.fleet.gpuSeats.seats.${card} or { }).inferenceUnit or null;
   # The training queue (modules/nixos/fleet/gpu-serve.nix), where the card has one.
@@ -80,17 +82,24 @@ in
     };
     script = ''
       set -eu
-      smi=${config.hardware.nvidia.package.bin}/bin/nvidia-smi
+      # This card only: another one here may be busy with something else.
+      smi() { ${config.hardware.nvidia.package.bin}/bin/nvidia-smi -i ${uuid} "$@"; }
 
+    ''
+    + lib.optionalString trains ''
       # A run that is training saves first, and stays first in its queue. Nothing
       # is stopped when no run has the card. Before inference, because the end
       # of the queue asks for the model back; the claim above refuses that.
       ${pkgs.systemd}/bin/systemctl stop ${trainUnit}
 
+    ''
+    + lib.optionalString (inferenceUnit != null) ''
       # A synchronous stop also cancels a concurrent activation start. This
       # must finish before the GPU probe and before gaming.target is reached.
       ${pkgs.systemd}/bin/systemctl stop ${inferenceUnit}
 
+    ''
+    + ''
       # An activation may restart this helper while a game is already running.
       # The target has already completed its handover in that case; probing
       # for <1 GiB now would count the game's own VRAM and fail the activation.
@@ -106,9 +115,9 @@ in
       # context (412 MiB) until it restarts, so counting it refused every later
       # Play (2026-12-30 and 2027-01-01). The card is being handed to Wolf anyway.
       for i in $(seq 1 60); do
-        apps=$($smi --query-compute-apps=process_name,used_memory --format=csv,noheader,nounits)
+        apps=$(smi --query-compute-apps=process_name,used_memory --format=csv,noheader,nounits)
         read -r procs wolf <<< "$(${pkgs.gawk}/bin/awk -F', ' '$1 == "/wolf/wolf" { w += $2; next } NF { n++ } END { print n + 0, w + 0 }' <<< "$apps")"
-        used=$($smi --query-gpu=memory.used --format=csv,noheader,nounits)
+        used=$(smi --query-gpu=memory.used --format=csv,noheader,nounits)
         used=$((used - wolf))
         if [ "$procs" = "0" ] && [ "$used" -lt 1024 ]; then
           echo "GPU released: $used MiB in use besides Wolf's $wolf, no other compute processes"
@@ -120,7 +129,7 @@ in
       done
 
       echo "GPU still held after 120s; refusing to hand it to gaming" >&2
-      $smi --query-compute-apps=pid,process_name,used_memory --format=csv >&2
+      smi --query-compute-apps=pid,process_name,used_memory --format=csv >&2
       exit 1
     '';
   };
@@ -186,8 +195,10 @@ in
         # A run that the game interrupted carries on, and then the model's own
         # start is skipped; it comes back after the queue. Two calls: a failure
         # to start one must not cost the other.
-        ${pkgs.systemd}/bin/systemctl start --no-block ${trainUnit} || true
-        exec ${pkgs.systemd}/bin/systemctl start --no-block ${inferenceUnit}
+        ${lib.optionalString trains "${pkgs.systemd}/bin/systemctl start --no-block ${trainUnit} || true"}
+        ${lib.optionalString (
+          inferenceUnit != null
+        ) "exec ${pkgs.systemd}/bin/systemctl start --no-block ${inferenceUnit}"}
       '';
     };
   };

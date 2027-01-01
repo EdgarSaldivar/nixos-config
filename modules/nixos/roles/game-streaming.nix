@@ -1,9 +1,6 @@
-# Validated only on nardol: this is a single-consumer role bundle named for the
-# game-streaming role, not a general gaming capability. Steam hardware rules
-# and uinput/uhid are reusable for containerised game streaming. Before a
-# second host imports it, parameterise the Wolf-specific device rules, seat9
-# assignment, and group/permission choices; local-desktop and non-Wolf gaming
-# hosts must not inherit those policies.
+# What game streaming in containers needs from the machine itself: controllers,
+# and Wolf's virtual ones. modules/nixos/games imports it. Not for a desktop that
+# games locally: the rules put Wolf's devices on a seat of their own.
 
 {
   # Steam itself runs in Wolf's per-session app container. Installing the host

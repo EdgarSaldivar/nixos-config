@@ -222,10 +222,12 @@ let
     || !lib.hasInfix "start --no-block \${trainUnit} || true" (
       builtins.readFile ../modules/nixos/games/handover.nix
     )
+    || !lib.hasSuffix " nardol" (toString cfg.fleet.gpuServe.games.nardol-4090.gate)
+    || cfg.fleet.gpuSeats.seats.nardol-4090.gamingUnit != "nardol-gaming.target"
     || !lib.hasInfix "seatctl nardol-4090 may-load" (
       toString (inferenceService.serviceConfig.ExecCondition or "")
     )
-    || !lib.hasInfix "inference-gaming-gate.sh" (toString cfg.fleet.gpuServe.external.nardol-4090.gate)
+    || !lib.hasInfix "inference-gaming-gate.sh" (toString cfg.fleet.gpuServe.games.nardol-4090.gate)
     || !lib.hasInfix "= active ]; then" handover.script
     || !lib.elem "nardol-gaming.target" restore.partOf
     || !lib.elem "nardol-gaming.target" restore.wantedBy
@@ -234,7 +236,7 @@ let
       toString (inferenceService.serviceConfig.ExecCondition or "")
     )
     || !lib.elem "multi-user.target" inferenceService.wantedBy
-    || !lib.hasInfix "for unit in nardol-gaming.target nardol-gpu-handover.service" gateSource
+    || !lib.hasInfix ''for unit in "$name-gaming.target" "$name-gpu-handover.service"'' gateSource
     || !lib.hasInfix ''if [ "$state" != inactive ]; then'' gateSource
     || !lib.hasInfix "systemctl stop nardol-gpu-handover.service" inferenceSource;
 
@@ -445,7 +447,9 @@ else
       # The handover against a fake driver. Wolf keeps a CUDA context after its
       # first stream; anything else on the card must still refuse the game.
       mkdir bin
-      printf '#!%s\ncase "$1" in *compute-apps*) cat apps ;; *) cat used ;; esac\n' "$BASH" > bin/smi
+      printf '#!%s\n[ "$1 $2" = "-i ${
+        (lib.findFirst (s: s.id == "nardol-4090") null (import ../lib/gpu-seats.nix).seats).uuid
+      }" ] || exit 9\ncase "$*" in *compute-apps*) cat apps ;; *) cat used ;; esac\n' "$BASH" > bin/smi
       printf '#!%s\n[ "$1" != show ] || echo inactive\n' "$BASH" > bin/systemctl
       chmod +x bin/*
       sed -E -e "s|/nix/store/[^ ]*/nvidia-smi|$PWD/bin/smi|" -e "s|/nix/store/[^ ]*/systemctl|$PWD/bin/systemctl|g" \

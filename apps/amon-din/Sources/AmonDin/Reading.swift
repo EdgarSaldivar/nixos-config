@@ -67,6 +67,8 @@ struct Catalog: Decodable, Equatable {
         var host: String
         var card: String
         var games: Bool
+        /// Its machine can sleep, and a command for it wakes it.
+        var wakes: Bool? = nil
         var note: String?
         var fallback: String?
         var models: [Model]

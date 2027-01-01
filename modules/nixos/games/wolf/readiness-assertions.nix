@@ -19,19 +19,19 @@ let
   # The assertions, factored out so the boot gate and the on-demand verifier
   # run byte-identical checks. Two copies would drift, and the drift would be
   # invisible — the on-demand one is what a client trusts before streaming.
-  gpuAssertions = pkgs.writeShellScript "${name}-gpu-assertions" ''
-    set -eu
-      test -c /dev/uinput
-      test -r ${nvidiaAllocatorHostPath}
-      test -c /dev/uhid
-      test -c ${renderNode}
-      test -r ${nvidiaEglVendorFile}
-      test -r ${nvrtcLib}/lib/libnvrtc.so
-      test "$(${pkgs.coreutils}/bin/cat /sys/module/nvidia_drm/parameters/modeset)" = Y
-      test "$(${pkgs.coreutils}/bin/basename "$(${pkgs.coreutils}/bin/readlink -f /sys/class/drm/${baseNameOf renderNode}/device/driver)")" = nvidia
-      test -s /var/run/cdi/nvidia-container-toolkit.json
-      ${docker} info --format '{{json .Runtimes}}' | ${pkgs.gnugrep}/bin/grep -q '"nvidia"'
-      ${nvidiaSmi} --query-gpu=name,driver_version --format=csv,noheader
+  gpuAssertions = ''
+    test -c /dev/uinput
+    test -r ${nvidiaAllocatorHostPath}
+    test -c /dev/uhid
+    test -c ${renderNode}
+    test -r ${nvidiaEglVendorFile}
+    test -r ${nvrtcLib}/lib/libnvrtc.so
+    test "$(cat /sys/module/nvidia_drm/parameters/modeset)" = Y
+    node=$(basename "$(readlink -f ${renderNode})")
+    test "$(basename "$(readlink -f "/sys/class/drm/$node/device/driver")")" = nvidia
+    test -s /var/run/cdi/nvidia-container-toolkit.json
+    ${docker} info --format '{{json .Runtimes}}' | ${pkgs.gnugrep}/bin/grep -q '"nvidia"'
+    ${nvidiaSmi} --query-gpu=name,driver_version --format=csv,noheader
   '';
 in
 {
@@ -112,7 +112,7 @@ in
     # exporting Wolf rather than keep answering its port unable to encode.
     onFailure = [ "${name}-gaming-halt-wolf.service" ];
     serviceConfig.Type = "oneshot";
-    script = "${gpuAssertions}";
+    script = gpuAssertions;
   };
 
   systemd.services."${name}-gaming-halt-wolf" = {
@@ -138,7 +138,7 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
     };
-    script = "${gpuAssertions}";
+    script = gpuAssertions;
   };
 
   assertions = [

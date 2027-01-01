@@ -26,7 +26,7 @@ chmod +x "$tmp/systemctl"
 expect() {
   want=$1 label=$2
   shift 2
-  if env -i PATH="$PATH" "$@" bash "$gate" "$tmp/systemctl" >"$tmp/out" 2>&1; then
+  if env -i PATH="$PATH" "$@" bash "$gate" "$tmp/systemctl" nardol >"$tmp/out" 2>&1; then
     got=0
   else
     got=1

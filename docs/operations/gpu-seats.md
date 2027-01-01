@@ -108,6 +108,20 @@ cp <repository>/pkgs/seppia-image/Dockerfile .
 sudo docker build -t seppia:v0.8.7 . && sudo docker image inspect seppia:v0.8.7 --format '{{.Id}}'
 ```
 
+## Play on a card
+
+**Play** is on every card with games: now nardol's 4090. It stops the card's model, or lets a training
+run save first, checks that the card can stream, and opens Moonlight. **End the game** brings back what
+the card did before; a card that was free stays free. A model chosen during a game loads when it ends.
+
+```sh
+amon-din nardol-4090                      # on the Mac; without a card, the first one with games
+sudo seatctl nardol-4090 play             # on the host
+sudo seatctl nardol-4090 end-game
+```
+
+If something will not let go of the card within two minutes, no game starts and the model comes back.
+
 ## Change several cards at once
 
 **Scenes** in the Amon Dîn menu are in [`lib/gpu-scenes.nix`](../../lib/gpu-scenes.nix). A scene
@@ -170,13 +184,40 @@ update. Once the app is installed, the menu has **Open Amon Dîn…**.
 
 ## Add a card
 
-1. Read its UUID on the host: `nvidia-smi --query-gpu=uuid,name --format=csv`.
+1. Read its UUID on the host: `nvidia-smi --query-gpu=uuid,name,pci.bus_id --format=csv`.
 2. Add an entry to `lib/gpu-seats.nix`, with the lock files its jobs hold.
-3. On a new host, import the module and set `fleet.gpuSeats.enable = true`.
-4. If the host serves a model on it, describe that under
-   `fleet.gpuSeats.seats.<id>`, as edoras's `inference.nix` does,
-   or give it a list in `lib/seat-models.nix` and set `fleet.gpuServe.enable = true`.
-5. Deploy the host as AGENTS.md describes, then update Amon Dîn on the Mac.
+3. To serve models or take training runs, give it an entry in `lib/seat-models.nix`. With a second
+   card in the machine, set `hardware.nvidia-container-toolkit.device-name-strategy = "uuid"`.
+4. To let scenes, OpenCode or the planner use it, name it in `lib/gpu-scenes.nix` or `lib/gpu-needs.nix`.
+5. Deploy the host as AGENTS.md describes, then update Amon Dîn and its app on the Mac.
+
+Nothing else names cards: the menu, the app and the planner take them from that list.
+
+## Add a machine
+
+1. Import `modules/nixos/fleet/gpu-seats.nix`, `gpu-serve.nix` and `nvidia-headless.nix` from
+   `modules/nixos/fleet`, and set `enable = true` on `fleet.gpuSeats`, `fleet.gpuServe` and
+   `fleet.nvidiaHeadless`. It needs Docker and Tailscale.
+2. Put its model files in one folder and set `fleet.gpuServe.modelRoot` to it.
+3. If it can sleep and wake by network, or its tailnet name is not its address on the Mac, add it under
+   `hosts` in `lib/gpu-seats.nix`. Commands then wake it first.
+4. Add its cards as above.
+
+## Give a card games
+
+One card per machine, because Wolf uses fixed ports. It can keep its models and its training.
+
+1. Set `games = true` on the card in `lib/gpu-seats.nix`, and import `modules/nixos/games` on its machine.
+   A card with `noGames` refuses, and says why: erelas's 3090 has a bad core that is only hidden from CUDA.
+2. With more than one card in the machine, also set the graphics device by its PCI address, for example
+   `fleet.games.renderNode = "/dev/dri/by-path/pci-0000:81:00.0-render"`. `ls -l /dev/dri/by-path` lists
+   them. Games then see that card alone.
+3. Check the space on `/srv`: games install under `/srv/games`, and Wolf keeps its state in `/srv/wolf`.
+4. Deploy, then pair Moonlight with the machine and sign in to Steam there once.
+5. Test with a real stream while another card of the machine serves a model.
+
+`checks/games-contract.nix` builds such a machine from edoras's settings, without deploying it. Only
+nardol's setup has run real games.
 
 ## Make a training job show up by name
 

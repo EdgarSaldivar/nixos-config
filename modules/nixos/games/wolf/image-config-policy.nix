@@ -141,7 +141,6 @@ in
     # profile-data/ from HOST_APPS_STATE_FOLDER, so keep that combined state on
     # the encrypted SSD and separate only the large shared game library.
     systemd.tmpfiles.rules = [
-      "d /srv/docker 0710 root docker - -"
       "d /srv/games 0750 1000 1000 - -"
       "d ${wolfPaths.user.nonsteam} 0750 1000 1000 - -"
       "d ${wolfPaths.user.steamapps} 0750 1000 1000 - -"

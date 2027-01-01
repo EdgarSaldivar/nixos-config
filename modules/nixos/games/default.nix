@@ -24,6 +24,7 @@ let
   containerGpuRuntime = import ./wolf/container-gpu-runtime.nix {
     inherit config lib pkgs;
     inherit (cfg) renderNode;
+    inherit only;
     inherit (imageConfigPolicy)
       wolfContainerStatePath
       wolfHostStatePath
@@ -35,9 +36,16 @@ let
     lib.filter (s: s.host == config.networking.hostName)
       (import ../../../lib/gpu-seats.nix).seats;
   playing = lib.filter (s: s.games or false) here;
+  seat = lib.findFirst (s: s.id == cfg.card) null here;
+  # Wolf asks for every NVIDIA card when it starts a game, so on a machine with
+  # more than one, its container runtime is told what "every" means there.
+  only = if lib.length here > 1 && seat != null then seat.uuid else null;
 in
 {
   imports = [
+    ../fleet/gpu-seats.nix
+    ../fleet/gpu-serve.nix
+    ../fleet/nvidia-headless.nix
     ../roles/game-streaming.nix
     ./handover.nix
   ];
@@ -60,7 +68,6 @@ in
     };
     card = lib.mkOption {
       type = lib.types.str;
-      readOnly = true;
       default = (lib.head (playing ++ [ { id = ""; } ])).id;
       defaultText = lib.literalMD "this machine's card with `games = true` in lib/gpu-seats.nix";
       description = "The card games run on.";
@@ -81,6 +88,7 @@ in
         "${pkgs.bash}/bin/bash"
         "${./inference-gaming-gate.sh}"
         "${pkgs.systemd}/bin/systemctl"
+        cfg.name
       ];
       defaultText = lib.literalMD "a command that fails while a game has the card";
       description = "For a model server's ExecCondition: fails while a game has or is taking the card.";
@@ -100,10 +108,30 @@ in
     {
       assertions = [
         {
-          assertion = lib.length playing == 1;
+          assertion = seat != null && lib.length playing <= 1;
           message = "fleet.games: exactly one card of ${cfg.name} needs `games = true` in lib/gpu-seats.nix";
         }
+        {
+          assertion = seat == null || !(seat ? noGames);
+          message = "fleet.games: no games on ${cfg.card}: ${seat.noGames or ""}";
+        }
+        {
+          assertion = only == null || lib.hasPrefix "/dev/dri/by-path/" cfg.renderNode;
+          message = "fleet.games: with more than one card, name the card's graphics device by its PCI address (renderNode)";
+        }
+        {
+          assertion = only == null || config.hardware.nvidia-container-toolkit.device-name-strategy == "uuid";
+          message = "fleet.games: with more than one card, containers must name them by UUID (device-name-strategy)";
+        }
       ];
+
+      # Steam and Proton need the 32-bit graphics userspace.
+      fleet.nvidiaHeadless.enable32Bit = true;
+
+      # What the card's other modules need to know about its games.
+      fleet.gpuSeats.seats.${cfg.card}.gamingUnit = "${cfg.name}-gaming.target";
+      fleet.gpuServe.games.${cfg.card} = { inherit (cfg) name gate; };
+
       environment.etc."nardol/valheim-launch" = {
         source = ./wolf/valheim-launch.sh;
         mode = "0555";

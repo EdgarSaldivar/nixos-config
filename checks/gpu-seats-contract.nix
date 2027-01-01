@@ -58,6 +58,26 @@ let
       inherit pkgs;
       curl = fakeCurl;
     }).amon-din-seats;
+
+  # Games on a second card, on a machine that nothing wakes: only the card list
+  # differs. Its ssh writes down where it went and what it ran there.
+  twoGames = import ../pkgs/amon-din.nix {
+    pkgs = pkgs // {
+      openssh = pkgs.writeShellScriptBin "ssh" ''
+        echo "''${*: -2}" >> "$T/calls"
+        case "$*" in
+          *training-now) echo "''${RUN:-}" ;;
+          *" true") [ -z "''${ASLEEP:-}" ] || [ -e "$T/woken" ] ;;
+          *play) [ -z "''${REFUSE:-}" ] || { echo "first line"; echo "it still holds the card"; exit 1; }; echo "ready for a game" ;;
+        esac
+      '';
+      wakeonlan = pkgs.writeShellScriptBin "wakeonlan" ''echo "wake $*" >> "$T/calls"; : > "$T/woken"'';
+    };
+    curl = fakeCurl;
+    gpuSeats = data // {
+      seats = map (s: if s.id == "erelas-3060" then s // { games = true; } else s) data.seats;
+    };
+  };
 in
 if !unique (s: s.id) || !unique (s: s.uuid) then
   throw "gpu-seats: two cards share an id or a UUID"
@@ -91,7 +111,7 @@ else
       grep -q '^erelas · 3060   Free | ' rows || fail "a free card"
       [ "$(grep -c '^edoras · .*   No answer | ' rows)" = 2 ] || fail "a host that is down must keep its rows"
       # A name from the network cannot add SwiftBar parameters.
-      ! grep -q 'bash=' rows || fail "a job name injected a menu action"
+      ! grep 'bash=' rows | grep -v '^--Play | bash=[^ ]*/amon-din param1=nardol-4090 terminal=false refresh=true sfimage=gamecontroller$' || fail "a job name injected a menu action"
       grep -q '^erelas · 3090   Training · x  bashbinevil | ' rows || fail "hostile name not cleaned"
       grep -q '^--Something else has this card' rows || fail "a busy card offered models"
 
@@ -112,7 +132,7 @@ else
       } and (.cards[0] | .games and .models[0].name == .fallback and (.models[0] | .label and .summary and .engine))
         and .opencode == ["nardol-4090","erelas-3090","edoras-3090"] and .labels["qwen4-35b-a3b-fast"]' > /dev/null || fail "the catalog is wrong"
       # Only cards with a model list get actions: nardol has its own menu.
-      ! grep 'bash=' rows | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
+      ! grep 'bash=' rows | grep -v '^--Play | .*param1=nardol-4090 ' | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
 
       ERELAS=timed TZ=UTC amon-din-seats > timed
       grep -q '^erelas · 3090   Free until 3:00 PM | ' timed || fail "a timed choice does not say when it ends"
@@ -148,6 +168,29 @@ else
         grep -q "^--Coding.* · QEngine | .*param1=edoras-3090 param2=serve param3=$m " rows || fail "the 3090's $m is not offered"
       done
       ! grep -q 'param1=edoras-3090 param2=free' rows || fail "offered to free an empty card"
+      # Play is on the cards with games, and ends where it is on.
+      grep -q '^--Play | bash=[^ ]*/amon-din param1=nardol-4090 terminal=false' rows || fail "no Play on nardol's card"
+      [ "$(grep -c '^--Play' rows)" = 1 ] || fail "offered Play on a card without games"
+      ${twoGames.amon-din-seats}/bin/amon-din-seats > rows
+      grep -q '^--Play | .*param1=erelas-3060 ' rows && [ "$(grep -c '^--Play' rows)" = 2 ] || fail "no Play on a second card with games"
+      ${twoGames.amon-din-seats}/bin/amon-din-seats --json | jq '.seats."erelas-3060".mode = "gaming"' > reading
+      ${twoGames.amon-din-seats}/bin/amon-din-seats --from reading > rows
+      grep -q '^--End the game | bash=[^ ]*/amon-din-seat param1=erelas-3060 param2=end-game ' rows || fail "no way to end a game on a second card"
+      ${twoGames.amon-din-seats}/bin/amon-din-seats --catalog | jq -e '[.cards[] | select(.games) | .id] == ["nardol-4090", "erelas-3060"] and [.cards[] | select(.wakes) | .id] == ["nardol-4090"]' > /dev/null || fail "the app would not see the second card with games"
+      grep -q 'Play on nardol 4090 |.*param1=nardol-4090' ${twoGames.amon-din-menubar}/bin/* && grep -q 'Play on erelas 3060 |.*param1=erelas-3060' ${twoGames.amon-din-menubar}/bin/* || fail "the menu does not say which card plays"
+
+      # QUIET and LAUNCH keep it from the Mac that runs this check.
+      export T=$PWD HOME=$PWD QUIET=1 LAUNCH=0
+      play() { : > calls; ${twoGames.amon-din}/bin/amon-din "$@" > out 2>&1; }
+      play || fail "could not play"; grep -qx 'edgar@${data.hosts.nardol.address} sudo seatctl nardol-4090 play' calls || fail "Play alone is not nardol's card: $(cat calls)"
+      play erelas-3060 || fail "could not play on the second card"
+      [ "$(cat calls)" = "$(printf 'edgar@erelas sudo seatctl erelas-3060 %s\n' training-now play)" ] || fail "played on the wrong machine, or tried to wake one that does not sleep: $(cat calls)"
+      ! play edoras-3090 && [ ! -s calls ] || fail "played on a card without games"
+      ! REFUSE=1 play erelas-3060 || fail "a refusal counts as success"; [ "$(tail -n 1 out)" = "No game on erelas-3060: it still holds the card" ] || fail "does not say why: $(cat out)"
+      # A run is only stopped once someone agreed to it.
+      RUN=recaps YES=1 play || fail "could not save a run and play"; grep -q 'saving recaps' out || fail "does not say it saves the run"
+      ASLEEP=1 play || fail "did not wake nardol"; grep -qx 'wake ${data.hosts.nardol.mac}' calls && tail -n 1 calls | grep -q 'play$' || fail "did not wake nardol first"
+      : > calls; ${twoGames.amon-din-seat}/bin/amon-din-seat erelas-3060 end-game > out 2>&1 && grep -qx 'edgar@erelas sudo seatctl erelas-3060 end-game *' calls || fail "could not end a game"
       test -x "$seatd/bin/gpu-seatd"
       touch $out
     ''

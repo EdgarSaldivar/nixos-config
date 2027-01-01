@@ -3,6 +3,7 @@
   lib,
   pkgs,
   renderNode,
+  only,
   wolfContainerStatePath,
   wolfHostStatePath,
   wolfImage,
@@ -19,6 +20,8 @@ let
   nvidiaToolkitTools = lib.getOutput "tools" nvidiaToolkit;
   nvidiaRuntime = lib.getExe' nvidiaToolkitTools "nvidia-container-runtime";
   docker = lib.getExe config.virtualisation.docker.package;
+  # NixOS writes this description of every card at boot.
+  cdiDir = "/var/run/cdi";
 in
 {
   inherit
@@ -55,6 +58,15 @@ in
       [nvidia-container-runtime]
       mode = "cdi"
       runtimes = ["docker-runc", "runc", "crun"]
+    ''
+    # Only Wolf and the games it starts use this runtime. "All cards" means, for
+    # them, all of this kind, and below there is one.
+    + lib.optionalString (only != null) ''
+
+      [nvidia-container-runtime.modes.cdi]
+      default-kind = "fleet.games/gpu"
+    ''
+    + ''
 
       [nvidia-container-runtime-hook]
       path = "${lib.getExe' nvidiaToolkitTools "nvidia-container-runtime-hook"}"
@@ -63,6 +75,17 @@ in
       [nvidia-ctk]
       path = "${lib.getExe' nvidiaToolkit "nvidia-ctk"}"
     '';
+
+    systemd.services.nvidia-container-toolkit-cdi-generator.serviceConfig = lib.mkIf (only != null) {
+      ExecStartPost = pkgs.writeShellScript "games-cdi" ''
+        set -eu
+        ${lib.getExe pkgs.jq} --arg card ${only} '.kind = "fleet.games/gpu"
+          | .devices |= map(select(.name == $card) | .name = "all")
+          | if .devices == [] then error("no such card: " + $card) else . end' \
+          ${cdiDir}/nvidia-container-toolkit.json > ${cdiDir}/.games.json
+        mv ${cdiDir}/.games.json ${cdiDir}/fleet-games.json
+      '';
+    };
 
     virtualisation.oci-containers = {
       backend = "docker";

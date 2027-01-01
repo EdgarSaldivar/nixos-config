@@ -63,11 +63,7 @@
     ../../../users/edgar
   ];
 
-  # 32-bit graphics userspace for Steam/Proton under Wolf.
-  fleet.nvidiaHeadless = {
-    enable = true;
-    enable32Bit = true;
-  };
+  fleet.nvidiaHeadless.enable = true;
 
   fleet.games.eglantine = {
     enable = true;
@@ -102,7 +98,6 @@
       inferenceUnit = "docker-${config.nardol.inference.containerName}.service";
       healthUrl = "http://127.0.0.1:${toString config.nardol.inference.port}/health";
       servingFile = "/run/nardol-inference/serving";
-      gamingUnit = "nardol-gaming.target";
     };
   };
 
@@ -116,7 +111,6 @@
       # By its installed path: it calls seatctl, so each cannot hold the other's.
       switch = "/run/current-system/sw/bin/nardol-model";
       default = (import ../../../lib/inference-profiles.nix).default;
-      inherit (config.fleet.games) gate;
     };
   };
 
