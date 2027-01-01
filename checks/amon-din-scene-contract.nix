@@ -179,6 +179,13 @@ else
       sed -i "s/$fast/gone/" .config/amon-din/scenes.json; : > calls; run apply "$id" || true; [ ! -s calls ] && grep -q 'nardol 4090 no longer has gone' out || fail "asked for a model that is gone"
       run forget "$id" && [ "$(jq length .config/amon-din/scenes.json)" = 0 ] || fail "could not forget"
       echo broken > .config/amon-din/scenes.json; run list || fail "a broken file hides the scenes"
-      ! run opencode edoras-a4000 || true; ! grep -q opencode_card $CFG || fail "OpenCode moved to a card it cannot use"
+      # The Mac app asks itself, and passes on what was agreed to.
+      begin serving:$muse serving:$video free; run preview game-night; seen=$(cat out); rc=0
+      AGREED="something else" run apply game-night || rc=$?
+      [ "$rc" = 3 ] && [ ! -s calls ] && [ "$(cat out)" = "$seen" ] || fail "did something nobody agreed to"
+      AGREED=$seen run apply game-night || fail "refused what was agreed to"; [ -s calls ] || fail "did nothing"
+      rm -f $CFG
+      ! run opencode edoras-a4000 || fail "a card OpenCode cannot use counts as a success"
+      ! grep -qs opencode_card $CFG || fail "OpenCode moved to a card it cannot use"
       touch $out
     ''

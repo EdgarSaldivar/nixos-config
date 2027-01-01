@@ -137,6 +137,20 @@ only lines with a marker, and another card needs one beside the address:
 choices that ended. Each host keeps its own in `/var/lib/gpu-seats/history`, and serves them
 without a login, by model or run name only.
 
+## The Mac app
+
+**Amon Dîn.app** is a window with the same cards and choices. It runs the same commands as the
+menu and reads `amon-din-seats --json` every ten seconds while it is open; the card names and models
+come from `amon-din-seats --catalog`. It is Swift, needs Xcode, and is built outside Nix:
+
+```sh
+apps/amon-din/build.sh --install    # test, build, and put it in /Applications
+```
+
+Update Amon Dîn's packages first: the app uses the commands in `~/.nix-profile/bin`. A profile that
+still has the earlier `amon-din-app` package needs `nix profile remove amon-din-app` before that
+update. Once the app is installed, the menu has **Open Amon Dîn…**.
+
 ## Add a card
 
 1. Read its UUID on the host: `nvidia-smi --query-gpu=uuid,name --format=csv`.

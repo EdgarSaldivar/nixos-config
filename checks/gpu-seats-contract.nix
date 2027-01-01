@@ -106,6 +106,11 @@ else
       ERELAS=serving amon-din-seats --json > reading
       [ "$(jq -r '.history[0].name, .seats."erelas-3090".mode, .seats."nardol-4090".mode, .seats."edoras-3090"' reading | tr '\n' ' ')" = "qwen4-35b-a3b-fast serving serving null " ] || fail "the reading is wrong: $(cat reading)"
       amon-din-seats --from reading | cmp - rows || fail "a reading does not draw the same menu"
+      # The Mac app reads this, and its tests use the same field names.
+      amon-din-seats --catalog | jq -e '(.cards | map(.id)) == ${
+        builtins.toJSON (map (s: s.id) data.seats)
+      } and (.cards[0] | .games and .models[0].name == .fallback and (.models[0] | .label and .summary and .engine))
+        and .opencode == ["nardol-4090","erelas-3090","edoras-3090"] and .labels["qwen4-35b-a3b-fast"]' > /dev/null || fail "the catalog is wrong"
       # Only cards with a model list get actions: nardol has its own menu.
       ! grep 'bash=' rows | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
 
