@@ -54,6 +54,7 @@
       host = "erelas";
       card = "3060";
       uuid = "GPU-18ad2ac6-0add-e7d8-41b7-7579aea5f6c4";
+      games = true;
       locks = [ ];
     }
     {

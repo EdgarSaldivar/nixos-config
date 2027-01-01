@@ -10,6 +10,7 @@
   nvidiaSmi,
   nvrtcLib,
   renderNode,
+  only,
   validateWolfConfig,
   wolfConfigData,
   wolfConfigImageLines,
@@ -31,7 +32,15 @@ let
     test "$(basename "$(readlink -f "/sys/class/drm/$node/device/driver")")" = nvidia
     test -s /var/run/cdi/nvidia-container-toolkit.json
     ${docker} info --format '{{json .Runtimes}}' | ${pkgs.gnugrep}/bin/grep -q '"nvidia"'
-    ${nvidiaSmi} --query-gpu=name,driver_version --format=csv,noheader
+    ${nvidiaSmi} ${
+      lib.optionalString (only != null) "-i ${only} "
+    }--query-gpu=name,driver_version --format=csv,noheader
+  ''
+  # ⛔ With several cards, prove that this is the card with games. A new drive or
+  # slot renumbers PCI, and the other card may be one that must never draw.
+  + lib.optionalString (only != null) ''
+    bus=$(${nvidiaSmi} -i ${only} --query-gpu=pci.bus_id --format=csv,noheader | tr A-F a-f)
+    test "''${bus#0000}" = "$(basename "$(readlink -f "/sys/class/drm/$node/device")")"
   '';
 in
 {

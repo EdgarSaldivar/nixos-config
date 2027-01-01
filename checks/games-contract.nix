@@ -5,9 +5,8 @@
   ...
 }:
 
-# Games are a setting of a card, not of nardol (modules/nixos/games). nardol is
-# the only machine with them, so what another would get is checked on a made-up
-# one: edoras with games on its 3090, which also serves and trains, beside a
+# Games are a setting of a card, not of nardol (modules/nixos/games). What a
+# machine with a second card gets is checked on a made-up one: edoras with games on its 3090, which also serves and trains, beside a
 # second card that must not notice.
 let
   data = import ../lib/gpu-seats.nix;
@@ -19,7 +18,7 @@ let
     (nixosConfigurations.${host}.extendModules {
       modules = [
         ../modules/nixos/games
-        { fleet.games = settings; }
+        { fleet.games = lib.mapAttrs (_: lib.mkForce) settings; }
       ];
     }).config;
   node = "/dev/dri/by-path/pci-0000:01:00.0-render";
@@ -72,9 +71,13 @@ else if
   made.fleet.gpuSeats.seats.${card}.gamingUnit != "edoras-gaming.target"
   || made.fleet.gpuSeats.seats.${other.id}.gamingUnit != null
   || wolf.WOLF_RENDER_NODE != node
+  # Wolf itself must not reach the other card's graphics device either.
+  || lib.any (lib.hasPrefix "/dev/dri") made.virtualisation.oci-containers.containers.wolf.devices
   || !lib.hasInfix "test -c ${node}" ready
   || !lib.hasInfix "readlink -f ${node}" ready
   || lib.hasInfix "renderD128" ready
+  # Nor must a renumbered one pass for it.
+  || !lib.hasInfix "-i ${seat.uuid} --query-gpu=pci.bus_id" ready
   || !lib.hasInfix "default-kind = \"fleet.games/gpu\"" runtime
   ||
     lib.hasInfix "default-kind"

@@ -8,8 +8,11 @@ let
     enable: image:
     import ../modules/nixos/games/wolf/image-config-policy.nix {
       inherit lib pkgs;
-      config.fleet.games.eglantine = {
-        inherit enable image;
+      config.fleet.games = {
+        streamName = "Wolf";
+        eglantine = {
+          inherit enable image;
+        };
       };
     };
   testImage = "ghcr.io/example/test-only@sha256:${
