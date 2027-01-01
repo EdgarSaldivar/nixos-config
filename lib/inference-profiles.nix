@@ -57,6 +57,7 @@ let
     # Basalt-Ada (lib/engines/basalt.nix): a pack relative to ggufRoot.
     basaltFile = null;
     # All engines.
+    can = [ ]; # of "images", "video" and "tools", beside text
     maxModelLen = null;
     extraArgs = [ ];
   };
@@ -78,6 +79,11 @@ in
       engine = "qengine";
       label = "Coding + video: Muse 30B";
       summary = "Uncensored. Images and video, 262k context, up to 16 at once from one shared pool.";
+      can = [
+        "images"
+        "video"
+        "tools"
+      ];
       modelDir = "muse-glimmer-1.5-30b-uncensored-int4";
       draftDir = "muse-glimmer-1.5-30b-int4-assistant";
       # 2.7.3
@@ -94,6 +100,10 @@ in
       engine = "qengine";
       label = "Coding: Qwen4 35B (fastest)";
       summary = "The official model, not uncensored. Images but no video, 262k context, up to 4 at once from one shared pool.";
+      can = [
+        "images"
+        "tools"
+      ];
       modelDir = "qwen4-35b-a3b-kf4";
       draftDir = "qwen4-35b-a3b-dflash2";
       draftOption = "--drafts";
@@ -118,6 +128,11 @@ in
       engine = "basalt";
       label = "Video: Qwen4 35B";
       summary = "Uncensored. Images and video, 262k context, one at a time.";
+      can = [
+        "images"
+        "video"
+        "tools"
+      ];
       basaltFile = "Qwen4-35B-A3B-abliterated-NVFP4.basalt";
       # v0.12.0-ada.2, built from pkgs/basalt-image on nardol.
       image = "sha256:951d7409d0b1bf4e159e8a26a5349bb2867bbd1d587261a7ebbc99c5fc609f23";

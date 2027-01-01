@@ -4,6 +4,8 @@ import Foundation
 struct Reading: Decodable, Equatable {
     var seats: [String: Seat] = [:]
     var history: [Change] = []
+    /// Where each app would go through the shared address. Nil without an answer.
+    var apps: [Landing]?
 
     init() {}
     /// One card this version cannot read must not hide the others.
@@ -15,8 +17,15 @@ struct Reading: Decodable, Equatable {
         let c = try decoder.container(keyedBy: Keys.self)
         seats = try c.decode([String: Maybe<Seat>].self, forKey: .seats).compactMapValues(\.value)
         history = (try c.decodeIfPresent([Maybe<Change>].self, forKey: .history) ?? []).compactMap(\.value)
+        apps = try c.decodeIfPresent([Maybe<Landing>].self, forKey: .apps)?.compactMap(\.value)
     }
-    private enum Keys: CodingKey { case seats, history }
+    private enum Keys: CodingKey { case seats, history, apps }
+}
+
+struct Landing: Decodable, Equatable {
+    var id: String
+    var state: String
+    var card: String?
 }
 
 struct Seat: Decodable, Equatable {
@@ -81,7 +90,12 @@ struct Catalog: Decodable, Equatable {
         var engine: String
         var id: String { name }
     }
+    struct App: Decodable, Equatable {
+        var id: String
+        var title: String
+    }
     var cards: [Card] = []
+    var apps: [App]? = nil
     var labels: [String: String] = [:]
     var opencode: [String] = []
 }
@@ -113,6 +127,13 @@ enum Look: Equatable {
 }
 
 extension Catalog {
+    /// The apps whose next request would go to this card. OpenCode has its own
+    /// row, and is among them only while it uses the shared address.
+    func landing(on card: Card, _ reading: Reading, opencode: String) -> [String] {
+        (reading.apps ?? []).filter { $0.card == card.id && $0.state == "ready" && ($0.id != "coding" || opencode == "shared") }
+            .compactMap { l in apps?.first { $0.id == l.id }?.title }
+    }
+
     func label(_ name: String?) -> String {
         guard let name, !name.isEmpty else { return "a model" }
         return labels[name] ?? name

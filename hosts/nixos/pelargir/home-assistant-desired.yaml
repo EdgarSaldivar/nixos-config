@@ -30,10 +30,10 @@ wyoming:
     expected_entity: tts.piper
 
 conversation:
-  # ⛔ The base URL is the WAKE GATEWAY on loopback, never nardol directly.
+  # ⛔ The base URL is the GPU ROUTER on loopback, never nardol directly.
   # Pointing this at nardol:8000 works right up until the host is asleep, and
   # then every command fails instead of waiting. See
-  # hosts/nixos/pelargir/inference-gateway.nix.
+  # hosts/nixos/pelargir/gpu-router.nix.
   integration: llama_cpp
   base_url: http://127.0.0.1:8001/v1
   expected_entity: conversation.living_room_nardol_server

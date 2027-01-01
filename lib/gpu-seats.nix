@@ -23,6 +23,9 @@
   hosts.nardol = {
     address = "10.0.0.118";
     mac = "1c:86:0b:3f:08:53";
+    # Where pelargir sends the magic packet, and what keeps it awake meanwhile.
+    broadcast = "10.0.0.255:9";
+    leasePort = 8002;
   };
 
   # In menu order.

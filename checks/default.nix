@@ -46,6 +46,7 @@ ctx: {
   nardol-model-switch = import ./nardol-model-switch.nix ctx;
   gpu-seats-contract = import ./gpu-seats-contract.nix ctx;
   games-contract = import ./games-contract.nix ctx;
+  gpu-router-contract = import ./gpu-router-contract.nix ctx;
   gpu-planner-contract = import ./gpu-planner-contract.nix ctx;
   gpu-serve-contract = import ./gpu-serve-contract.nix ctx;
   seat-run = import ./seat-run.nix ctx;

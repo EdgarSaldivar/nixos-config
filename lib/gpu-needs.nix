@@ -8,9 +8,9 @@
 # A card that serves something else, or was left free, is somebody's choice and
 # never a reason to suggest anything.
 #
-# ⛔ ONLY WHAT CAN FOLLOW A MOVE BELONGS HERE. Pin Collector and Home Assistant
-# each talk to one fixed address, so a model on another card does nothing for
-# them until requests go through a router.
+# ⛔ ONLY WHAT CAN FOLLOW A MOVE BELONGS HERE: what Amon Dîn moves itself, or what
+# asks through the router (lib/gpu-apps.nix). Pin Collector talks to one fixed
+# card. Home Assistant follows, and takes any model that "coding" brings up.
 #
 # `metBy`: serving any of these models, on any card listed, meets the need.
 # `opencode`: agreeing to a suggestion moves OpenCode along.
