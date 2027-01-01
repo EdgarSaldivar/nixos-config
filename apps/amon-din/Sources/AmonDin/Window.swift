@@ -9,6 +9,14 @@ struct PanelWindow: View {
         VStack(spacing: 0) {
             Ridge(panel: panel).frame(height: 300)
             ForEach(panel.notes) { notice($0) }
+            if let s = panel.suggestion {
+                HStack {
+                    Label(panel.busy["suggested"] ?? s, systemImage: "lightbulb.max")
+                    Spacer()
+                    Button("Look at it…") { panel.askScene("suggested", s) }.disabled(panel.busy["suggested"] != nil)
+                }
+                .font(.system(size: 13, weight: .medium)).padding(.horizontal, 24).padding(.vertical, 8).background(Ink.raised)
+            }
             if let card = panel.card {
                 HStack(alignment: .top, spacing: 0) {
                     CardDetail(panel: panel, card: card).frame(maxWidth: .infinity, alignment: .topLeading).padding(24)

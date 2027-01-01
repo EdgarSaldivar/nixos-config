@@ -29,6 +29,8 @@
   seatModels ? import ../lib/seat-models.nix,
   # Several cards changed in one click.
   scenes ? import ../lib/gpu-scenes.nix,
+  # What the cards are for, shared with the planner on pelargir.
+  needs ? import ../lib/gpu-needs.nix,
   # Overridable so the checks for the opencode sync and the card list can answer
   # every request. ⚠️ As a lexical binding it also wins over `with pkgs;` below, which
   # is the same package unless a check substitutes it.
@@ -102,6 +104,16 @@ let
     data = {
       seats = seatList;
       inherit labels scenes;
+      needs = lib.listToAttrs (
+        map (
+          n:
+          lib.nameValuePair n.id {
+            inherit (n) title;
+            met_by = n.metBy;
+            opencode = n.opencode or false;
+          }
+        ) needs.needs
+      );
       models = {
         nardol-4090 = lib.attrNames profiles.profiles;
       }
@@ -201,12 +213,22 @@ let
       for h in "''${hosts[@]}"; do
         curl -fsS --connect-timeout 2 --max-time 4 "http://$h:${toString gpuSeats.port}/seats" > "$tmp/$h" 2>/dev/null &
       done
+      curl -fsS --connect-timeout 2 --max-time 4 "http://${needs.host}:${toString needs.port}/plan" > "$tmp/.plan" 2>/dev/null &
       wait
       got='{"seats":{},"history":[]}'
       for h in "''${hosts[@]}"; do
         next=$(jq -c --slurpfile r "$tmp/$h" '.seats += ($r[0].seats | map({key: .id, value: .}) | from_entries)
           | .history = ([.history[], ($r[0].history // [])[]] | sort_by(-.at) | .[:12])' <<<"$got" 2>/dev/null) && got=$next
       done
+      # Without the planner everything else works the same, and so it does with one
+      # of another version: an entry of a shape not known here is left out.
+      next=$(jq -c --slurpfile p "$tmp/.plan" '
+        def text($k): (.[$k] | type) == "string";
+        def maybe($k): .[$k] == null or text($k);
+        def entry: type == "object" and text("need") and text("title") and text("home") and maybe("cause") and maybe("seat") and maybe("model");
+        .plan = ($p[0] | {
+          now: [.now[] | select(entry and .seat and .model)],
+          log: [.log[] | select(entry and (.at | type) == "number" and (.end | type) == "number")]})' <<<"$got" 2>/dev/null) && got=$next
       fi
       if [ "''${1:-}" = --json ]; then printf '%s\n' "$got"; exit 0; fi
       jq -rn --argjson got "$got" \
@@ -848,6 +870,10 @@ let
           if grep -q '^failed=' "$CFG"; then sed -i "s/^failed=.*/failed=$failed/" "$CFG"; else printf 'failed=%s\n' "$failed" >> "$CFG"; fi
         fi
 
+        # What the planner would do: one click to look at it and agree.
+        ${scene}/bin/amon-din-scene suggestion "$cards" | while IFS= read -r line; do
+          echo "$line | bash=${scene}/bin/amon-din-scene param1=ask param2=suggested terminal=false refresh=true sfimage=lightbulb.max"
+        done
         echo "Scenes | sfimage=square.stack.3d.up"
         ${scene}/bin/amon-din-scene list | jq -r --arg act ${scene}/bin/amon-din-scene '
           to_entries as $all
@@ -891,7 +917,14 @@ let
                     elif .what == "resume" then "training carried on"
                     elif .what == "try" then "trying \($n | clean)"
                     elif .what == "untry" then "stopped trying"
-                    else (.what | clean) end)\(if .by == "timer" then ", time was up" else "" end) | color=secondaryLabelColor size=12") end)' "$cards"
+                    else (.what | clean) end)\(if .by == "timer" then ", time was up" else "" end) | color=secondaryLabelColor size=12") end),
+            (if .plan == null then empty else
+              "What Auto would have done | sfimage=lightbulb",
+              (if .plan.log == [] then "--Nothing yet | color=secondaryLabelColor" else
+                (.plan.log[] | "--\(.at | strflocaltime("%a %-I:%M %p")) to \(.end | strflocaltime("%-I:%M %p"))  \(.title | clean) · \(
+                  {gaming: "a game", training: "training", job: "a job", failed: "an error", away: "no answer"}[.cause // ""] // "busy") on \($names[.home] // (.home | clean)): \(
+                  if .seat == null then "no card was free for it" elif .already then "\($names[.seat] // (.seat | clean)) already had it" else "\(.model // "" | model) on \($names[.seat] // (.seat | clean))\(if .done then ", and you did" else "" end)" end) | color=secondaryLabelColor size=12") end),
+              "--Auto only watches for now. It changes nothing | color=secondaryLabelColor size=11" end)' "$cards"
         echo "---"
       fi
       # nardol's games and models. The other cards' controls are in their rows.

@@ -23,6 +23,7 @@
     raspberry-pi-5.bluetooth
 
     ./inference-gateway.nix
+    ./gpu-planner.nix
 
     ./disko.nix
     ./boot.nix

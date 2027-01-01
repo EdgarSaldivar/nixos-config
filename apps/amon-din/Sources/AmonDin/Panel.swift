@@ -74,6 +74,7 @@ final class Panel {
     var reading = Reading()
     var scenes: [(id: String, scene: Scene)] = []
     var opencode = "nardol-4090"
+    var suggestion: String?
     var selected = "nardol-4090"
     var question: Question?
     var notes: [Note] = []
@@ -114,6 +115,7 @@ final class Panel {
         let r = await tools.run("amon-din-seats", ["--json"])
         if r.ok, let new = try? JSONDecoder().decode(Reading.self, from: r.out) {
             reading = new
+            suggestion = await suggested(r.out)
             for (id, s) in new.seats {
                 if let w = s.watts { watts[id] = Array(((watts[id] ?? []) + [w]).suffix(180)) }
             }
@@ -123,6 +125,16 @@ final class Panel {
         let file = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/amon-din/config")
         let lines = (try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n") ?? []
         opencode = lines.last { $0.hasPrefix("opencode_card=") }.map { String($0.dropFirst(14)) } ?? "nardol-4090"
+    }
+
+    /// The planner's suggestion in one line, or nil. The command decides, as for
+    /// the menu: it knows what agreeing would change.
+    private func suggested(_ reading: Data) async -> String? {
+        let file = FileManager.default.temporaryDirectory.appending(path: "amon-din-\(UUID().uuidString).json")
+        guard (try? reading.write(to: file)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: file) }
+        let r = await tools.run("amon-din-scene", ["suggestion", file.path])
+        return r.ok && !r.text.isEmpty ? r.text : nil
     }
 
     func readScenes() async {
