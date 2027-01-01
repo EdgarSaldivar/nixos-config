@@ -126,6 +126,17 @@ import Testing
     #expect(!b.calls.contains { $0.contains("save") })
 }
 
+@MainActor @Test func showsTheSuggestionWhileThereIsOne() async throws {
+    let b = try Bench()
+    try b.fake("amon-din-scene", "[ $1 = suggestion ] && grep -q seats \"$2\" && echo 'Suggested: Coding on edoras 3090'", quiet: true)
+    try b.fake("amon-din-seats", "echo '{\"seats\":{}}'", quiet: true)
+    await b.panel.refresh()
+    #expect(b.panel.suggestion == "Suggested: Coding on edoras 3090")
+    try b.fake("amon-din-scene", "true", quiet: true)
+    await b.panel.refresh()
+    #expect(b.panel.suggestion == nil)
+}
+
 @MainActor @Test func tellsWhenTheLastCommandEnded() async throws {
     let b = try Bench()
     try b.fake("amon-din-seat", "sleep 0.2; echo no >&2; exit 1")
