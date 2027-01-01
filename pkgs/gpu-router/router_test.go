@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -377,6 +378,44 @@ func TestLease(t *testing.T) {
 	}
 }
 
+func TestLeaseOfOneWhoLeft(t *testing.T) {
+	f := start(t)
+	f.set("a", "serving big")
+	var mu sync.Mutex
+	var calls []string
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == "POST" {
+			time.Sleep(300 * time.Millisecond)
+			w.WriteHeader(201)
+			fmt.Fprint(w, `{"id":"7"}`)
+		}
+		mu.Lock()
+		calls = append(calls, q.Method)
+		mu.Unlock()
+	}))
+	defer slow.Close()
+	f.conf.Cards["a"].Lease = slow.URL
+	ctx, leave := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer leave()
+	q, _ := http.NewRequestWithContext(ctx, "POST", f.url+chat, strings.NewReader(`{"model":"home"}`))
+	if _, err := http.DefaultClient.Do(q); err == nil {
+		t.Fatal("this test proves nothing")
+	}
+	for range 100 {
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		done := slices.Equal(calls, []string{"POST", "DELETE"})
+		mu.Unlock()
+		if done {
+			if len(f.sent("a")) != 0 {
+				t.Error("sent for nobody")
+			}
+			return
+		}
+	}
+	t.Errorf("the lease was not given back: %v", calls)
+}
+
 func TestNeverTwice(t *testing.T) {
 	f := start(t)
 	f.set("a", "serving big")
@@ -395,6 +434,35 @@ func TestNeverTwice(t *testing.T) {
 	f.do = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500); fmt.Fprint(w, "out of memory") }
 	if resp, body = f.post(t, chat, `{"model":"home"}`); resp.StatusCode != 500 || body != "out of memory" || resp.Header.Get("X-Should-Retry") != "false" || len(f.sent("b")) != 0 {
 		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+}
+
+func TestStopsInThisVeryMoment(t *testing.T) {
+	f := start(t)
+	f.set("a", "serving big")
+	f.set("b", "serving big")
+	// Healthy, and gone before the request: its lease is the last thing it gives.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/health" {
+			w.Header().Set("Connection", "close")
+			l.Close()
+		}
+	})}
+	go gone.Serve(l)
+	defer gone.Close()
+	f.conf.Cards["a"].URL = "http://" + l.Addr().String()
+	resp, body := f.post(t, chat, `{"model":"home"}`)
+	if resp.StatusCode != 200 || resp.Header.Get("X-Gpu-Card") != "host b" || len(f.sent("b")) != 1 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.leases) == 0 {
+		t.Error("this test proves nothing")
 	}
 }
 
@@ -528,6 +596,21 @@ func TestSwitching(t *testing.T) {
 	began := time.Now()
 	if resp, _ := f.post(t, chat, `{"model":"home"}`); resp.StatusCode != 200 || time.Since(began) > 3*time.Second {
 		t.Error("waits for the status to catch up")
+	}
+	// Switched again in the middle of a long wait: empty for a moment, or silent.
+	f.pass = 400 * time.Millisecond
+	f.sick["a"] = true
+	go func() {
+		time.Sleep(600 * time.Millisecond)
+		f.set("a", "free")
+		time.Sleep(100 * time.Millisecond)
+		f.set("a", "serving big")
+		f.mu.Lock()
+		f.sick["a"] = false
+		f.mu.Unlock()
+	}()
+	if resp, body := f.post(t, chat, `{"model":"home"}`); resp.StatusCode != 200 {
+		t.Errorf("gave up in the middle of a switch: %s", body)
 	}
 	// A card left empty is not waited for like one that loads, and a game not at all.
 	f.set("a", "free")

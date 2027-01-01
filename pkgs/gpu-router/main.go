@@ -85,12 +85,23 @@ type use struct {
 	On     string `json:"on,omitempty"`
 }
 
+// over sends one request over one connection that is open already.
+//
 // ⛔ NO KEPT CONNECTIONS. Go sends a request again by itself when a connection it
 // kept turns out to be closed, and some headers make it do so for a POST too.
+func over(conn net.Conn) *http.Transport {
+	var once sync.Once
+	return &http.Transport{DisableKeepAlives: true, DisableCompression: true,
+		DialContext: func(context.Context, string, string) (c net.Conn, err error) {
+			err = errors.New("the one connection is used up")
+			once.Do(func() { c, err = conn, nil })
+			return c, err
+		}}
+}
+
 var (
-	dial    = (&net.Dialer{Timeout: 3 * time.Second}).DialContext
-	forward = &http.Transport{DialContext: dial, DisableKeepAlives: true, DisableCompression: true}
-	ask     = &http.Client{
+	dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	ask  = &http.Client{
 		Transport:     &http.Transport{DialContext: dial, IdleConnTimeout: 30 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -198,9 +209,13 @@ func (r *router) healthy(ctx context.Context, c *card) bool {
 
 // find waits for a card that can take this now, and holds its machine awake.
 // The cards' own order decides; a later one that is ready beats an earlier one
-// that is not. The error is for the person who asked.
-func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model, func(), error) {
+// that is not. The connection is open: a model that stops in this very moment
+// refuses it while another card can still be asked. The error is for the person
+// who asked.
+func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model, net.Conn, func(), error) {
 	began, woke := time.Now(), false
+	// When a card last was on its way, for one that changes its model meanwhile.
+	hope := time.Time{}
 	for quick := true; ; quick = false {
 		// Every machine at once; the loop below then reads the answers in order.
 		for _, p := range a.Cards {
@@ -213,6 +228,9 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 			now, skip := r.read(c, p.Card, quick)
 			skipped = skipped || skip
 			st, why := judge(a, p, c, now, wants)
+			if now == nil && st == no && !hope.IsZero() {
+				st = maybe // one answer that got lost does not end a wait
+			}
 			// The status is a few seconds old at times. A server that answers
 			// has loaded the model it was loading.
 			if st == ready || (st == soon && now.Profile != "") {
@@ -220,8 +238,11 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 					st, why = soon, "does not answer yet"
 				} else if release, err := lease(ctx, c); err != nil {
 					st, why = soon, "is just going to sleep"
+				} else if conn, err := dial(ctx, "tcp", strings.TrimPrefix(c.URL, "http://")); err != nil {
+					release()
+					st, why = soon, "does not answer any more"
 				} else {
-					return c, c.Models[now.Profile], release, nil
+					return c, c.Models[now.Profile], conn, release, nil
 				}
 			}
 			whys = append(whys, c.Name+" "+why)
@@ -232,19 +253,23 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 			}
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, model{}, nil, err
+			return nil, model{}, nil, nil, err
 		}
 		if skipped {
 			continue // now with their answers
 		}
-		limit := r.wait
-		if best == no {
-			limit = 0
-		} else if best == maybe && !woke {
-			limit = r.pass
+		over := time.Since(began) >= r.wait || best == no
+		if best > maybe {
+			hope = time.Now()
+		} else if !woke {
+			since := began
+			if hope.After(began) {
+				since = hope
+			}
+			over = over || time.Since(since) >= r.pass
 		}
-		if time.Since(began) >= limit {
-			return nil, model{}, nil, fmt.Errorf("no card can take this for %s now: %s", a.Title, reasons(whys))
+		if over {
+			return nil, model{}, nil, nil, fmt.Errorf("no card can take this for %s now: %s", a.Title, reasons(whys))
 		}
 		select {
 		case <-ctx.Done():
@@ -292,7 +317,9 @@ func lease(ctx context.Context, c *card) (func(), error) {
 		}
 		return ask.Do(req)
 	}
-	quick, cancel := context.WithTimeout(ctx, 2*time.Second)
+	// Not ended by an app that hangs up: the lease would be given all the same, and
+	// nobody would know it to give it back.
+	quick, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	resp, err := call(quick, "POST", "/lease")
 	if err != nil {
@@ -420,7 +447,7 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 	}
 
 	began := time.Now()
-	c, m, release, err := r.find(q.Context(), a, s.wants)
+	c, m, conn, release, err := r.find(q.Context(), a, s.wants)
 	if err != nil {
 		if q.Context().Err() == nil {
 			log.Printf("%s: %v", a.ID, err)
@@ -429,6 +456,7 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 		return
 	}
 	defer release()
+	defer conn.Close()
 	if d := time.Since(began); d > 5*time.Second {
 		log.Printf("%s: waited %s for %s", a.ID, d.Round(time.Second), c.Name)
 	}
@@ -459,7 +487,7 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 	}
 	to, _ := url.Parse(c.URL)
 	(&httputil.ReverseProxy{
-		Transport:     forward,
+		Transport:     over(conn),
 		FlushInterval: -1, // word by word, as the model writes
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL = &url.URL{Scheme: to.Scheme, Host: to.Host, Path: path}
@@ -486,11 +514,6 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 				return
 			}
 			log.Printf("%s: %s stopped: %v", a.ID, c.Name, err)
-			var op *net.OpError
-			if errors.As(err, &op) && op.Op == "dial" {
-				fail(w, http.StatusServiceUnavailable, true, c.Name+" stopped answering")
-				return
-			}
 			fail(w, http.StatusFailedDependency, false, c.Name+" stopped while answering. It may have acted on the request already")
 		},
 	}).ServeHTTP(w, q)
