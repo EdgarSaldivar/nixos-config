@@ -2,6 +2,8 @@
   config,
   lib,
   pkgs,
+  name,
+  title,
   docker,
   nvidiaAllocatorHostPath,
   nvidiaEglVendorFile,
@@ -17,19 +19,19 @@ let
   # The assertions, factored out so the boot gate and the on-demand verifier
   # run byte-identical checks. Two copies would drift, and the drift would be
   # invisible — the on-demand one is what a client trusts before streaming.
-  gpuAssertions = pkgs.writeShellScript "nardol-gpu-assertions" ''
-    set -eu
-      test -c /dev/uinput
-      test -r ${nvidiaAllocatorHostPath}
-      test -c /dev/uhid
-      test -c ${renderNode}
-      test -r ${nvidiaEglVendorFile}
-      test -r ${nvrtcLib}/lib/libnvrtc.so
-      test "$(${pkgs.coreutils}/bin/cat /sys/module/nvidia_drm/parameters/modeset)" = Y
-      test "$(${pkgs.coreutils}/bin/basename "$(${pkgs.coreutils}/bin/readlink -f /sys/class/drm/renderD128/device/driver)")" = nvidia
-      test -s /var/run/cdi/nvidia-container-toolkit.json
-      ${docker} info --format '{{json .Runtimes}}' | ${pkgs.gnugrep}/bin/grep -q '"nvidia"'
-      ${nvidiaSmi} --query-gpu=name,driver_version --format=csv,noheader
+  gpuAssertions = ''
+    test -c /dev/uinput
+    test -r ${nvidiaAllocatorHostPath}
+    test -c /dev/uhid
+    test -c ${renderNode}
+    test -r ${nvidiaEglVendorFile}
+    test -r ${nvrtcLib}/lib/libnvrtc.so
+    test "$(cat /sys/module/nvidia_drm/parameters/modeset)" = Y
+    node=$(basename "$(readlink -f ${renderNode})")
+    test "$(basename "$(readlink -f "/sys/class/drm/$node/device/driver")")" = nvidia
+    test -s /var/run/cdi/nvidia-container-toolkit.json
+    ${docker} info --format '{{json .Runtimes}}' | ${pkgs.gnugrep}/bin/grep -q '"nvidia"'
+    ${nvidiaSmi} --query-gpu=name,driver_version --format=csv,noheader
   '';
 in
 {
@@ -37,10 +39,10 @@ in
   # Refuse to start it before encrypted state and GPU/input prerequisites exist.
   systemd.services.docker-wolf = {
     requires = [
-      "nardol-gaming-readiness.service"
+      "${name}-gaming-readiness.service"
     ];
     after = [
-      "nardol-gaming-readiness.service"
+      "${name}-gaming-readiness.service"
     ];
     serviceConfig.ExecStartPre = [ (lib.getExe wolfConfigPolicy) ];
   };
@@ -75,8 +77,8 @@ in
   # script reported "Wolf is not running". Merely wasteful on an idle host, and
   # destructive during a session — it would kill the stream that the
   # verification exists to protect.
-  systemd.services.nardol-gaming-readiness-resume = {
-    description = "Re-verify Nardol's GPU readiness after resume";
+  systemd.services."${name}-gaming-readiness-resume" = {
+    description = "Re-verify ${title}'s GPU readiness after resume";
     after = [
       "suspend.target"
       "hibernate.target"
@@ -91,7 +93,7 @@ in
     ];
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${pkgs.systemd}/bin/systemctl start --wait nardol-gaming-verify.service";
+      ExecStart = "${pkgs.systemd}/bin/systemctl start --wait ${name}-gaming-verify.service";
     };
   };
 
@@ -100,20 +102,20 @@ in
   # That is the whole point. Because no unit Requires= this one, it can be run at
   # any moment — after a resume, or by a client about to stream — without
   # disturbing Wolf or an active session.
-  systemd.services.nardol-gaming-verify = {
-    description = "Verify Nardol's GPU is usable right now (safe to run any time)";
+  systemd.services."${name}-gaming-verify" = {
+    description = "Verify ${title}'s GPU is usable right now (safe to run any time)";
     after = [
       "nvidia-persistenced.service"
       "nvidia-container-toolkit-cdi-generator.service"
     ];
     # Fail closed. A host that cannot prove its GPU after a resume must stop
     # exporting Wolf rather than keep answering its port unable to encode.
-    onFailure = [ "nardol-gaming-halt-wolf.service" ];
+    onFailure = [ "${name}-gaming-halt-wolf.service" ];
     serviceConfig.Type = "oneshot";
-    script = "${gpuAssertions}";
+    script = gpuAssertions;
   };
 
-  systemd.services.nardol-gaming-halt-wolf = {
+  systemd.services."${name}-gaming-halt-wolf" = {
     description = "Stop Wolf because the GPU failed verification";
     serviceConfig = {
       Type = "oneshot";
@@ -121,8 +123,8 @@ in
     };
   };
 
-  systemd.services.nardol-gaming-readiness = {
-    description = "Verify Nardol's headless NVIDIA and Wolf prerequisites";
+  systemd.services."${name}-gaming-readiness" = {
+    description = "Verify ${title}'s headless NVIDIA and Wolf prerequisites";
     wantedBy = [ "multi-user.target" ];
     requires = [
       "docker.service"
@@ -132,11 +134,15 @@ in
       "nvidia-container-toolkit-cdi-generator.service"
       "nvidia-persistenced.service"
     ];
+    # ⛔ A switch must never restart this gate: the stop reaches Wolf, which
+    # requires it, and ends a stream, and nothing starts Wolf again. A changed
+    # check applies here from the next boot, and in the verifier above at once.
+    restartIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
     };
-    script = "${gpuAssertions}";
+    script = gpuAssertions;
   };
 
   assertions = [
@@ -148,24 +154,19 @@ in
           builtins.match "[[:space:]]*image[[:space:]]*=[[:space:]]*[\"'][^@\"']+@sha256:[0-9a-f]{64}[\"'][[:space:]]*" line
           != null
         ) wolfConfigImageLines;
-      message = "nardol: every Wolf template child image must have a registry digest.";
-    }
-    {
-      assertion =
-        config.fileSystems."/".device == "/dev/mapper/nardol-root" && !(config.fileSystems ? "/srv");
-      message = "nardol: Wolf state under /srv requires the encrypted root filesystem.";
+      message = "${name}: every Wolf template child image must have a registry digest.";
     }
     {
       assertion = validateWolfConfig wolfConfigData;
-      message = "nardol: every Wolf profile and whole app identity must match the reviewed two-player policy.";
+      message = "${name}: every Wolf profile and whole app identity must match the reviewed two-player policy.";
     }
     {
       assertion = config.hardware.nvidia-container-toolkit.enable;
-      message = "nardol: Wolf requires the NVIDIA container toolkit.";
+      message = "${name}: Wolf requires the NVIDIA container toolkit.";
     }
     {
       assertion = config.hardware.nvidia.modesetting.enable && config.hardware.nvidia.open;
-      message = "nardol: Wolf requires NVIDIA DRM modesetting and the selected open kernel modules.";
+      message = "${name}: Wolf requires NVIDIA DRM modesetting and the selected open kernel modules.";
     }
   ];
 }

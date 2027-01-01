@@ -25,7 +25,7 @@ push-to-talk control stops speech from reaching Nardol without changing Wolf.
 
 The Nardol service and firewall both accept only source address `10.0.0.17` on
 `eth0`. If the Mac's DHCP address changes, update `vbanClientAddress` in
-`hosts/nixos/nardol/wolf.nix`, rebuild, and redeploy; do not add port 6980 to
+`hosts/nixos/nardol/client-microphone.nix`, rebuild, and redeploy; do not add port 6980 to
 the unrestricted UDP allowlist.
 
 ## Verification

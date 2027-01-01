@@ -51,7 +51,7 @@ Only after the image has been built, reviewed, and published by an authorized
 operator, set these Nix options with the **real** immutable registry digest:
 
 ```nix
-nardol.eglantine = {
+fleet.games.eglantine = {
   enable = true;
   image = "<registry>/<image>@sha256:<published-digest>";
 };

@@ -13,7 +13,7 @@ import Testing
     init() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         panel = Panel(tools: Tools(folder: dir))
-        for tool in ["amon-din", "amon-din-serve", "amon-din-seat"] { try fake(tool, "true") }
+        for tool in ["amon-din", "amon-din-seat"] { try fake(tool, "true") }
         try fake("amon-din-seats", "echo '{}'", quiet: true)
         // Like the real one: another plan than the agreed one is printed, not done.
         try fake("amon-din-scene", "cat '\(dir.path)/plan'; [ $1 = preview ] && exit; [ \"$AGREED\" = \"$(cat '\(dir.path)/plan')\" ] || exit 3; echo applied >> '\(dir.path)/calls'")
@@ -46,14 +46,14 @@ import Testing
     b.panel.play(b.nardol)
     try await b.settle()
     // Without an answer of ours, the command still asks if it finds a run.
-    #expect(b.calls == ["amon-din  yes="] && b.panel.question == nil)
+    #expect(b.calls == ["amon-din nardol-4090 yes="] && b.panel.question == nil)
 
     try b.set("nardol-4090", #"{"mode":"training","managed":true,"name":"recaps"}"#)
     b.panel.play(b.nardol)
     #expect(b.calls.count == 1 && b.panel.question?.text.contains("recaps is training") == true)
     b.panel.question?.go()
     try await b.settle()
-    #expect(b.calls.last == "amon-din  yes=1")
+    #expect(b.calls.last == "amon-din nardol-4090 yes=1")
 }
 
 @MainActor @Test func asksBeforeWhatOthersWouldNotice() async throws {
@@ -64,7 +64,10 @@ import Testing
     b.panel.question = nil
     b.panel.free(b.nardol)
     try await b.settle()
-    #expect(b.calls == ["amon-din-seat nardol-4090 free yes="])
+    b.panel.endGame(b.nardol)
+    b.panel.question?.go()
+    try await b.settle()
+    #expect(b.calls == ["amon-din-seat nardol-4090 free yes=", "amon-din-seat nardol-4090 end-game yes="])
 }
 
 @MainActor @Test func aSceneAsksAgainWhenTheCardsChanged() async throws {

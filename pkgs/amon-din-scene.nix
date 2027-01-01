@@ -13,12 +13,11 @@
 {
   pkgs,
   lib,
-  # { seats, labels, models, scenes, opencode }: see pkgs/amon-din.nix.
+  # { seats, labels, models, scenes, opencode, games, wakes }: see pkgs/amon-din.nix.
   data,
   cards,
   seat,
   play,
-  serve,
   sync,
   # A check must never open a dialog on the Mac that runs it.
   osascript ? "/usr/bin/osascript",
@@ -26,6 +25,7 @@
 let
   dataFile = pkgs.writeText "amon-din-scenes.json" (builtins.toJSON data);
   plan = pkgs.writeText "amon-din-scene.jq" ''
+    def wakes($id): any($d.seats[]; .id == $id and (.host as $h | $d.wakes | index($h)));
     def card($id): $d.seats[] | select(.id == $id) | "\(.host) \(.card)";
     def titled: if . == null or . == "" then "a model" else ($d.labels[.] // .) end;
     def joined: if length < 2 then join("") else (.[:-1] | join(", ")) + " and " + .[-1] end;
@@ -34,9 +34,10 @@ let
       ($cards.seats[$id]) as $r | ($r.mode) as $mode
       | {id: $id, want: $want, name: card($id)}
         + if $want != "free" and $want != "play" and ($d.models[$id] // [] | index($want) | not) then {skip: "no longer has \($want)"}
+          elif $want == "play" and ($d.games | index($id) | not) then {skip: "has no games on it"}
           # No answer can also mean awake with Tailscale off here, so nothing is
           # taken for granted about it: Play then asks about training itself.
-          elif $r == null and ($id | startswith("nardol")) and $want != "free" then {change: true, wake: true}
+          elif $r == null and wakes($id) and $want != "free" then {change: true, wake: true}
           elif $r == null then {skip: "does not answer"}
           elif $mode == "unknown" then {skip: "cannot say what it is doing"}
           elif $mode == "trying" then {skip: "is trying \($r.name // "a model")"}
@@ -142,9 +143,9 @@ pkgs.writeShellApplication {
           if [ "$extend" = true ]; then ${seat}/bin/amon-din-seat "$id" keep "''${until:-always}"; exit; fi
           case "$want" in
             # Yes to its own question only when this scene's question had it.
-            play) if [ "$pauses" = true ]; then export YES=1; fi; ${play}/bin/amon-din ;;
+            play) if [ "$pauses" = true ]; then export YES=1; fi; ${play}/bin/amon-din "$id" ;;
             free) ${seat}/bin/amon-din-seat "$id" free ;;
-            *) ${seat}/bin/amon-din-seat "$id" serve "$want" && { [ "$game" = false ] || ${serve}/bin/amon-din-serve; } ;;
+            *) ${seat}/bin/amon-din-seat "$id" serve "$want" && { [ "$game" = false ] || ${seat}/bin/amon-din-seat "$id" end-game; } ;;
           esac && { [ "$want" = play ] || [ -z "$until" ] || ${seat}/bin/amon-din-seat "$id" keep "$until"; }
         ) > "$tmp/$id" 2>&1 || : > "$tmp/$id.failed" &
       done

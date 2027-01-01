@@ -6,9 +6,9 @@
 let
   policyFor =
     enable: image:
-    import ../hosts/nixos/nardol/wolf/image-config-policy.nix {
+    import ../modules/nixos/games/wolf/image-config-policy.nix {
       inherit lib pkgs;
-      config.nardol.eglantine = {
+      config.fleet.games.eglantine = {
         inherit enable image;
       };
     };

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-gate=${GATE_SCRIPT:-"$root/hosts/nixos/nardol/inference-gaming-gate.sh"}
+gate=${GATE_SCRIPT:-"$root/modules/nixos/games/inference-gaming-gate.sh"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -26,7 +26,7 @@ chmod +x "$tmp/systemctl"
 expect() {
   want=$1 label=$2
   shift 2
-  if env -i PATH="$PATH" "$@" bash "$gate" "$tmp/systemctl" >"$tmp/out" 2>&1; then
+  if env -i PATH="$PATH" "$@" bash "$gate" "$tmp/systemctl" nardol >"$tmp/out" 2>&1; then
     got=0
   else
     got=1

@@ -2,7 +2,7 @@
 #
 # ⛔ EXCLUSIVE WITH GAMING, and that is a VRAM fact, not a policy choice. 24 GB
 # cannot hold a served model and a game at once, and consumer cards have no MIG
-# to partition it with. The arbitration lives in ./gaming-arbitration.nix.
+# to partition it with. The arbitration lives in modules/nixos/games/handover.nix.
 #
 # Every choice a model swap touches is an option below, because the model WILL
 # change: quantized checkpoints get re-cut, Qwen ships a new generation, or a
@@ -879,7 +879,7 @@ in
         serves every profile on every engine.
 
         ⛔ FROZEN, AND THE NAME IS HISTORICAL. It says ikllama while serving
-        vLLM because gaming-arbitration.nix, the restore and inhibit units,
+        vLLM because the games module, the restore and inhibit units,
         nardol-lease, the dungeon-scriber worker and AGENTS.md all name it.
         Renaming means moving every one of them in a single deploy; a
         container renamed per engine would leave them pointing at a unit that
@@ -1127,7 +1127,7 @@ in
       type = lib.types.str;
       default = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40";
       description = ''
-        Digest-pinned, matching how ./wolf/image-config-policy.nix pins Wolf. A
+        Digest-pinned, matching how modules/nixos/games/wolf/image-config-policy.nix pins Wolf. A
         tag would let an upstream rebuild change inference behaviour with no
         commit here, which is precisely the drift this fleet's checks exist to
         prevent.
@@ -1548,7 +1548,7 @@ in
         # activation and Restart=on-failure cannot tear down explicit play.
         # The second is the training queue's claim.
         ExecCondition = [
-          "${pkgs.bash}/bin/bash ${./inference-gaming-gate.sh} ${pkgs.systemd}/bin/systemctl"
+          (lib.concatStringsSep " " config.fleet.games.gate)
           "${config.fleet.gpuServe.command} nardol-4090 may-load"
         ];
         Restart = "on-failure";

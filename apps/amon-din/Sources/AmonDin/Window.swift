@@ -163,8 +163,8 @@ struct CardChoices: View {
 
     var body: some View {
         let seat = panel.seat(card.id)
-        // nardol can be asleep: its command wakes it first.
-        let open = seat.map { ["serving", "loading", "failed", "free"].contains($0.mode) } ?? (card.games && panel.loaded)
+        // A machine that sleeps does not answer: a command wakes it first.
+        let open = seat.map { ["serving", "loading", "failed", "free"].contains($0.mode) } ?? (card.wakes == true && panel.loaded)
         VStack(alignment: .leading, spacing: 4) {
             if !card.models.isEmpty {
                 heading("Serve a model")

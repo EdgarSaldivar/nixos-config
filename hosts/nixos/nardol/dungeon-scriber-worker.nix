@@ -80,7 +80,7 @@ let
     inherit gamingUnit;
     inherit (cfg) yieldUnits thresholdMiB;
     wolfUnit = "docker-wolf.service";
-    # Wolf's API socket, as wolf-config.template.toml uses it.
+    # Wolf's API socket, as modules/nixos/games/wolf-config.template.toml uses it.
     wolfSocket = "/run/wolf/wolf.sock";
   };
   gateBin = "${gate}/bin/dungeon-scriber-gpu-gate";
@@ -290,7 +290,7 @@ in
     assertions = [
       {
         assertion = inference.enable;
-        message = "nardol.dungeonScriberWorker plugs into the gaming arbitration in ./gaming-arbitration.nix, which exists only with nardol.inference.enable";
+        message = "nardol.dungeonScriberWorker needs nardol.inference.enable";
       }
       {
         assertion = cfg.image != null;

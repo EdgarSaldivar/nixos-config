@@ -32,7 +32,7 @@ let
     ../hosts/nixos/minas-tirith/scripts/tests/test_ingress_acceptance.py
     ../hosts/nixos/minas-tirith/manifests/backup_restore_objects.py
     ../hosts/nixos/minas-tirith/tests/test_backup_restore_objects.py
-    ../hosts/nixos/nardol/wolf-reconcile.py
+    ../modules/nixos/games/wolf-reconcile.py
     ../modules/nixos/fleet/scripts/rtx3090-fan-curve.py
     ../modules/nixos/fleet/tests/test_rtx3090_fan_curve.py
     ../scripts/ha-drift.py
@@ -40,7 +40,7 @@ let
     ../scripts/offload-bench.py
     ../scripts/quality-eval.py
     ../scripts/agent-probe.py
-    ../hosts/nixos/nardol/tests/test_wolf_reconcile.py
+    ../modules/nixos/games/tests/test_wolf_reconcile.py
     ../hosts/nixos/pelargir/scripts/k3s-reconcile.py
     ../hosts/nixos/pelargir/tests/test_k3s_reconcile.py
     ../modules/nixos/fleet/scripts/pod-log-retention.py

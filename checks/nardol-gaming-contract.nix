@@ -38,8 +38,8 @@ let
   expectedGameFocusMount = "/etc/nardol/sway-game-focus.conf:/etc/sway/config.d/60-nardol-game-focus.conf:ro";
   expectedValheimMount = "/etc/nardol/valheim-launch:/etc/nardol/valheim-launch:ro";
   gameFocusRule = cfg.environment.etc."nardol/sway-game-focus.conf";
-  wolfPaths = import ../hosts/nixos/nardol/wolf-paths.nix;
-  xfceVpnImage = import ../hosts/nixos/nardol/wolf/xfce-vpn-image.nix;
+  wolfPaths = import ../modules/nixos/games/wolf-paths.nix;
+  xfceVpnImage = import ../modules/nixos/games/wolf/xfce-vpn-image.nix;
   imagePins = {
     "ghcr.io/edgarsaldivar/nardol-xfce-vpn:staged" = xfceVpnImage;
     "ghcr.io/games-on-whales/es-de:edge" =
@@ -65,7 +65,7 @@ let
   };
   imageTags = builtins.attrNames imagePins;
   wolfConfigText = builtins.replaceStrings imageTags (map (tag: imagePins.${tag}) imageTags) (
-    builtins.readFile ../hosts/nixos/nardol/wolf-config.template.toml
+    builtins.readFile ../modules/nixos/games/wolf-config.template.toml
   );
   wolfConfig = builtins.fromTOML wolfConfigText;
   xfceApp =
@@ -80,7 +80,7 @@ let
   steamApps = lib.concatMap (
     profile: builtins.filter (app: (app.title or null) == "Steam") (profile.apps or [ ])
   ) wolfConfig.profiles;
-  validateWolfConfig = import ../hosts/nixos/nardol/wolf-validator.nix {
+  validateWolfConfig = import ../modules/nixos/games/wolf-validator.nix {
     inherit lib;
     paths = wolfPaths;
     ownerXfceImage = xfceVpnImage;
@@ -195,7 +195,7 @@ let
   restore = cfg.systemd.services.nardol-inference-restore;
   inferenceService = cfg.systemd.services.docker-ikllama;
   inferenceSource = builtins.readFile ../hosts/nixos/nardol/inference.nix;
-  gateSource = builtins.readFile ../hosts/nixos/nardol/inference-gaming-gate.sh;
+  gateSource = builtins.readFile ../modules/nixos/games/inference-gaming-gate.sh;
   # Activation and Restart=on-failure both start inference without an operator.
   # A symmetric stop edge would turn either event into a dropped game. The
   # handover must claim the GPU before its stop, and retain that claim until
@@ -215,17 +215,21 @@ let
     # the handover, and a stop is passed on to whatever requires it.
     || handover.restartIfChanged
     || restore.restartIfChanged
+    # And this one stops Wolf, which requires it.
+    || cfg.systemd.services.nardol-gaming-readiness.restartIfChanged
     || !lib.hasInfix "systemctl stop docker-ikllama.service" handover.script
     # A game takes the card from training too: the run saves before the release
     # probe, and carries on when gaming ends. A model never loads over a run.
     || !lib.hasInfix "systemctl stop gpu-train-nardol-4090.service" handover.script
     || !lib.hasInfix "start --no-block \${trainUnit} || true" (
-      builtins.readFile ../hosts/nixos/nardol/gaming-arbitration.nix
+      builtins.readFile ../modules/nixos/games/handover.nix
     )
+    || !lib.hasSuffix " nardol" (toString cfg.fleet.gpuServe.games.nardol-4090.gate)
+    || cfg.fleet.gpuSeats.seats.nardol-4090.gamingUnit != "nardol-gaming.target"
     || !lib.hasInfix "seatctl nardol-4090 may-load" (
       toString (inferenceService.serviceConfig.ExecCondition or "")
     )
-    || !lib.hasInfix "inference-gaming-gate.sh" (toString cfg.fleet.gpuServe.external.nardol-4090.gate)
+    || !lib.hasInfix "inference-gaming-gate.sh" (toString cfg.fleet.gpuServe.games.nardol-4090.gate)
     || !lib.hasInfix "= active ]; then" handover.script
     || !lib.elem "nardol-gaming.target" restore.partOf
     || !lib.elem "nardol-gaming.target" restore.wantedBy
@@ -234,7 +238,7 @@ let
       toString (inferenceService.serviceConfig.ExecCondition or "")
     )
     || !lib.elem "multi-user.target" inferenceService.wantedBy
-    || !lib.hasInfix "for unit in nardol-gaming.target nardol-gpu-handover.service" gateSource
+    || !lib.hasInfix ''for unit in "$name-gaming.target" "$name-gpu-handover.service"'' gateSource
     || !lib.hasInfix ''if [ "$state" != inactive ]; then'' gateSource
     || !lib.hasInfix "systemctl stop nardol-gpu-handover.service" inferenceSource;
 
@@ -411,11 +415,11 @@ then
   throw "nardol VBAN microphone receiver, Pulse source, Steam mount, pin, or source-scoped firewall contract changed"
 else if
   !lib.all (app: lib.elem expectedGameFocusMount app.runner.mounts) steamApps
-  || gameFocusRule.source != ../hosts/nixos/nardol/wolf/sway-game-focus.conf
+  || gameFocusRule.source != ../modules/nixos/games/wolf/sway-game-focus.conf
   || gameFocusRule.mode != "0444"
   || !lib.all (app: lib.elem expectedValheimMount app.runner.mounts) steamApps
   ||
-    cfg.environment.etc."nardol/valheim-launch".source != ../hosts/nixos/nardol/wolf/valheim-launch.sh
+    cfg.environment.etc."nardol/valheim-launch".source != ../modules/nixos/games/wolf/valheim-launch.sh
   || cfg.environment.etc."nardol/valheim-launch".mode != "0555"
 then
   # Without this rule native Linux games launch hidden behind fullscreen Big
@@ -434,7 +438,7 @@ then
 else
   pkgs.runCommand "nardol-gaming-contract-ok"
     {
-      GATE_SCRIPT = ../hosts/nixos/nardol/inference-gaming-gate.sh;
+      GATE_SCRIPT = ../modules/nixos/games/inference-gaming-gate.sh;
       handover = builtins.unsafeDiscardStringContext handover.script;
       passAsFile = [ "handover" ];
       nativeBuildInputs = [ pkgs.gawk ];
@@ -445,7 +449,9 @@ else
       # The handover against a fake driver. Wolf keeps a CUDA context after its
       # first stream; anything else on the card must still refuse the game.
       mkdir bin
-      printf '#!%s\ncase "$1" in *compute-apps*) cat apps ;; *) cat used ;; esac\n' "$BASH" > bin/smi
+      printf '#!%s\n[ "$1 $2" = "-i ${
+        (lib.findFirst (s: s.id == "nardol-4090") null (import ../lib/gpu-seats.nix).seats).uuid
+      }" ] || exit 9\ncase "$*" in *compute-apps*) cat apps ;; *) cat used ;; esac\n' "$BASH" > bin/smi
       printf '#!%s\n[ "$1" != show ] || echo inactive\n' "$BASH" > bin/systemctl
       chmod +x bin/*
       sed -E -e "s|/nix/store/[^ ]*/nvidia-smi|$PWD/bin/smi|" -e "s|/nix/store/[^ ]*/systemctl|$PWD/bin/systemctl|g" \

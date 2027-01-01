@@ -24,6 +24,11 @@
 #   sudo seatctl erelas-3090 try <name>       serve that run's result, by its try.sh
 #   sudo seatctl erelas-3090 untry            stop that, and go on as before
 #
+# A card with games (modules/nixos/games) also takes:
+#
+#   sudo seatctl nardol-4090 play             save a run, stop the model, get ready for a game
+#   sudo seatctl nardol-4090 end-game         and go on with what the card did before
+#
 # While a run is queued and not paused, the card's model server stays down. It
 # returns by itself when the queue is empty.
 #
@@ -33,9 +38,9 @@
 # nothing is stopped to make room.
 #
 # nardol's models have their own module (hosts/nixos/nardol/inference.nix),
-# because that card is also handed to games. Its training queue is here, and
-# `free` and `keep`: `external` names the unit to stop for a run, the gate to wait
-# at, and the command that switches its models.
+# because that server came first. Its training queue is here, and `free` and
+# `keep`: `external` names the unit to stop for a run, and the command that
+# switches its models.
 {
   config,
   lib,
@@ -44,22 +49,27 @@
 }:
 let
   cfg = config.fleet.gpuServe;
-  models = lib.mapAttrs (
-    _: s:
-    {
-      default = "";
-      port = 0;
-      train = false;
-      trainWatts = 0;
-    }
-    // s
-  ) (import ../../../lib/seat-models.nix);
-  seats = lib.filter (s: s.host == config.networking.hostName && models ? ${s.id}) (
-    (import ../../../lib/gpu-seats.nix).seats
-  );
+  listed = import ../../../lib/seat-models.nix;
   allHere =
     lib.filter (s: s.host == config.networking.hostName)
       (import ../../../lib/gpu-seats.nix).seats;
+  # A card with games and nothing else needs no entry in lib/seat-models.nix.
+  seats = lib.filter (s: listed ? ${s.id} || cfg.games ? ${s.id}) allHere;
+  models = lib.listToAttrs (
+    map (
+      s:
+      lib.nameValuePair s.id (
+        {
+          default = "";
+          port = 0;
+          train = false;
+          trainWatts = 0;
+          models = { };
+        }
+        // listed.${s.id} or { }
+      )
+    ) seats
+  );
   # The cards this module runs a server on; an external one has its own unit.
   servers = lib.filter (s: models.${s.id}.models != { } && !(cfg.external ? ${s.id})) seats;
   trainers = lib.filter (s: models.${s.id}.train) seats;
@@ -78,7 +88,6 @@ let
     s:
     cfg.external.${s.id} or {
       unit = "";
-      gate = [ ];
       publish = "";
       switch = "";
       default = "";
@@ -196,7 +205,11 @@ let
             heat=${lib.escapeShellArg (heatOf s)}
             publish=${lib.escapeShellArg (publishOf s)}
             external=${lib.escapeShellArg (externalOf s).unit}
-            gate=(${lib.escapeShellArgs (externalOf s).gate})
+            record=${
+              lib.escapeShellArg (toString (config.fleet.gpuSeats.seats.${s.id} or { }).servingFile or "")
+            }
+            games=${lib.escapeShellArg (cfg.games.${s.id} or { name = ""; }).name}
+            gate=(${lib.escapeShellArgs (cfg.games.${s.id} or { gate = [ ]; }).gate})
             locks=(${lib.escapeShellArgs s.locks})
             ;;'') seats}
           *) echo "no card '$1' here to control; this host has: $SEATS" >&2; exit 2 ;;
@@ -205,6 +218,8 @@ let
         unit=''${external:-gpu-seat-$1}
         # Is there a model server to stop for a run, and to bring back after it?
         served="$models$external"
+        external_s=600
+        [ -z "$external" ] || external_s=900
         tunit=gpu-train-$1
         tdir=$STATE/$1.train
       }
@@ -247,7 +262,7 @@ let
         fi
       }
       # An external unit with a model list has just the one, and records nothing.
-      serving() { if [ -n "$switch" ]; then "$switch" current; elif [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
+      serving() { if [ -n "$switch" ]; then sed -n "s/^$1=//p" "$record" 2>/dev/null || true; elif [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
 
       # The queue is one file per run, named <number>-<name>, holding its folder.
       runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
@@ -297,12 +312,13 @@ let
         used=$(${nvidiaSmi} -i "$uuid" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null) || return 1
         [[ "$used" =~ ^[0-9]+$ ]] && [ "$used" -lt 1536 ]
       }
-      # Closed while something that comes first, such as a game, has the card.
+      # Closed while a game has, or is getting, the card.
       gate_open() { [ "''${#gate[@]}" = 0 ] || "''${gate[@]}" >/dev/null 2>&1; }
 
       wait_ready() {
         local state
-        for _ in $(seq 300); do
+        # Ten minutes, or fifteen for another module's server: vLLM is slow.
+        for _ in $(seq $((external_s / 2))); do
           state=$(systemctl show -P ActiveState "$unit")
           case "$state" in failed | inactive) break ;; esac
           if [ "$state" = active ] && curl -fsS -m 2 "http://127.0.0.1:$port/v1/models" >/dev/null 2>&1; then
@@ -386,6 +402,8 @@ let
           [ -n "$models$switch" ] || { echo "$seat has no models to switch here" >&2; exit 2; } ;;
         train | pause | resume | drop | queue | try | untry)
           [ "$trains" = 1 ] || { echo "$seat does not take training runs" >&2; exit 2; } ;;
+        play | end-game)
+          [ -n "$games" ] || { echo "$seat is not set up for games" >&2; exit 2; } ;;
       esac
       # A refusal changed nothing, so it is not history. What nardol's own
       # command changes, it notes itself.
@@ -422,7 +440,7 @@ let
             active/training) echo "$seat is training $(training); pause it first. Nothing was changed." >&2; exit 1 ;;
             active/* | activating/* | deactivating/*) echo "$seat: the training queue is waiting for the card or letting go of it; try again later" >&2; exit 1 ;;
             *)
-              gate_open || { echo "$seat: something that comes first, such as a game, has the card. Nothing was changed." >&2; exit 1; }
+              gate_open || { echo "$seat: a game has the card. Nothing was changed." >&2; exit 1; }
               who=$(other_user)
               if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
               ;;
@@ -662,7 +680,7 @@ let
           if [ -s "$tdir/try" ]; then exit 75; fi
           # After training the card takes up its choice by itself.
           if [ -z "$switch" ] && [ -n "$(training)" ]; then save "$want"; note serve "$want" ok; exit 0; fi
-          if [ "$want" != free ] && [ -z "$(training)" ] && [ -n "$(other_user)" ]; then exit 75; fi
+          if [ "$want" != free ] && [ -z "$(training)" ] && gate_open && [ -n "$(other_user)" ]; then exit 75; fi
           echo "$seat: its time is up; back to $want"
           exec "$BASH" "$0" "$seat" serve "$want"
           ;;
@@ -693,6 +711,11 @@ let
           not_trying
           who=$(training)
           if [ -n "$who" ]; then echo "$seat is training $who; pause it first. Nothing was changed." >&2; exit 1; fi
+          if ! gate_open; then
+            save "$want"
+            echo "$seat: recorded $want; a game is on, and it loads when that ends"
+            exit 0
+          fi
           who=$(other_user)
           if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
           if [ "$(systemctl show -P ActiveState "$unit")" = active ] && [ "$(serving profile)" = "$want" ]; then
@@ -715,15 +738,68 @@ let
           who=$(training)
           if [ -n "$who" ]; then echo "$seat: no model will load here; $who keeps training (pause stops it)"; else echo "$seat: free"; fi
           ;;
+        play)
+          # Was the card ours, with a model or a run? Otherwise what holds it is
+          # someone's job, and a model must not load on top of that.
+          ours=$(training)
+          case "$(systemctl show -P ActiveState "$unit")" in inactive | failed) ;; *) ours=1 ;; esac
+          give_back() { if "$BASH" "$0" "$seat" end-game >&2; then echo "$seat: $1. What it did before is back." >&2; else echo "$seat: $1, and what it did before did not come back" >&2; fi; }
+          # The target's handover stops what has the card, after a run has saved,
+          # and proves that it is free. Starting it waits for all of that.
+          if ! systemctl start "$games-gaming.target"; then
+            systemctl status "$games-gpu-handover" --no-pager -n 15 >&2 || true
+            if ! systemctl is-failed --quiet "$games-gpu-handover"; then
+              echo "$seat: could not get the card ready for a game" >&2
+            elif [ -n "$ours" ]; then
+              give_back "something still holds the card, so no game"
+            else
+              # Only the claim goes. Stopping the target would load the model.
+              systemctl stop "$games-gpu-handover"
+              systemctl reset-failed "$games-gpu-handover" 2>/dev/null || true
+              who=$(other_user)
+              echo "$seat: no game: ''${who:-something still holds the card}. Nothing was changed." >&2
+            fi
+            exit 1
+          fi
+          # ⛔ THE VERIFIER, NEVER THE READINESS GATE. That one reports its check
+          # at boot for ever, and restarting it stops Wolf and any stream. See
+          # modules/nixos/games/wolf/readiness-assertions.nix.
+          if ! systemctl start --wait "$games-gaming-verify"; then
+            systemctl status "$games-gaming-verify" --no-pager -n 15 >&2 || true
+            give_back "the card failed its check, so it cannot stream a game"
+            exit 1
+          fi
+          systemctl is-active --quiet docker-wolf || systemctl start docker-wolf || { give_back "could not start Wolf, which streams the games"; exit 1; }
+          echo "$seat is ready for a game"
+          ;;
+        end-game)
+          systemctl stop "$games-gaming.target"
+          # Also a claim left by a Play that failed or was cut short.
+          systemctl stop "$games-gpu-handover"
+          systemctl reset-failed "$games-gpu-handover" 2>/dev/null || true
+          who=$(training)
+          if [ -n "$who" ]; then
+            systemctl start "$tunit"
+            echo "$seat: the game is over; $who carries on training"
+          elif [ -z "$served" ] || [ "$(chosen)" = free ]; then
+            echo "$seat: the game is over; the card is free"
+          else
+            systemctl reset-failed "$unit" 2>/dev/null || true
+            systemctl start "$unit"
+            [ -z "$external" ] || port=''${publish##*:}
+            wait_ready "$(chosen)"
+          fi
+          ;;
         may-start)
           # The unit's ExecCondition: 1 skips the start without failing it.
+          gate_open || { echo "not starting $seat: a game has the card"; exit 1; }
           if [ "$(chosen)" = free ]; then echo "$seat is set to free"; exit 1; fi
           who=$(training)
           if [ -n "$who" ]; then echo "not starting $seat: $who has the card for training"; exit 1; fi
           who=$(other_user)
           if [ -n "$who" ]; then echo "not starting $seat: $who"; exit 1; fi
           ;;
-        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | keep <hours>h, HH:MM or always | train <folder> [name] | pause | resume | drop <name> | queue | try <folder> | untry]" >&2; exit 2 ;;
+        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | keep <hours>h, HH:MM or always | train <folder> [name] | pause | resume | drop <name> | queue | try <folder> | untry | play | end-game]" >&2; exit 2 ;;
       esac
     '';
   };
@@ -756,11 +832,6 @@ in
               type = lib.types.str;
               description = "The model server, stopped for a run and started after it.";
             };
-            gate = lib.mkOption {
-              type = lib.types.listOf lib.types.str;
-              default = [ ];
-              description = "A command that fails while the card belongs to something that comes first.";
-            };
             switch = lib.mkOption {
               type = lib.types.str;
               default = "";
@@ -780,6 +851,24 @@ in
               default = "";
               example = "8000";
               description = "The host side of `docker run -p` that a tried model takes, as the unit's own.";
+            };
+          };
+        }
+      );
+    };
+    games = lib.mkOption {
+      default = { };
+      description = "Cards that games may take. modules/nixos/games fills this in.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            name = lib.mkOption {
+              type = lib.types.str;
+              description = "What the gaming units start with: <name>-gaming.target.";
+            };
+            gate = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              description = "A command that fails while a game has, or is getting, the card.";
             };
           };
         }
@@ -809,7 +898,7 @@ in
     assertions = [
       {
         assertion = seats != [ ];
-        message = "fleet.gpuServe: ${config.networking.hostName} has no card in lib/seat-models.nix";
+        message = "fleet.gpuServe: ${config.networking.hostName} has no card in lib/seat-models.nix, or with games";
       }
       {
         assertion = trainers == [ ] || byUuid || lib.length allHere == 1;

@@ -183,15 +183,15 @@ final class Panel {
 
     func play(_ card: Catalog.Card) {
         let s = seat(card.id)
-        let go: @MainActor (Bool) -> Void = { yes in self.act(card.id, "Getting \(card.host) ready…", "amon-din", [], env: yes ? ["YES": "1"] : [:]) }
+        let go: @MainActor (Bool) -> Void = { yes in self.act(card.id, "Getting \(card.title) ready…", "amon-din", [card.id], env: yes ? ["YES": "1"] : [:]) }
         if s?.mode == "training", s?.managed == true {
-            question = Question(title: "Play on \(card.host)?", text: "\(s?.name ?? "A run") is training there. It saves first, which can take 15 minutes, and carries on after the game.", yes: "Save and play") { go(true) }
+            question = Question(title: "Play on \(card.title)?", text: "\(s?.name ?? "A run") is training there. It saves first, which can take 15 minutes, and carries on after the game.", yes: "Save and play") { go(true) }
         } else { go(false) }
     }
 
     func endGame(_ card: Catalog.Card) {
-        question = Question(title: "End the game on \(card.host)?", text: "This disconnects anyone who is playing. The card goes back to its model, or to training that was waiting.", yes: "End the game") {
-            self.act(card.id, "Ending the game…", "amon-din-serve", [])
+        question = Question(title: "End the game on \(card.title)?", text: "This disconnects anyone who is playing. The card goes back to its model, or to training that was waiting.", yes: "End the game") {
+            self.act(card.id, "Ending the game…", "amon-din-seat", [card.id, "end-game"])
         }
     }
 

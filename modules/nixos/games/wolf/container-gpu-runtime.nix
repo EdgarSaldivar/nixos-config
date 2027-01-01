@@ -2,13 +2,14 @@
   config,
   lib,
   pkgs,
+  renderNode,
+  only,
   wolfContainerStatePath,
   wolfHostStatePath,
   wolfImage,
   wolfImagePins,
 }:
 let
-  renderNode = "/dev/dri/renderD128";
   nvidiaEglVendorFile = "/run/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json";
   wolfEglVendorFiles = "${nvidiaEglVendorFile}:/usr/share/glvnd/egl_vendor.d/50_mesa.json";
   nvidiaAllocatorHostPath = "/run/opengl-driver/lib/libnvidia-allocator.so.1";
@@ -19,6 +20,8 @@ let
   nvidiaToolkitTools = lib.getOutput "tools" nvidiaToolkit;
   nvidiaRuntime = lib.getExe' nvidiaToolkitTools "nvidia-container-runtime";
   docker = lib.getExe config.virtualisation.docker.package;
+  # NixOS writes this description of every card at boot.
+  cdiDir = "/var/run/cdi";
 in
 {
   inherit
@@ -27,7 +30,6 @@ in
     nvidiaEglVendorFile
     nvidiaSmi
     nvrtcLib
-    renderNode
     ;
 
   configuration = {
@@ -56,6 +58,15 @@ in
       [nvidia-container-runtime]
       mode = "cdi"
       runtimes = ["docker-runc", "runc", "crun"]
+    ''
+    # Only Wolf and the games it starts use this runtime. "All cards" means, for
+    # them, all of this kind, and below there is one.
+    + lib.optionalString (only != null) ''
+
+      [nvidia-container-runtime.modes.cdi]
+      default-kind = "fleet.games/gpu"
+    ''
+    + ''
 
       [nvidia-container-runtime-hook]
       path = "${lib.getExe' nvidiaToolkitTools "nvidia-container-runtime-hook"}"
@@ -64,6 +75,20 @@ in
       [nvidia-ctk]
       path = "${lib.getExe' nvidiaToolkit "nvidia-ctk"}"
     '';
+
+    systemd.services.nvidia-container-toolkit-cdi-generator.serviceConfig = lib.mkIf (only != null) {
+      ExecStartPost = pkgs.writeShellScript "games-cdi" ''
+        # ⛔ NEVER FAIL: Docker requires this unit, so a missing card would take
+        # the other card's models down too. Games alone then find no card.
+        cd ${cdiDir} || exit 0
+        ${lib.getExe pkgs.jq} --arg card ${only} '.kind = "fleet.games/gpu"
+          | .devices |= map(select(.name == $card) | .name = "all")
+          | if .devices == [] then error("no such card: " + $card) else . end' \
+          nvidia-container-toolkit.json > fleet-games.new \
+          && mv fleet-games.new fleet-games.json \
+          || rm -f fleet-games.new fleet-games.json
+      '';
+    };
 
     virtualisation.oci-containers = {
       backend = "docker";

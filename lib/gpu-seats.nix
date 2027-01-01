@@ -7,11 +7,23 @@
 # ⛔ CARDS ARE NAMED BY UUID, NEVER BY INDEX. PCI order has already changed on
 # this fleet when a drive was added.
 #
-# Adding a card is one entry here. What runs on it (units, health address) is
-# the host's own business and is set beside that host's configuration.
+# Adding a card is one entry here; what it serves and trains is another in
+# lib/seat-models.nix. docs/operations/gpu-seats.md has the steps, for a new
+# machine too.
+#
+# `games = true`: Play works on this card. Its machine imports modules/nixos/games,
+# and only one card of a machine can have it. `noGames` says why one never can.
 {
   # Read-only status, one service per host, tailnet only.
   port = 8003;
+
+  # Machines the Mac can wake (`mac`), or logs in to at another address than
+  # their tailnet name. Status and models always use that name. A machine that
+  # is not here is simply on, or does not answer.
+  hosts.nardol = {
+    address = "10.0.0.118";
+    mac = "1c:86:0b:3f:08:53";
+  };
 
   # In menu order.
   seats = [
@@ -20,6 +32,7 @@
       host = "nardol";
       card = "4090";
       uuid = "GPU-b5864669-d804-c2f5-e94b-60885d9012af";
+      games = true;
       # Files a job holds with flock while it owns the card. Held means busy,
       # whoever holds it; the menu names the job from its process or container.
       locks = [
@@ -32,6 +45,8 @@
       host = "erelas";
       card = "3090";
       uuid = "GPU-6dda6c74-00cd-a40f-442e-e952e7c54db1";
+      # pkgs/skipcore hides its bad core from CUDA alone. Games draw with Vulkan.
+      noGames = "its bad core is only hidden from CUDA, so a game could hang the whole machine";
       locks = [ "/home/edgar/ds-work-erelas/gpu.lock" ];
     }
     {

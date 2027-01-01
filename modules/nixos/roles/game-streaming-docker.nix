@@ -1,9 +1,6 @@
-# Validated only on nardol: this is a single-consumer role bundle named for the
-# game-streaming role, not a general Docker capability. Enabling Docker itself
-# is reusable, but /srv/docker and RequiresMountsFor assume nardol's layout,
-# where /srv is a directory on its encrypted root. Before a second host imports this module, parameterise
-# those paths and mount assumptions and decide whether the role's auto-pruning
-# policy is suitable there.
+# nardol's Docker, which its games and models share. It assumes nardol's layout,
+# where /srv is a directory on the encrypted root. Another machine with games
+# (modules/nixos/games) keeps the Docker it has.
 
 {
   virtualisation.docker = {
@@ -22,6 +19,8 @@
       flags = [ "--filter=until=720h" ];
     };
   };
+
+  systemd.tmpfiles.rules = [ "d /srv/docker 0710 root docker - -" ];
 
   # The contract in checks/nardol-gaming-contract.nix keeps this ordering, which
   # resolves to the root mount now that /srv is a plain directory.

@@ -15,15 +15,14 @@
   pkgs,
   lib ? pkgs.lib,
   # Overridable so someone else can point it at their own machine.
-  nardolIp ? "10.0.0.118",
-  nardolMac ? "1c:86:0b:3f:08:53",
   relayHost ? "pelargir",
   sshUser ? "edgar",
   # The servable models, shared with hosts/nixos/nardol/inference.nix. Passed as
   # an argument rather than imported so a recipient of this package can point it
-  # at their own list — the same reason the host and MAC above are arguments.
+  # at their own list.
   profiles ? import ../lib/inference-profiles.nix,
-  # Every GPU the menu shows, shared with modules/nixos/fleet/gpu-seats.nix.
+  # Every GPU the menu shows, and how to reach and wake its machine, shared with
+  # modules/nixos/fleet/gpu-seats.nix.
   gpuSeats ? import ../lib/gpu-seats.nix,
   # What the cards outside nardol can serve, shared with gpu-serve.nix.
   seatModels ? import ../lib/seat-models.nix,
@@ -54,7 +53,13 @@ let
     .${e} or e;
   onEngine = m: lib.optionalString (engineOf m != "") " · ${engineOf m}";
 
+  nardolIp = gpuSeats.hosts.nardol.address;
+  # The card whose models are switched with nardol-model, from `profiles`. Any
+  # other, in nardol too, has its list in lib/seat-models.nix.
+  ofNardol = s: s.id == "nardol-4090";
   seatList = map (s: { inherit (s) id host card; }) gpuSeats.seats;
+  # The cards with games, in menu order. Play without a card is the first.
+  playing = lib.filter (s: s.games or false) gpuSeats.seats;
   labels = lib.mapAttrs (_: p: p.label) (
     lib.foldl' (all: s: all // s.models) profiles.profiles (lib.attrValues seatModels)
   );
@@ -68,7 +73,7 @@ let
   # model whose window holds an agent's work. Pin Collector's 16k reader is not one.
   forOpencode = lib.filter (
     s:
-    s.host == "nardol"
+    ofNardol s
     || lib.any (m: m.maxModelLen or 0 >= 65536) (lib.attrValues (seatModels.${s.id}.models or { }))
   ) gpuSeats.seats;
   # Everything that does not change while the cards work, for the Mac app.
@@ -79,13 +84,13 @@ let
       cards = map (
         s:
         let
-          nardol = s.host == "nardol";
-          default = if nardol then profiles.default else seatModels.${s.id}.default or null;
-          models = if nardol then profiles.profiles else seatModels.${s.id}.models or { };
+          default = if ofNardol s then profiles.default else seatModels.${s.id}.default or null;
+          models = if ofNardol s then profiles.profiles else seatModels.${s.id}.models or { };
         in
         {
           inherit (s) id host card;
-          games = nardol;
+          games = s.games or false;
+          wakes = gpuSeats.hosts.${s.host}.mac or null != null;
           note = seatModels.${s.id}.note or null;
           fallback = default;
           models = map (name: {
@@ -119,11 +124,12 @@ let
       }
       // lib.mapAttrs (_: s: lib.attrNames s.models) (lib.filterAttrs (_: s: s.models != { }) seatModels);
       opencode = map (s: s.id) forOpencode;
+      games = map (s: s.id) playing;
+      wakes = lib.attrNames (lib.filterAttrs (_: h: h ? mac) gpuSeats.hosts);
     };
     cards = amonDinSeats;
     seat = amonDinSeat;
-    play = nardolPlay;
-    serve = amonDinServe;
+    inherit play;
     sync = amonDinOpencodeSync;
   };
 
@@ -236,6 +242,8 @@ let
         --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} \
         --argjson defaults ${lib.escapeShellArg (builtins.toJSON defaults)} \
         --arg act ${amonDinSeat}/bin/amon-din-seat \
+        --arg play ${play}/bin/amon-din \
+        --argjson games ${lib.escapeShellArg (builtins.toJSON (map (s: s.id) playing))} \
         --argjson notes ${
           lib.escapeShellArg (
             builtins.toJSON (lib.mapAttrs (_: s: s.note) (lib.filterAttrs (_: s: s ? note) seatModels))
@@ -288,6 +296,10 @@ let
             "--\($s.host) is off, Tailscale is not connected, or its status service is down | color=secondaryLabelColor size=11"
           else
             "--\($r | readings) | color=secondaryLabelColor size=11",
+            (if $games | index($s.id) | not then empty
+              elif $r.mode == "gaming" then "--End the game | bash=\($act) param1=\($s.id) param2=end-game terminal=false refresh=true sfimage=stop.fill"
+              elif $r.managed or (["serving", "loading", "failed", "free"] | index($r.mode)) then "--Play | bash=\($play) param1=\($s.id) terminal=false refresh=true sfimage=gamecontroller"
+              else empty end),
             (if $r.managed then "--Pause training (saves first) | bash=\($act) param1=\($s.id) param2=pause terminal=false refresh=true sfimage=pause.fill" else empty end),
             (if $r.paused then "--Carry on training · \($r.paused | clean) | bash=\($act) param1=\($s.id) param2=resume terminal=false refresh=true sfimage=play.fill" else empty end),
             (if $r.paused and $r.paused_why then "--It was paused because \($r.paused_why | clean) | color=secondaryLabelColor size=11" else empty end),
@@ -323,27 +335,28 @@ let
     '';
   };
 
-  # Change what one card outside nardol serves, or trains on any of them. SSH, because a person clicked;
-  # the card list above never does.
+  # Change what one card does, except starting a game (`play` below) and nardol's
+  # own models (amon-din-model). SSH, because a person clicked; the card list
+  # above never does.
   amonDinSeat = pkgs.writeShellApplication {
     name = "amon-din-seat";
     runtimeInputs = wakeInputs;
     text = ''
       set -euo pipefail
-      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | keep <hours>h, HH:MM or always | train <run> | pause | resume | try <run> | untry}"; verb="''${2:?serve, free, restore, keep, train, pause, resume, try or untry}"; what="''${3:-}"
+      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | keep <hours>h, HH:MM or always | train <run> | pause | resume | try <run> | untry | end-game}"; verb="''${2:?serve, free, restore, keep, train, pause, resume, try, untry or end-game}"; what="''${3:-}"
       case "$seat" in
       ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") (
-        lib.filter (s: seatModels ? ${s.id}) gpuSeats.seats
+        lib.filter (s: seatModels ? ${s.id} || s.games or false) gpuSeats.seats
       )}
         *) echo "no such card: $seat" >&2; exit 2 ;;
       esac
-      case "$verb" in serve | free | restore | keep | train | pause | resume | try | untry) ;; *) echo "bad action" >&2; exit 2 ;; esac
+      case "$verb" in serve | free | restore | keep | train | pause | resume | try | untry | end-game) ;; *) echo "bad action" >&2; exit 2 ;; esac
       # It goes into a command line on the host.
       [[ "$what" =~ ^([A-Za-z0-9][A-Za-z0-9.:_-]{0,47})?$ ]] || { echo "bad name" >&2; exit 2; }
       ${wakeLib}
-      [ "$host" != nardol ] || wake_nardol
+      wake "$host"
       notify "$seat: $verb $what..."
-      if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $what" 2>&1); then
+      if out=$(ssh_n "sudo seatctl $seat $verb $what" 2>&1); then
         notify "$out"
       else
         alert "Could not change $seat" "''${out//\"/}"; exit 1
@@ -397,10 +410,7 @@ let
       CARD=''${OPENCODE_CARD:-$(pref opencode_card)}; CARD=''${CARD:-nardol-4090}
       case "$CARD" in
       ${lib.concatMapStringsSep "\n" (
-        s:
-        "  ${s.id}) url=${cardUrl s}/v1; ask=${
-            if s.host == "nardol" then "http://$HOST:8000" else cardUrl s
-          } ;;"
+        s: "  ${s.id}) url=${cardUrl s}/v1; ask=${if ofNardol s then "http://$HOST:8000" else cardUrl s} ;;"
       ) forOpencode}
         *) echo "amon-din-opencode-sync: OpenCode cannot use '$CARD'" >&2; exit 1 ;;
       esac
@@ -546,15 +556,18 @@ let
     '';
   };
 
-  # Shell shared by every action that needs nardol awake before it can SSH in:
-  # serve, model switch and restore. One copy, so a wake fix lands everywhere.
-  # See nardolPlay below for the measurements behind the relay and deadline.
+  # Shell shared by every action that goes to a machine by SSH: where it is, and
+  # waking it first when it can sleep (`hosts` in lib/gpu-seats.nix). One copy, so
+  # a wake fix lands everywhere.
+  #
+  # Precedence for nardol: environment (scripting) > config file (the UI) >
+  # build-time default.
   wakeLib = ''
     CFG="$HOME/.config/amon-din/config"
     pref() { [ -f "$CFG" ] && sed -n "s/^$1=//p" "$CFG" | head -1 || true; }
-    NARDOL=''${NARDOL:-$(pref host)}; NARDOL=''${NARDOL:-${nardolIp}}
-    MAC=''${MAC:-$(pref mac)};        MAC=''${MAC:-${nardolMac}}
     RELAY=''${RELAY:-$(pref relay)};  RELAY=''${RELAY:-${relayHost}}
+    # S3 resume measured at 6-10s; S5 cold boot including Tang unlock at 58s.
+    # 180 leaves headroom for a cold boot that also fscks or waits on DHCP.
     DEADLINE=''${DEADLINE:-180}
     say() { printf '%s\n' "$*" >&2; }
     notify() { /usr/bin/osascript -e "display notification \"$1\" with title \"Amon Dîn\"" >/dev/null 2>&1 || true; }
@@ -564,19 +577,45 @@ let
       notify() { echo "$1"; }
       alert() { echo "$1: $2" >&2; }
     fi
-    ssh_n() { ssh -o ConnectTimeout=4 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$NARDOL" "$@"; }
-    wake_nardol() {
+    # Where a machine answers, and the address that wakes it, if anything does.
+    reach() {
+      ADDR=$1 WAKES=
+      case "$1" in
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (
+        host: h: "    ${host}) ADDR=${h.address or host} WAKES=${h.mac or ""} ;;"
+      ) gpuSeats.hosts
+    )}
+      esac
+      if [ "$1" = nardol ]; then
+        local a
+        a=''${NARDOL:-$(pref host)}; ADDR=''${a:-$ADDR}
+        a=''${MAC:-$(pref mac)}; WAKES=''${a:-$WAKES}
+      fi
+    }
+    ssh_n() { ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$ADDR" "$@"; }
+    # Returns at once for a machine that nothing wakes: what follows says if it is off.
+    wake() {
+      reach "$1"
+      [ -n "$WAKES" ] || return 0
       ssh_n true 2>/dev/null && return 0
-      say "waking nardol..."; notify "Waking nardol..."
-      wakeonlan "$MAC" >/dev/null 2>&1 || true
-      wakeonlan -i 10.0.0.255 "$MAC" >/dev/null 2>&1 || true
+      say "waking $1..."; notify "Waking $1..."
+      wakeonlan "$WAKES" >/dev/null 2>&1 || true
+      wakeonlan -i 10.0.0.255 "$WAKES" >/dev/null 2>&1 || true
+      # ⚠️ BACKGROUNDED DELIBERATELY. Measured 2026-09-12: running this inline
+      # turned a 6s wake into 25s of wall time, because resolving wakeonlan on
+      # the relay is slow. Redundancy must not sit on the critical path of the
+      # thing it is backing up; the poll below is what decides success.
       ( ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$RELAY" \
-          "wakeonlan $MAC >/dev/null 2>&1 || nix run --quiet nixpkgs#wakeonlan -- $MAC >/dev/null 2>&1" \
+          "wakeonlan $WAKES >/dev/null 2>&1 || nix run --quiet nixpkgs#wakeonlan -- $WAKES >/dev/null 2>&1" \
           >/dev/null 2>&1 || true ) &
+      local start
       start=$(date +%s)
       until ssh_n true 2>/dev/null; do
         if [ $(( $(date +%s) - start )) -ge "$DEADLINE" ]; then
-          alert "Nardol did not wake" "No answer within ''${DEADLINE}s."; return 1
+          # Powered off, wake-on-LAN also needs ErP Ready disabled in the
+          # firmware (hosts/nixos/nardol/default.nix).
+          alert "$1 did not wake" "No answer within ''${DEADLINE}s."; return 1
         fi
         sleep 2
       done
@@ -597,7 +636,7 @@ let
     text = ''
       set -euo pipefail
       ${wakeLib}
-      wake_nardol
+      wake nardol
       say "preparing inference..."
       if out=$(ssh_n 'sudo nardol-model serve' 2>&1); then
         notify "$out"
@@ -607,143 +646,52 @@ let
     '';
   };
 
-  nardolPlay = pkgs.writeShellApplication {
+  # Play on a card with games: wake its machine if it sleeps, ask before a
+  # training run has to stop, and let the machine do the rest (`seatctl <card>
+  # play`, modules/nixos/fleet/gpu-serve.nix).
+  play = pkgs.writeShellApplication {
     name = "amon-din";
-    runtimeInputs = with pkgs; [
-      openssh
-      wakeonlan
-      coreutils
-      gnused
-    ];
+    runtimeInputs = wakeInputs;
     text = ''
       set -euo pipefail
+      card=${lib.escapeShellArg (lib.head (playing ++ [ { id = ""; } ])).id}
+      for a in "$@"; do
+        case "$a" in
+          serve) exec ${amonDinServe}/bin/amon-din-serve ;;
+          --no-launch) LAUNCH=0 ;;
+          *) card=$a ;;
+        esac
+      done
+      case "$card" in
+      ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") playing}
+        *) echo "usage: amon-din [<card>] [--no-launch]; cards with games: ${
+          lib.concatMapStringsSep " " (s: s.id) playing
+        }" >&2; exit 2 ;;
+      esac
+      ${wakeLib}
+      LAUNCH=''${LAUNCH:-$(pref launch_moonlight)}
 
-      if [ "''${1:-}" = "serve" ]; then
-        exec ${amonDinServe}/bin/amon-din-serve
-      fi
-
-      CFG="$HOME/.config/amon-din/config"
-      pref() { [ -f "$CFG" ] && sed -n "s/^$1=//p" "$CFG" | head -1 || true; }
-      # Precedence: environment (scripting) > config file (the UI) > build-time
-      # default. A recipient of this package retargets it without rebuilding.
-      NARDOL=''${NARDOL:-$(pref host)}; NARDOL=''${NARDOL:-${nardolIp}}
-      MAC=''${MAC:-$(pref mac)};        MAC=''${MAC:-${nardolMac}}
-      RELAY=''${RELAY:-$(pref relay)};  RELAY=''${RELAY:-${relayHost}}
-      # S3 resume measured at 6-10s; S5 cold boot including Tang unlock at 58s.
-      # 180 leaves headroom for a cold boot that also fscks or waits on DHCP.
-      DEADLINE=''${DEADLINE:-180}
-
-      # Preferences, shared with the menu bar plugin. Environment still wins so
-      # the CLI stays scriptable and testable regardless of the GUI's settings.
-      CFG="$HOME/.config/amon-din/config"
-      pref() { [ -f "$CFG" ] && sed -n "s/^$1=//p" "$CFG" | head -1 || echo "$2"; }
-      LAUNCH=''${LAUNCH:-$(pref launch_moonlight 1)}
-      [ "''${1:-}" = "--no-launch" ] && LAUNCH=0
-
-      say() { printf '%s\n' "$*" >&2; }
-      ssh_n() { ssh -o ConnectTimeout=4 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new "${sshUser}@$NARDOL" "$@"; }
-
-      if ssh_n true 2>/dev/null; then
-        say "nardol is already up."
-      else
-        say "waking nardol..."
-        wakeonlan "$MAC" >/dev/null 2>&1 || true
-        wakeonlan -i 10.0.0.255 "$MAC" >/dev/null 2>&1 || true
-        # Redundant path; see the note above about why it is not load-bearing.
-        # ⚠️ BACKGROUNDED DELIBERATELY. Measured 2026-09-12: running this inline
-        # turned a 6s wake into 25s of wall time, because resolving wakeonlan on
-        # the relay is slow. Redundancy must not sit on the critical path of the
-        # thing it is backing up — the direct send above has already gone out,
-        # and the poll below is what actually decides success.
-        (
-          ssh -o ConnectTimeout=6 -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$RELAY" \
-            "wakeonlan $MAC >/dev/null 2>&1 || nix run --quiet nixpkgs#wakeonlan -- $MAC >/dev/null 2>&1" \
-            >/dev/null 2>&1 || true
-        ) &
-
-        start=$(date +%s)
-        until ssh_n true 2>/dev/null; do
-          if [ $(( $(date +%s) - start )) -ge "$DEADLINE" ]; then
-            say "nardol did not come up within ''${DEADLINE}s."
-            say "  If it is powered off, wake-on-LAN needs ErP Ready disabled in firmware"
-            say "  (see hosts/nixos/nardol/default.nix). If it is suspended, check that"
-            say "  the magic packet reaches the wired segment."
-            exit 1
-          fi
-          sleep 2
-        done
-        say "  up after $(( $(date +%s) - start ))s"
-      fi
-
-      # ⛔ DEMAND A FRESH VERIFICATION — via the VERIFIER, never the gate.
-      #
-      # Polling `systemctl is-active nardol-gaming-readiness` is worthless: it is
-      # RemainAfterExit=true and reports active from whenever it last ran, so it
-      # would answer "ready" instantly on a host whose GPU came back from suspend
-      # broken. It also covers the window measured 2026-09-12 where SSH answers
-      # several seconds before post-resume verification has finished.
-      #
-      # But restarting that gate is worse than useless, and this script did it
-      # briefly. docker-wolf has Requires=nardol-gaming-readiness.service, and
-      # systemd propagates a stop across Requires — restarting the gate tore Wolf
-      # down (PID 27205 -> 27831) and this script printed "Wolf is not running"
-      # and restarted it. On an idle host that is wasted time; run mid-session it
-      # would kill the stream.
-      #
-      # nardol-gaming-verify runs the identical assertions with nothing depending
-      # on it, so it is safe at any moment. See
-      # hosts/nixos/nardol/wolf/readiness-assertions.nix.
-      # ⛔ CLAIM THE GPU BEFORE VERIFYING IT, OR THE VERIFY IS MEANINGLESS.
-      #
-      # nardol-gaming.target is what actually arbitrates: it Conflicts= the
-      # inference unit, and nardol-gpu-handover runs before it to PROVE the
-      # driver reported the VRAM back rather than assuming a stopped container
-      # freed it. Nothing else in the fleet starts this target — for a long time
-      # nothing did at all, so the whole handover never ran on the real play
-      # path and a game launched while the model held ~20 GB would have hit
-      # CUDA OOM with nothing in the logs blaming inference.
-      #
-      # Starting the target BLOCKS until the handover succeeds, so a failure
-      # here is a refusal to start gaming, which is the correct outcome: a
-      # half-released GPU is worse than a late one.
-      # A training run is hours of work, so ask. The handover then waits for it
-      # to save, and it carries on when gaming mode ends. YES=1 skips the question.
-      run=$(ssh_n 'sudo seatctl nardol-4090 training-now' 2>/dev/null || true)
+      wake "$host" || exit 1
+      # A training run is hours of work, so ask. It saves before the game, and
+      # carries on when gaming mode ends. YES=1 skips the question.
+      run=$(ssh_n "sudo seatctl $card training-now" 2>/dev/null || true)
       run=$(printf '%s' "$run" | tr -cd 'A-Za-z0-9._-')
       if [ -n "$run" ]; then
-        if [ "''${YES:-0}" != 1 ] && ! /usr/bin/osascript -e "display dialog \"$run is training on nardol. Save it and play? It carries on when you end gaming mode.\" with title \"Amon Dîn\" buttons {\"Cancel\", \"Save and play\"} default button 2 cancel button 1" >/dev/null 2>&1; then
+        if [ "''${YES:-0}" != 1 ] && ! /usr/bin/osascript -e "display dialog \"$run is training on $card. Save it and play? It carries on when you end gaming mode.\" with title \"Amon Dîn\" buttons {\"Cancel\", \"Save and play\"} default button 2 cancel button 1" >/dev/null 2>&1; then
           say "$run keeps training; not starting a game."
           exit 0
         fi
         say "saving $run (up to 15 minutes)..."
       fi
-      say "claiming the GPU for gaming..."
-      if ! ssh_n 'sudo systemctl start nardol-gaming.target' 2>/dev/null; then
-        ssh_n 'systemctl status nardol-gpu-handover --no-pager -n 15' 2>/dev/null || true
-        # The handover already stopped the model. Only when it is known to have
-        # failed: a dropped connection is not a failed start.
-        if ssh_n 'systemctl is-failed --quiet nardol-gpu-handover && sudo nardol-model serve' >/dev/null 2>&1; then
-          say "could not start gaming mode: something still holds the GPU. The model is back."
-        else
-          say "could not start gaming mode: something still holds the GPU."
-        fi
+      say "getting $card ready..."
+      if ! out=$(ssh_n "sudo seatctl $card play" 2>&1); then
+        say "$out"
+        out=$(tail -n 1 <<<"$out")
+        alert "No game on $card" "''${out//[\"\\]/}"
         exit 1
       fi
-
-      say "verifying the GPU..."
-      if ! ssh_n 'sudo systemctl start --wait nardol-gaming-verify' 2>/dev/null; then
-        say "GPU readiness FAILED — nardol is awake but cannot be trusted to encode."
-        ssh_n 'systemctl status nardol-gaming-verify --no-pager -n 15' 2>/dev/null || true
-        exit 1
-      fi
-
-      if ! ssh_n 'systemctl is-active --quiet docker-wolf' 2>/dev/null; then
-        say "Wolf is not running; starting it..."
-        ssh_n 'sudo systemctl start docker-wolf' || { say "could not start Wolf"; exit 1; }
-      fi
-
-      say "nardol is ready."
-      if [ "$LAUNCH" = "1" ]; then
+      say "$out"
+      if [ "''${LAUNCH:-1}" = 1 ]; then
         open -a Moonlight 2>/dev/null || say "  (Moonlight not installed; launch your client manually)"
       fi
     '';
@@ -947,7 +895,12 @@ let
       fi
       echo "---"
 
-      echo "Play | bash=${nardolPlay}/bin/amon-din terminal=false refresh=true"
+      ${lib.concatMapStringsSep "\n" (
+        s:
+        ''echo "Play${
+          lib.optionalString (lib.length playing > 1) " on ${s.host} ${s.card}"
+        } | bash=${play}/bin/amon-din param1=${s.id} terminal=false refresh=true"''
+      ) playing}
       case "$state" in
         ready|busy|loading|training) ;;
         gaming) echo "Serve inference (ends the game) | bash=${amonDinServe}/bin/amon-din-serve terminal=false refresh=true" ;;
@@ -1074,7 +1027,7 @@ let
       # Tried-profile names arrive from the lease's JSON; never let one become shell.
       [[ "$WANT" =~ ^[a-z0-9][a-z0-9.-]{0,39}$ ]] || { echo "bad profile name" >&2; exit 2; }
       ${wakeLib}
-      wake_nardol
+      wake nardol
       notify "Switching to $WANT..."
       # The menu now ticks what nardol reports serving; this local record only
       # labels the menu while nardol is asleep. Written after the host accepts.
@@ -1100,6 +1053,7 @@ let
     text = ''
       set -uo pipefail
       ${wakeLib}
+      reach nardol
       osa() { /usr/bin/osascript "$@" 2>/dev/null; }
       if [ "''${1:-}" = --forget ]; then
         n="''${2:-}"
@@ -1113,7 +1067,7 @@ let
       if ! [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
         alert "Not a model id" "Expected org/repo, got: $repo"; exit 2
       fi
-      wake_nardol
+      wake nardol
       notify "Downloading $repo… (the menu updates when it is serving)"
       if out=$(ssh_n "sudo nardol-model try $repo" 2>&1); then
         notify "$(tail -1 <<<"$out")"
@@ -1130,7 +1084,7 @@ let
     text = ''
       set -euo pipefail
       ${wakeLib}
-      wake_nardol
+      wake nardol
       notify "Restoring the default model..."
       if out=$(ssh_n 'sudo nardol-model restore' 2>&1); then
         notify "$out"
@@ -1154,7 +1108,7 @@ let
 in
 {
   # kebab-case so `nix run .#amon-din` reads naturally.
-  amon-din = nardolPlay;
+  amon-din = play;
   amon-din-status = amonDinStatus;
   amon-din-menubar = amonDinPlugin;
   amon-din-sleep = sleepNow;
