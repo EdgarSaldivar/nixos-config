@@ -1,12 +1,12 @@
 # Nardol Steam tools image
 
 This is a thin, game-agnostic maintenance layer on the exact Games-on-Whales
-Steam image selected by `../wolf/image-config-policy.nix`. It adds tools that would otherwise vanish
+Steam image selected by `modules/nixos/games/wolf/image-config-policy.nix`. It adds tools that would otherwise vanish
 when Wolf deletes a child container. It does not contain games, mods, Steam or
 Nexus credentials, Wine/Proton builds, or NVIDIA drivers.
 
 Wolf selects the published image only through the immutable digest recorded in
-`../wolf/image-config-policy.nix`; the full-commit tag is retained solely as its reviewable build
+`modules/nixos/games/wolf/image-config-policy.nix`; the full-commit tag is retained solely as its reviewable build
 identity. Never deploy a mutable custom tag.
 
 ## Included capabilities
@@ -143,8 +143,8 @@ For a future update:
 2. Copy its reported `ghcr.io/edgarsaldivar/nardol-steam-tools@sha256:...`
    reference; do not deploy the `git-...` tag.
 3. Update the full-commit tag, digest, and explicit prior-digest migration in
-   `../wolf/image-config-policy.nix`, then update the Steam template key in
-   `../wolf-config.template.toml`.
+   `modules/nixos/games/wolf/image-config-policy.nix`, then update the Steam template key in
+   `modules/nixos/games/wolf-config.template.toml`.
 4. Run `nix flake check`, deploy, and repeat the Moonlight, game,
    Protontricks-GUI, prefix-persistence, and child-recreation smoke tests.
 

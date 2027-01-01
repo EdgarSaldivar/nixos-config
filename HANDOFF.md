@@ -60,7 +60,7 @@ The resulting composition roots are intentionally small:
 - `hosts/nixos/pelargir/manifests.nix`: 188 lines
 - `hosts/nixos/pelargir/secrets.nix`: 11 lines
 - `hosts/nixos/minas-tirith/traefik-routes.nix`: 45 lines
-- `hosts/nixos/nardol/wolf.nix`: 45 lines
+- `hosts/nixos/nardol/wolf.nix` (since moved to `modules/nixos/games`): 45 lines
 - `hosts/nixos/minas-tirith/scripts/ingress-acceptance.py`: 9 lines
 
 ## Verification evidence

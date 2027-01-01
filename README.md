@@ -72,7 +72,7 @@ in front of the user. On an always-awake host the Pi transcribes *while* nardol
 wakes.
 
 Inference and gaming cannot coexist — 24 GB holds one or the other, and consumer
-cards have no MIG. [`gaming-arbitration.nix`](hosts/nixos/nardol/gaming-arbitration.nix)
+cards have no MIG. [`handover.nix`](modules/nixos/games/handover.nix)
 makes a running game win, and proves the GPU is actually released before a
 session starts rather than assuming that a stopped container means free VRAM.
 

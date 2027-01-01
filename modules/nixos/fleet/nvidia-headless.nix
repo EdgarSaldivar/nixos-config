@@ -110,7 +110,7 @@ in
     };
 
     # GPU passthrough into containers (Wolf and inference on nardol). NixOS
-    # generates a CDI device specification; nardol's wolf.nix also retains the
+    # generates a CDI device specification; modules/nixos/games also retains the
     # compatibility runtime that Wolf stable writes into its child-container
     # requests.
     hardware.nvidia-container-toolkit.enable = true;

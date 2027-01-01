@@ -21,11 +21,12 @@
     ./recovery.nix
     # Cores stay out of their deepest idle state; a workaround for idle freezes.
     ./cpu-idle.nix
-    ./wolf.nix
+    # Games on the 4090 (`games` in lib/gpu-seats.nix), and the Mac's microphone in them.
+    ../../../modules/nixos/games
+    ./client-microphone.nix
 
     ../../../modules/nixos/roles/game-streaming-docker.nix
     ../../../modules/nixos/fleet/disk-health.nix
-    ../../../modules/nixos/roles/game-streaming.nix
     # ⛔ NO AUTOMATIC SLEEP. nardol never suspends itself; the owner decided it.
     #
     # The idle-suspend loop was switched off on 2026-09-26 after it suspended
@@ -40,7 +41,8 @@
     ./inference-lease.nix
     ../../../modules/nixos/fleet/gpu-seats.nix
     ../../../modules/nixos/fleet/gpu-serve.nix
-    ./gaming-arbitration.nix
+    # Holds off a sleep while the model answers someone.
+    ./inference-inhibit.nix
     # Off unless nardol.dungeonScriberWorker.enable; see its header.
     ./dungeon-scriber-worker.nix
     # The archive enclosure and its SMB share; optional to the boot.
@@ -67,10 +69,18 @@
     enable32Bit = true;
   };
 
-  nardol.eglantine = {
+  fleet.games.eglantine = {
     enable = true;
     image = "ghcr.io/edgarsaldivar/nardol-eglantine-wolf@sha256:8cbd038f81b10aed4a60584bf6a300d13ad4df901330b3d14e4a376f88f7a17f";
   };
+
+  assertions = [
+    {
+      assertion =
+        config.fileSystems."/".device == "/dev/mapper/nardol-root" && !(config.fileSystems ? "/srv");
+      message = "nardol: Wolf state under /srv requires the encrypted root filesystem.";
+    }
+  ];
 
   networking.hostName = "nardol";
   networking.useNetworkd = true;
@@ -97,7 +107,7 @@
   };
 
   # The card's training queue. It stops the model for a run and waits for games;
-  # ./gaming-arbitration.nix stops it, after it has saved, when a game starts.
+  # modules/nixos/games stops it, after it has saved, when a game starts.
   fleet.gpuServe = {
     enable = true;
     external.nardol-4090 = {
@@ -106,11 +116,7 @@
       # By its installed path: it calls seatctl, so each cannot hold the other's.
       switch = "/run/current-system/sw/bin/nardol-model";
       default = (import ../../../lib/inference-profiles.nix).default;
-      gate = [
-        "${pkgs.bash}/bin/bash"
-        "${./inference-gaming-gate.sh}"
-        "${pkgs.systemd}/bin/systemctl"
-      ];
+      inherit (config.fleet.games) gate;
     };
   };
 
@@ -173,7 +179,7 @@
       # written for WakeOnLan and was silently deciding the interface name as a
       # side effect.
       #
-      # ⚠️ That matters because the VBAN firewall rule in wolf.nix matches
+      # ⚠️ That matters because the VBAN firewall rule in client-microphone.nix matches
       # `-i eth0`. Adding a NamePolicy here, or deleting this link, renames the card
       # to enp9s0 and that rule stops matching -- silently: iptables accepts the
       # rule, it simply never fires, VBAN packets fall through to

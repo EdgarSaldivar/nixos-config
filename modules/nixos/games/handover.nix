@@ -12,13 +12,12 @@
 # What actually cannot coexist is a RUNNING GAME and a loaded model: 24 GB holds
 # one or the other, and consumer cards have no MIG to partition with.
 #
-# So Wolf stays up always. Starting nardol-gaming.target explicitly stops
+# So Wolf stays up always. Starting <host>-gaming.target explicitly stops
 # inference and claims the GPU; ordinary inference starts cannot stop the target.
 # `amon-din` starts that target before launching Moonlight.
-# Nothing drops it when the session ends: the idle loop that did went with
-# automatic sleep (see ./default.nix). `nardol-model serve` (amon-din's "Serve
-# inference") or `systemctl stop nardol-gaming.target` ends gaming mode, and
-# nardol-inference-restore below brings the model back.
+# Nothing drops it when the session ends. Ending the game in the Amon Dîn menu,
+# or `systemctl stop <host>-gaming.target`, ends gaming mode, and
+# <host>-inference-restore below brings the model back.
 {
   config,
   lib,
@@ -26,15 +25,17 @@
   ...
 }:
 let
-  cfg = config.nardol.inference;
-  # One unit for every profile and engine; see `containerName` in ./inference.nix.
-  inferenceUnit = "docker-${cfg.containerName}.service";
-  # The training queue (modules/nixos/fleet/gpu-serve.nix).
-  trainUnit = "gpu-train-nardol-4090.service";
+  cfg = config.fleet.games;
+  inherit (cfg) card name;
+  # The model server this card has, whoever declares it, or null.
+  inferenceUnit = (config.fleet.gpuSeats.seats.${card} or { }).inferenceUnit or null;
+  # The training queue (modules/nixos/fleet/gpu-serve.nix), where the card has one.
+  trains = config.systemd.services ? "gpu-train-${card}";
+  trainUnit = "gpu-train-${card}.service";
 in
-lib.mkIf cfg.enable {
-  systemd.targets.nardol-gaming = {
-    description = "Nardol is in gaming mode; the GPU belongs to Wolf";
+{
+  systemd.targets."${name}-gaming" = {
+    description = "${cfg.title} is in gaming mode; the GPU belongs to Wolf";
     # NixOS activation must neither start nor stop this explicit choice.
     # Target handling has two independent switch actions, so both hints are
     # required. They do not restrict manual systemctl start/stop.
@@ -56,14 +57,14 @@ lib.mkIf cfg.enable {
   # This waits for the driver to actually report the memory back, and fails
   # rather than proceeding on a timeout — a gaming session that refuses to start
   # is recoverable, a half-released GPU is a confusing mess.
-  systemd.services.nardol-gpu-handover = {
+  systemd.services."${name}-gpu-handover" = {
     description = "Prove the GPU is actually free before gaming starts";
-    requiredBy = [ "nardol-gaming.target" ];
-    partOf = [ "nardol-gaming.target" ];
-    before = [ "nardol-gaming.target" ];
+    requiredBy = [ "${name}-gaming.target" ];
+    partOf = [ "${name}-gaming.target" ];
+    before = [ "${name}-gaming.target" ];
     # On target stop, reverse ordering releases this claim before restore's
     # ExecStop asks systemd to start inference again.
-    after = [ "nardol-inference-restore.service" ];
+    after = [ "${name}-inference-restore.service" ];
     # ⛔ A switch must never restart this unit. The target requires it, and
     # systemd passes a stop on to whatever requires the stopped unit: a changed
     # script here would end gaming mode and load a model in the middle of a game.
@@ -93,7 +94,7 @@ lib.mkIf cfg.enable {
       # An activation may restart this helper while a game is already running.
       # The target has already completed its handover in that case; probing
       # for <1 GiB now would count the game's own VRAM and fail the activation.
-      if [ "$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value nardol-gaming.target)" = active ]; then
+      if [ "$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value ${name}-gaming.target)" = active ]; then
         echo "gaming target already active; GPU claim retained"
         exit 0
       fi
@@ -111,7 +112,7 @@ lib.mkIf cfg.enable {
         used=$((used - wolf))
         if [ "$procs" = "0" ] && [ "$used" -lt 1024 ]; then
           echo "GPU released: $used MiB in use besides Wolf's $wolf, no other compute processes"
-          ${config.fleet.gpuServe.command} nardol-4090 noted play || true
+          ${config.fleet.gpuServe.command} ${card} noted play || true
           exit 0
         fi
         echo "waiting for GPU: $procs compute process(es), $used MiB still allocated"
@@ -136,10 +137,10 @@ lib.mkIf cfg.enable {
   # systemd has no "on stop, start that other thing", so this is the idiomatic
   # shape: a unit that is PartOf the target, whose ExecStop runs when the target
   # goes away.
-  systemd.services.nardol-inference-restore = {
+  systemd.services."${name}-inference-restore" = {
     description = "Bring inference back when gaming mode ends";
-    partOf = [ "nardol-gaming.target" ];
-    wantedBy = [ "nardol-gaming.target" ];
+    partOf = [ "${name}-gaming.target" ];
+    wantedBy = [ "${name}-gaming.target" ];
     # ⛔ Before=, NOT After=, AND THE DIFFERENCE IS THE WHOLE MECHANISM.
     # Stop order is the reverse of start order. With After=, this unit stopped
     # BEFORE the target, so at ExecStop time the target still read "active" and
@@ -148,7 +149,7 @@ lib.mkIf cfg.enable {
     # leaving gaming. Before= makes this stop AFTER the target is already down,
     # so "is the target still active?" finally distinguishes "gaming ended"
     # from "somebody restarted this helper".
-    before = [ "nardol-gaming.target" ];
+    before = [ "${name}-gaming.target" ];
     # Left alone by a switch, like the handover above. The new ExecStop still
     # applies when this game ends: systemd rereads the unit without a restart.
     restartIfChanged = false;
@@ -156,7 +157,7 @@ lib.mkIf cfg.enable {
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${pkgs.coreutils}/bin/true";
-      ExecStop = pkgs.writeShellScript "nardol-inference-restore" ''
+      ExecStop = pkgs.writeShellScript "${name}-inference-restore" ''
         # ⛔ DO NOT RESURRECT INFERENCE DURING SHUTDOWN. Halting the machine also
         # stops the gaming target, which fires this ExecStop; without this guard
         # a reboot would start loading a 16 GB model on the way down.
@@ -176,10 +177,10 @@ lib.mkIf cfg.enable {
         # `systemctl restart nardol-inference-restore`, or an activation
         # restarting it because the unit changed, both fire this hook. Avoid
         # even queuing an inference start while gaming owns the GPU.
-        if ${pkgs.systemd}/bin/systemctl is-active --quiet nardol-gaming.target; then
+        if ${pkgs.systemd}/bin/systemctl is-active --quiet ${name}-gaming.target; then
           exit 0
         fi
-        ${config.fleet.gpuServe.command} nardol-4090 noted play-end || true
+        ${config.fleet.gpuServe.command} ${card} noted play-end || true
         # --no-block: this runs inside the target's own transaction, and waiting
         # on a unit that orders itself after that transaction deadlocks.
         # A run that the game interrupted carries on, and then the model's own
@@ -187,135 +188,6 @@ lib.mkIf cfg.enable {
         # to start one must not cost the other.
         ${pkgs.systemd}/bin/systemctl start --no-block ${trainUnit} || true
         exec ${pkgs.systemd}/bin/systemctl start --no-block ${inferenceUnit}
-      '';
-    };
-  };
-
-  # ⛔ A SERVING MODEL MUST BLOCK SUSPEND, or a suspend lands mid-request.
-  #
-  # nardol no longer suspends itself (see ./default.nix); this was written for
-  # the idle loop that did. It stays because a manual suspend is still possible,
-  # from `systemctl suspend` or amon-din's sleep command, and logind refuses one
-  # while this block inhibitor is held (./inference-lease.nix explains why that
-  # binds root too).
-  #
-  # ⛔ BUT HOLD IT ONLY WHILE A REQUEST IS IN FLIGHT. The container has
-  # autoStart, so an inhibitor held for the whole uptime would refuse every
-  # deliberate sleep. The server publishes /slots, where a slot with state != 0
-  # is processing — no request-lifecycle hook required, which is what made this
-  # impractical under vLLM.
-  #
-  # An idle-but-loaded model therefore does NOT block a sleep, and that is safe
-  # here specifically because suspend is S3 with the NVIDIA VRAM preservation
-  # this host already verifies: the weights survive the sleep and are still
-  # resident on resume. On a host without that, this would trade a wasted idle
-  # for a 40-second reload on every wake.
-  # ⛔ THE INHIBITOR MUST FOLLOW THE ENGINE, and for a while it did not.
-  #
-  # This was written bound to docker-vllm.service, before llama-cpp and
-  # ik-llama existed as options. Switching engine left it inactive — verified
-  # 2026-09-13, `systemctl is-active nardol-inference-inhibit` returning
-  # inactive while ik-llama served happily — which means the idle loop saw no
-  # inhibitor and was free to suspend the host in the middle of a request.
-  # There is one inference unit for every engine now, so the binding cannot
-  # drift; the busy probe below is what has to follow the engine instead.
-  systemd.services.nardol-inference-inhibit = {
-    description = "Hold a sleep inhibitor while inference has a request in flight";
-    bindsTo = [ inferenceUnit ];
-    after = [ inferenceUnit ];
-    wantedBy = [ inferenceUnit ];
-    serviceConfig = {
-      Type = "simple";
-      Restart = "always";
-      RestartSec = "5s";
-      ExecStart = pkgs.writeShellScript "nardol-inference-inhibit" ''
-        set -u
-        # ⛔ THE BUSY PROBE IS ENGINE-SPECIFIC AND GETTING IT WRONG NEVER ERRORS.
-        # /slots is a llama.cpp-family endpoint. Under vLLM it 404s, curl -f
-        # fails, and the fail-closed rule below then treats every poll as BUSY —
-        # so the inhibitor is held forever and the host never sleeps again,
-        # while every unit looks healthy. That is precisely the failure the
-        # idle-suspend container-name bug caused.
-        #
-        # The engine is a per-profile RUNTIME choice, so this cannot be decided
-        # at build time: each poll asks /slots first and, only if that fails,
-        # vLLM's /metrics — accepted only when it really is vLLM's Prometheus
-        # text. Neither answering is still "unknown", which still means busy.
-        base="http://127.0.0.1:${toString cfg.port}"
-
-        # Keep the inhibitor for this long after the last observed activity.
-        # Polling alone is racy: a request can arrive in the gap between two
-        # polls. The idle loop needs 15 consecutive idle minutes before it
-        # suspends anything, so a couple of minutes of hysteresis here costs no
-        # real sleep and closes the window.
-        grace=120
-
-        # ⛔ THE HELD INHIBITOR IS TRACKED IN A VARIABLE, NEVER A PIDFILE.
-        # A pidfile in /run outlives the process: systemd tears down the cgroup
-        # on stop, so the child dies and the file remains, and with
-        # Restart=always the next start would kill whatever pid had been
-        # recycled onto that number — as root. The script is long-lived, so a
-        # variable is both simpler and correct, and systemd reaps the child with
-        # the rest of the cgroup.
-        inhibitor=""
-
-        release() {
-          if [ -n "$inhibitor" ]; then
-            kill "$inhibitor" 2>/dev/null || true
-            inhibitor=""
-          fi
-        }
-        trap 'release; exit 0' TERM INT
-
-        last_busy=$(${pkgs.coreutils}/bin/date +%s)
-        while :; do
-          now=$(${pkgs.coreutils}/bin/date +%s)
-
-          # ⛔ FAIL CLOSED, AND "jq SAID FALSE" IS NOT PROOF OF IDLE.
-          # The first version of this only branched on curl's exit status, so a
-          # 200 carrying truncated JSON, an HTML error page, null, or a future
-          # /slots schema made jq fail — which read exactly like "all slots
-          # idle" and dropped the inhibitor 120s later. The server is least
-          # able to answer precisely when it is most loaded, so that inverted
-          # the safety property the comment claimed.
-          #
-          # Three outcomes, and ONLY a positively-proven idle may age the lock.
-          verdict=unknown
-          if body=$(${pkgs.curl}/bin/curl -sf -m 3 "$base/slots" 2>/dev/null); then
-            verdict=$(printf '%s' "$body" | ${pkgs.jq}/bin/jq -r '
-              if type == "array" and all(.[]; has("state") and (.state | type == "number"))
-              then (if any(.[]; .state != 0) then "busy" else "idle" end)
-              else "unknown" end' 2>/dev/null) || verdict=unknown
-          elif body=$(${pkgs.curl}/bin/curl -sf -m 3 "$base/metrics" 2>/dev/null); then
-            # vLLM publishes Prometheus text; a running request shows as a
-            # non-zero vllm:num_requests_running gauge. Labels sit between the
-            # name and the value, so the value is the LAST field.
-            running=$(printf '%s' "$body" \
-              | ${pkgs.gnugrep}/bin/grep -E '^vllm:num_requests_running' \
-              | ${pkgs.gawk}/bin/awk '{print $NF}' | ${pkgs.coreutils}/bin/head -1)
-            case "$running" in
-              "") verdict=unknown ;;
-              0|0.0|0.00) verdict=idle ;;
-              *) verdict=busy ;;
-            esac
-          fi
-          case "$verdict" in
-            idle) : ;;
-            *) last_busy=$now ;;
-          esac
-
-          if [ $((now - last_busy)) -lt $grace ]; then
-            # Re-take it if the child died for any reason, rather than assuming
-            # a pid we once recorded is still holding anything.
-            if [ -z "$inhibitor" ] || ! kill -0 "$inhibitor" 2>/dev/null; then
-              ${pkgs.systemd}/bin/systemd-inhibit --what=sleep --who=inference --why=serving --mode=block ${pkgs.coreutils}/bin/sleep infinity &
-              inhibitor=$!
-            fi
-          else
-            release
-          fi
-          ${pkgs.coreutils}/bin/sleep 2
-        done
       '';
     };
   };

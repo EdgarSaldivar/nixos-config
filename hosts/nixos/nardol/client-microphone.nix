@@ -1,9 +1,11 @@
+# The Mac's microphone into nardol's games, over the LAN (VBAN).
 {
   lib,
   pkgs,
+  ...
 }:
 let
-  vban = pkgs.callPackage ../vban.nix { };
+  vban = pkgs.callPackage ./vban.nix { };
   vbanClientAddress = "10.0.0.17";
   vbanPort = 6980;
   vbanStreamName = "Talkie";
@@ -127,22 +129,10 @@ in
     };
   };
 
-  # Wolf uses host networking. Expose only its documented GameStream ports;
-  # there is no blanket trusted interface or Docker-published-port bypass.
   networking.firewall = {
-    allowedTCPPorts = [
-      47984 # HTTPS
-      47989 # HTTP / pairing
-      48010 # RTSP
-    ];
-    allowedUDPPorts = [
-      47999 # control
-      48100 # video
-      48200 # audio
-    ];
     # VBAN carries raw microphone audio and has no authentication layer. Keep
     # it on the physical LAN and accept packets only from this Mac; do not add
-    # 6980 to the broad GameStream allowlist above.
+    # 6980 to the GameStream ports (modules/nixos/games).
     extraCommands = ''
       iptables -w -A nixos-fw \
         -i eth0 \

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-gate=${GATE_SCRIPT:-"$root/hosts/nixos/nardol/inference-gaming-gate.sh"}
+gate=${GATE_SCRIPT:-"$root/modules/nixos/games/inference-gaming-gate.sh"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 

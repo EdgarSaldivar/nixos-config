@@ -2,13 +2,13 @@
   config,
   lib,
   pkgs,
+  renderNode,
   wolfContainerStatePath,
   wolfHostStatePath,
   wolfImage,
   wolfImagePins,
 }:
 let
-  renderNode = "/dev/dri/renderD128";
   nvidiaEglVendorFile = "/run/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json";
   wolfEglVendorFiles = "${nvidiaEglVendorFile}:/usr/share/glvnd/egl_vendor.d/50_mesa.json";
   nvidiaAllocatorHostPath = "/run/opengl-driver/lib/libnvidia-allocator.so.1";
@@ -27,7 +27,6 @@ in
     nvidiaEglVendorFile
     nvidiaSmi
     nvrtcLib
-    renderNode
     ;
 
   configuration = {

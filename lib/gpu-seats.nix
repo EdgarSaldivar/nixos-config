@@ -20,6 +20,7 @@
       host = "nardol";
       card = "4090";
       uuid = "GPU-b5864669-d804-c2f5-e94b-60885d9012af";
+      games = true;
       # Files a job holds with flock while it owns the card. Held means busy,
       # whoever holds it; the menu names the job from its process or container.
       locks = [

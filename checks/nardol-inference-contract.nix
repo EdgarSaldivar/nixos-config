@@ -341,7 +341,7 @@ else if draftWithoutStage != [ ] then
   throw "nardol inference: profile(s) ${toString draftWithoutStage} load a draft head with no mtp stage"
 
 # ⛔ THE UNIT NAME IS LOAD-BEARING AND IS SPELLED IN THREE OTHER PLACES.
-# gaming-arbitration.nix conflicts with docker-ikllama by name,
+# the games module conflicts with docker-ikllama by name,
 # nardol-inference-restore starts it by name, and nardol-inference-inhibit binds
 # to it. A container renamed per model would leave all three pointing at a unit
 # that no longer exists -- and systemd CREATES a unit when you set properties on

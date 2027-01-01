@@ -4,14 +4,14 @@
   pkgs,
 }:
 let
-  eglantine = config.nardol.eglantine;
+  eglantine = config.fleet.games.eglantine;
   validEglantineImage =
     eglantine.image != null && builtins.match "[^@]+@sha256:[0-9a-f]{64}" eglantine.image != null;
   eglantineEnabled = eglantine.enable && validEglantineImage;
   eglantineFragment =
     if eglantineEnabled then
       builtins.replaceStrings [ "@EGLANTINE_IMAGE@" ] [ eglantine.image ] (
-        builtins.readFile ../eglantine/app.template.toml
+        builtins.readFile ../eglantine.template.toml
       )
     else
       "";
@@ -134,7 +134,7 @@ in
     assertions = [
       {
         assertion = !eglantine.enable || validEglantineImage;
-        message = "nardol.eglantine.image must be an actual digest-pinned registry image when enabled";
+        message = "fleet.games.eglantine.image must be an actual digest-pinned registry image when enabled";
       }
     ];
     # Wolf derives both cfg/ (configuration, certificate, and pairing) and

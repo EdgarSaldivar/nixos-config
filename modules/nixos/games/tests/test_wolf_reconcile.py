@@ -12,9 +12,9 @@ import pytest
 import tomlkit
 
 
-NARDOL = Path(__file__).parents[1]
-VPN_IMAGE = (NARDOL / "wolf/xfce-vpn-image.nix").read_text().strip().strip('"')
-SPEC = importlib.util.spec_from_file_location("wolf_reconcile", NARDOL / "wolf-reconcile.py")
+GAMES = Path(__file__).parents[1]
+VPN_IMAGE = (GAMES / "wolf/xfce-vpn-image.nix").read_text().strip().strip('"')
+SPEC = importlib.util.spec_from_file_location("wolf_reconcile", GAMES / "wolf-reconcile.py")
 reconcile = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = reconcile
 SPEC.loader.exec_module(reconcile)
@@ -67,7 +67,7 @@ GAME_FOCUS_MOUNT = "/etc/nardol/sway-game-focus.conf:/etc/sway/config.d/60-nardo
 
 @pytest.fixture
 def template(tmp_path):
-    text = (NARDOL / "wolf-config.template.toml").read_text()
+    text = (GAMES / "wolf-config.template.toml").read_text()
     for source, target in PINS.items():
         text = text.replace(source, target)
     path = tmp_path / "template.toml"
@@ -80,7 +80,7 @@ EGLANTINE_IMAGE = "ghcr.io/example/nardol-eglantine@sha256:" + "a" * 64
 
 @pytest.fixture
 def eglantine_template(template, tmp_path):
-    fragment = (NARDOL / "eglantine/app.template.toml").read_text()
+    fragment = (GAMES / "eglantine.template.toml").read_text()
     fragment = fragment.replace("@EGLANTINE_IMAGE@", EGLANTINE_IMAGE)
     marker = "# Guest receives only the independently persisted Steam and desktop surfaces."
     text = template.read_text().replace(marker, fragment + "\n" + marker)
