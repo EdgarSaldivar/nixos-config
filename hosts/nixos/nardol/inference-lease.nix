@@ -53,6 +53,7 @@ in
           --inference-unit ${inferenceUnit} \
           --training-unit gpu-train-nardol-4090.service \
           --serving-state /run/nardol-inference/serving \
+          --seat-choice /var/lib/gpu-seats/nardol-4090 \
           --user-profiles-dir /var/lib/nardol-inference/profiles.d
       '';
       Restart = "always";

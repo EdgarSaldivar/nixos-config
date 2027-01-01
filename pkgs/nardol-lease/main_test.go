@@ -90,6 +90,19 @@ func TestStatusPriorityAndStates(t *testing.T) {
 		t.Fatalf("inactive unready unit = %#v", state)
 	}
 
+	oldChoice := *seatChoice
+	t.Cleanup(func() { *seatChoice = oldChoice })
+	*seatChoice = filepath.Join(t.TempDir(), "choice")
+	os.WriteFile(*seatChoice, []byte("free\n"), 0o644)
+	idle := func(string) string { return "inactive" }
+	if state = statusSnapshot(idle, func() bool { return false }); state["state"] != "free" {
+		t.Fatalf("a card left empty on purpose is not a fault: %#v", state)
+	}
+	if state = statusSnapshot(unit, func() bool { return true }); state["state"] != "ready" {
+		t.Fatalf("a model that answers is not free: %#v", state)
+	}
+	*seatChoice = ""
+
 	oldTraining := *trainingUnit
 	t.Cleanup(func() { *trainingUnit = oldTraining })
 	*trainingUnit = "train.service"

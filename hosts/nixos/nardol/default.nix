@@ -103,6 +103,9 @@
     external.nardol-4090 = {
       unit = "docker-${config.nardol.inference.containerName}";
       publish = toString config.nardol.inference.port;
+      # By its installed path: it calls seatctl, so each cannot hold the other's.
+      switch = "/run/current-system/sw/bin/nardol-model";
+      default = (import ../../../lib/inference-profiles.nix).default;
       gate = [
         "${pkgs.bash}/bin/bash"
         "${./inference-gaming-gate.sh}"

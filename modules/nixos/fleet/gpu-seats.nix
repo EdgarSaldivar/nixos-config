@@ -23,6 +23,7 @@ let
     builtins.toJSON {
       host = config.networking.hostName;
       dockerRoot = dataRoot;
+      inherit (cfg) historyFile;
       seats = map (
         s:
         {
@@ -48,6 +49,11 @@ in
 {
   options.fleet.gpuSeats = {
     enable = lib.mkEnableOption "the read-only GPU status service";
+    historyFile = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Where changes to this host's cards are noted, one per line.";
+    };
     seats = lib.mkOption {
       default = { };
       description = "What this host runs on each of its cards, by id from lib/gpu-seats.nix.";
@@ -58,6 +64,7 @@ in
             healthUrl = text "Answers 200 once that model is ready.";
             profile = text "The profile that unit always serves.";
             servingFile = text "Where the unit's launcher records the profile it started, when it can vary.";
+            choiceFile = text "Where the card's choice is kept, with what it replaced and when it ends beside it.";
             trainFile = text "Where the training queue records the run that has this card.";
             trainDir = text "The training queue's own folder, for what is waiting or paused.";
             runsDir = text "Folders with a run.sh, offered in the menu to start.";

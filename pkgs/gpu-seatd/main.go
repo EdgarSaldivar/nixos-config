@@ -46,6 +46,7 @@ type seatConfig struct {
 	Profile       string `json:"profile"`     // fixed profile
 	ServingFile   string `json:"servingFile"` // or where the launcher records it
 	GamingUnit    string `json:"gamingUnit"`
+	ChoiceFile    string `json:"choiceFile"` // what it is set to; beside it .before and .until
 	TrainFile     string `json:"trainFile"` // the run that has the card, while one does
 	TrainDir      string `json:"trainDir"`  // the queue: queue/<number>-<name>, done, failed, and paused
 	RunsDir       string `json:"runsDir"`   // folders with a run.sh, offered to start
@@ -54,6 +55,7 @@ type seatConfig struct {
 type config struct {
 	Host       string       `json:"host"`
 	DockerRoot string       `json:"dockerRoot"`
+	History    string       `json:"historyFile"`
 	Seats      []seatConfig `json:"seats"`
 }
 
@@ -74,6 +76,10 @@ type seatStatus struct {
 	Try      []string `json:"try,omitempty"`        // finished runs that can be tried
 	Ready    []string `json:"ready,omitempty"`      // runs that can be started here
 	Failed   []string `json:"failed,omitempty"`     // those of them that failed last time
+	CanKeep  bool     `json:"can_keep,omitempty"`   // its choice can be given an end
+	Before   string   `json:"before,omitempty"`     // what the choice replaced
+	Until    int64    `json:"until,omitempty"`      // when the choice ends, in Unix seconds
+	Back     string   `json:"back,omitempty"`       // and what comes back then
 	UsedMiB  *float64 `json:"used_mib,omitempty"`
 	TotalMiB *float64 `json:"total_mib,omitempty"`
 	TempC    *float64 `json:"temp_c,omitempty"`
@@ -329,6 +335,17 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 	st.Ready, st.Failed = ready(h, s)
 	st.Try = tryable(h, s, names)
 
+	if s.ChoiceFile != "" {
+		st.CanKeep = true
+		before, _ := h.readFile(s.ChoiceFile + ".before")
+		st.Before = safeName.ReplaceAllString(strings.TrimSpace(string(before)), "")
+		until, _ := h.readFile(s.ChoiceFile + ".until")
+		if f := strings.Fields(string(until)); len(f) == 2 {
+			st.Until, _ = strconv.ParseInt(f[0], 10, 64)
+			st.Back = safeName.ReplaceAllString(f[1], "")
+		}
+	}
+
 	// A game wins over everything, as it does on the host itself.
 	if s.GamingUnit != "" {
 		if state := h.unitState(s.GamingUnit); running(state) || state == "deactivating" {
@@ -407,6 +424,41 @@ func seat(h host, root string, s seatConfig, g gpu, present bool, procs []proces
 	return st
 }
 
+// change is one line of a host's history: what was done to which card.
+type change struct {
+	At   int64  `json:"at"`
+	Seat string `json:"seat"`
+	What string `json:"what"`
+	Name string `json:"name,omitempty"`
+	OK   bool   `json:"ok"`
+	By   string `json:"by"`
+}
+
+// maxChanges keeps the menu, and this answer, short.
+const maxChanges = 12
+
+// history returns the newest changes first. seatctl writes the file.
+func history(h host, path string) []change {
+	out := []change{}
+	if path == "" {
+		return out
+	}
+	payload, _ := h.readFile(path)
+	lines := strings.Split(strings.TrimSpace(string(payload)), "\n")
+	for i := len(lines) - 1; i >= 0 && len(out) < maxChanges; i-- {
+		f := strings.Split(lines[i], "\t")
+		at, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil || len(f) != 6 {
+			continue
+		}
+		for j := range f {
+			f[j] = safeName.ReplaceAllString(f[j], "")
+		}
+		out = append(out, change{At: at, Seat: f[1], What: f[2], Name: f[3], OK: f[4] == "ok", By: f[5]})
+	}
+	return out
+}
+
 func snapshot(h host, c config) []seatStatus {
 	gpus, err := readGPUs(h)
 	if err != nil {
@@ -437,7 +489,7 @@ func newHandler(h host, c config, keep time.Duration) http.Handler {
 		}
 		mu.Lock()
 		if body == nil || time.Since(taken) > keep {
-			body, _ = json.Marshal(map[string]any{"host": c.Host, "seats": snapshot(h, c)})
+			body, _ = json.Marshal(map[string]any{"host": c.Host, "seats": snapshot(h, c), "history": history(h, c.History)})
 			taken = time.Now()
 		}
 		payload := body

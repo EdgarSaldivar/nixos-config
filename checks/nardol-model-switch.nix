@@ -92,15 +92,23 @@ pkgs.runCommand "nardol-model-switch"
     esac
     EOF
     printf '#!%s\nexit 0\n' "${pkgs.runtimeShell}" > "$tmp/bin/curl"
-    # What has the card for training: nothing, or the run in TRAINS.
-    printf '#!%s\nif [ -n "''${TRAINS:-}" ]; then echo "$TRAINS"; fi\n' "${pkgs.runtimeShell}" > "$tmp/bin/seatctl"
+    # What has the card for training: nothing, or the run in TRAINS. CHOICE is
+    # what the card was set to, and the rest is what nardol-model tells it.
+    cat > "$tmp/bin/seatctl" <<EOF
+    #!${pkgs.runtimeShell}
+    case "\$2" in
+      who-trains) [ -z "\''${TRAINS:-}" ] || echo "\$TRAINS" ;;
+      choice) echo "\''${CHOICE:-model}" ;;
+      *) echo "\''${*:2}" >> "$tmp/seat-calls" ;;
+    esac
+    EOF
     chmod +x "$tmp/bin/systemctl" "$tmp/bin/curl" "$tmp/bin/seatctl"
     export PATH="$tmp/bin:$PATH"
 
     now=$(date +%s)
     setup() {
       rm -rf "$tmp/state" "$tmp/run"; mkdir -p "$tmp/state/profiles.d" "$tmp/run"
-      : > "$tmp/calls"; echo "$1" > "$tmp/state/profile"
+      : > "$tmp/calls"; : > "$tmp/seat-calls"; echo "$1" > "$tmp/state/profile"
     }
     serving() { printf 'profile=%s\nengine=%s\nstarted=%s\nfallback=%s\n' "$1" "$2" "$3" "$4" > "$tmp/run/serving"; }
     switch() { UNIT_ACTIVE="''${UNIT_ACTIVE:-1}" bash "$tmp/nardol-model" switch "$1" > "$tmp/out" 2>&1 || true; }
@@ -129,6 +137,22 @@ pkgs.runCommand "nardol-model-switch"
     setup "$want"; serving "$want" "$wantEngine" "$now" 0; UNIT_ACTIVE=0 switch "$want"
     grep -q '^recorded ' "$tmp/out" || fail "stopped unit: $(cat "$tmp/out")"
     ! grep -q '^restart ' "$tmp/calls" || fail "stopped unit: restarted"
+
+    # The card's history and its timed changes hear of each choice, and how it went.
+    told() { [ "$(cat "$tmp/seat-calls")" = "$1" ] || fail "$2: told seatctl: $(cat "$tmp/seat-calls")"; }
+    setup "$fallbackProfile"; serving "$want" "$wantEngine" "$now" 1
+    echo "$fallbackProfile" > "$tmp/state/profile"; switch "$want"
+    told "$(printf 'chose %s\nnoted serve %s ok' "$want" "$want")" "a new choice"
+    setup "$want"; serving "$want" "$wantEngine" "$now" 0; switch "$want"
+    told "chose $want" "a choice that changed nothing"
+    setup "$want"; switch no-such-profile; told "" "an unknown profile"
+    # Set to free: nothing runs, and choosing a model is what starts it again.
+    setup "$want"; CHOICE=free UNIT_ACTIVE=0 switch "$want"
+    restarted "$want" "a card that was free"
+    setup "$want"; CHOICE=free UNIT_ACTIVE=0 TRAINS=recaps switch "$want"
+    ! grep -q '^restart ' "$tmp/calls" || fail "a free card in training: restarted"
+    setup "$want"; CHOICE=free UNIT_ACTIVE=0 GAMING=1 switch "$want"
+    ! grep -q '^restart ' "$tmp/calls" || fail "a free card in a game: restarted"
 
     # Five failed starts: nothing serves, and the switch must lift systemd's limit and start.
     setup "$want"; UNIT_ACTIVE=0 FAILED=1 switch "$want"

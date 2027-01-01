@@ -27,6 +27,8 @@
   gpuSeats ? import ../lib/gpu-seats.nix,
   # What the cards outside nardol can serve, shared with gpu-serve.nix.
   seatModels ? import ../lib/seat-models.nix,
+  # Several cards changed in one click.
+  scenes ? import ../lib/gpu-scenes.nix,
   # Overridable so the checks for the opencode sync and the card list can answer
   # every request. ⚠️ As a lexical binding it also wins over `with pkgs;` below, which
   # is the same package unless a check substitutes it.
@@ -49,6 +51,43 @@ let
     }
     .${e} or e;
   onEngine = m: lib.optionalString (engineOf m != "") " · ${engineOf m}";
+
+  seatList = map (s: { inherit (s) id host card; }) gpuSeats.seats;
+  labels = lib.mapAttrs (_: p: p.label) (
+    lib.foldl' (all: s: all // s.models) profiles.profiles (lib.attrValues seatModels)
+  );
+  # Each card's default, for naming what a timed choice goes back to.
+  defaults = {
+    nardol-4090 = profiles.default;
+  }
+  // lib.mapAttrs (_: s: s.default) (lib.filterAttrs (_: s: s ? default) seatModels);
+
+  # The cards OpenCode can use: nardol's, and any other with an address and a
+  # model whose window holds an agent's work. Pin Collector's 16k reader is not one.
+  forOpencode = lib.filter (
+    s:
+    s.host == "nardol"
+    || lib.any (m: m.maxModelLen or 0 >= 65536) (lib.attrValues (seatModels.${s.id}.models or { }))
+  ) gpuSeats.seats;
+  cardUrl = s: "http://${s.host}:${toString (seatModels.${s.id}.port or 8000)}";
+
+  scene = import ./amon-din-scene.nix {
+    inherit pkgs lib;
+    data = {
+      seats = seatList;
+      inherit labels scenes;
+      models = {
+        nardol-4090 = lib.attrNames profiles.profiles;
+      }
+      // lib.mapAttrs (_: s: lib.attrNames s.models) (lib.filterAttrs (_: s: s.models != { }) seatModels);
+      opencode = map (s: s.id) forOpencode;
+    };
+    cards = amonDinSeats;
+    seat = amonDinSeat;
+    play = nardolPlay;
+    serve = amonDinServe;
+    sync = amonDinOpencodeSync;
+  };
 
   # A wired relay, kept as redundancy rather than necessity.
   #
@@ -126,29 +165,27 @@ let
     ];
     text = ''
       set -uo pipefail
+      # --json prints the reading itself; --from draws the menu from one taken before.
       tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+      if [ "''${1:-}" = --from ]; then
+        got=$(cat "$2")
+      else
       hosts=(${lib.escapeShellArgs (lib.unique (map (s: s.host) gpuSeats.seats))})
       for h in "''${hosts[@]}"; do
         curl -fsS --connect-timeout 2 --max-time 4 "http://$h:${toString gpuSeats.port}/seats" > "$tmp/$h" 2>/dev/null &
       done
       wait
-      got='{}'
+      got='{"seats":{},"history":[]}'
       for h in "''${hosts[@]}"; do
-        next=$(jq -c --arg h "$h" --slurpfile r "$tmp/$h" '.[$h] = ($r[0].seats | map({key: .id, value: .}) | from_entries)' <<<"$got" 2>/dev/null) && got=$next
+        next=$(jq -c --slurpfile r "$tmp/$h" '.seats += ($r[0].seats | map({key: .id, value: .}) | from_entries)
+          | .history = ([.history[], ($r[0].history // [])[]] | sort_by(-.at) | .[:12])' <<<"$got" 2>/dev/null) && got=$next
       done
+      fi
+      if [ "''${1:-}" = --json ]; then printf '%s\n' "$got"; exit 0; fi
       jq -rn --argjson got "$got" \
-        --argjson seats ${
-          lib.escapeShellArg (builtins.toJSON (map (s: { inherit (s) id host card; }) gpuSeats.seats))
-        } \
-        --argjson labels ${
-          lib.escapeShellArg (
-            builtins.toJSON (
-              lib.mapAttrs (_: p: p.label) (
-                lib.foldl' (all: s: all // s.models) profiles.profiles (lib.attrValues seatModels)
-              )
-            )
-          )
-        } \
+        --argjson seats ${lib.escapeShellArg (builtins.toJSON seatList)} \
+        --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} \
+        --argjson defaults ${lib.escapeShellArg (builtins.toJSON defaults)} \
         --arg act ${amonDinSeat}/bin/amon-din-seat \
         --argjson notes ${
           lib.escapeShellArg (
@@ -187,13 +224,17 @@ let
           elif .mode == "failed" then ["\(.profile | model) stopped with an error", "exclamationmark.triangle.fill", "red"]
           elif .mode == "free" then ["Free", "circle.dashed", "secondaryLabelColor"]
           else ["Card not answering", "questionmark.circle", "red"] end;
+        def named_choice: if . == "free" then "free" else model end;
+        # What a timed choice would go back to; the same rule as in seatctl.
+        def goes_back($id): (if .mode == "free" then "free" else .profile end) as $now
+          | (.before // $defaults[$id]) | if . == $now then $defaults[$id] else . end | if . == $now then "free" else . end;
         def readings:
           [ (if .used_mib and .total_mib then "\(.used_mib | gb) of \(.total_mib | gb) GB" else empty end),
             (if .temp_c then "\(.temp_c | round) °C" else empty end),
             (if .watts and .limit_w then "\(.watts | round) of \(.limit_w | round) W" else empty end)
           ] | join(" · ");
-        $seats[] as $s | $got[$s.host][$s.id] as $r | ($r | look) as [$text, $icon, $color]
-        | "\($s.host) · \($s.card)   \($text) | sfimage=\($icon) sfcolor=\($color)",
+        $seats[] as $s | $got.seats[$s.id] as $r | ($r | look) as [$text, $icon, $color]
+        | "\($s.host) · \($s.card)   \($text)\(if $r.until and $r.mode != "gaming" then " until \($r.until | strflocaltime("%-I:%M %p"))" else "" end) | sfimage=\($icon) sfcolor=\($color)",
           if $r == null then
             "--\($s.host) is off, Tailscale is not connected, or its status service is down | color=secondaryLabelColor size=11"
           else
@@ -215,11 +256,20 @@ let
             ($menus[$s.id] // empty | . as $models
               | if ["serving", "loading", "failed", "free"] | index($r.mode) then
                   ($models[] | "--\(.label)\(.on)\(if .name == $r.profile then " ✓" else "" end) | bash=\($act) param1=\($s.id) param2=serve param3=\(.name) terminal=false refresh=true tooltip=\"\(.summary)\""),
-                  (if $r.mode == "free" then empty else "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" end),
                   ($notes[$s.id] // empty | "--\(.) | color=secondaryLabelColor size=11")
                 elif $r.mode == "trying" then "--Stop trying it to serve a model here | color=secondaryLabelColor size=11"
                 elif $r.managed then "--Pause the training to serve a model here | color=secondaryLabelColor size=11"
-                else "--Something else has this card, so it cannot serve now | color=secondaryLabelColor size=11" end)
+                else "--Something else has this card, so it cannot serve now | color=secondaryLabelColor size=11" end),
+            (if ($r.can_keep or $menus[$s.id]) and (["serving", "loading", "failed"] | index($r.mode)) then
+              "--Free this card | bash=\($act) param1=\($s.id) param2=free terminal=false refresh=true sfimage=stop" else empty end),
+            (if $r.can_keep and (["serving", "loading", "free"] | index($r.mode)) then
+              ($r | goes_back($s.id) | named_choice) as $back
+              | "--Keep it like this | sfimage=clock",
+                "----Until you change it\(if $r.until then "" else " ✓" end) | bash=\($act) param1=\($s.id) param2=keep param3=always terminal=false refresh=true",
+                (if $r.until then "----Until \($r.until | strflocaltime("%a %-I:%M %p")), then \($r.back | named_choice) ✓ | color=secondaryLabelColor" else empty end),
+                (["2h", "For 2 hours"], ["8h", "For 8 hours"], ["07:00", "Until 7 AM"]
+                  | "----\(.[1]), then \($back) | bash=\($act) param1=\($s.id) param2=keep param3=\(.[0]) terminal=false refresh=true")
+              else empty end)
           end'
     '';
   };
@@ -231,17 +281,23 @@ let
     runtimeInputs = wakeInputs;
     text = ''
       set -euo pipefail
-      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | train <run> | pause | resume | try <run> | untry}"; verb="''${2:?serve, free, restore, train, pause, resume, try or untry}"; what="''${3:-}"
+      seat="''${1:?usage: amon-din-seat <card> serve <model> | free | restore | keep <hours>h, HH:MM or always | train <run> | pause | resume | try <run> | untry}"; verb="''${2:?serve, free, restore, keep, train, pause, resume, try or untry}"; what="''${3:-}"
       case "$seat" in
       ${lib.concatMapStringsSep "\n" (s: "  ${s.id}) host=${s.host} ;;") (
         lib.filter (s: seatModels ? ${s.id}) gpuSeats.seats
       )}
         *) echo "no such card: $seat" >&2; exit 2 ;;
       esac
-      case "$verb" in serve | free | restore | train | pause | resume | try | untry) ;; *) echo "bad action" >&2; exit 2 ;; esac
+      case "$verb" in serve | free | restore | keep | train | pause | resume | try | untry) ;; *) echo "bad action" >&2; exit 2 ;; esac
       # It goes into a command line on the host.
-      [[ "$what" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,47})?$ ]] || { echo "bad name" >&2; exit 2; }
+      [[ "$what" =~ ^([A-Za-z0-9][A-Za-z0-9.:_-]{0,47})?$ ]] || { echo "bad name" >&2; exit 2; }
       ${wakeLib}
+      # A scene says how it went for all its cards at once.
+      if [ -n "''${QUIET:-}" ]; then
+        notify() { echo "$1"; }
+        alert() { echo "$2" >&2; }
+      fi
+      [ "$host" != nardol ] || wake_nardol
       notify "$seat: $verb $what..."
       if out=$(ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${sshUser}@$host" "sudo seatctl $seat $verb $what" 2>&1); then
         notify "$out"
@@ -293,6 +349,17 @@ let
       CFG="$HOME/.config/amon-din/config"
       pref() { [ -f "$CFG" ] && sed -n "s/^$1=//p" "$CFG" | head -1 || true; }
       HOST=''${NARDOL:-$(pref host)}; HOST=''${HOST:-${nardolIp}}
+      # The card OpenCode uses ("OpenCode" in the menu), and its address.
+      CARD=$(pref opencode_card); CARD=''${CARD:-nardol-4090}
+      case "$CARD" in
+      ${lib.concatMapStringsSep "\n" (
+        s:
+        "  ${s.id}) url=${cardUrl s}/v1; ask=${
+            if s.host == "nardol" then "http://$HOST:8000" else cardUrl s
+          } ;;"
+      ) forOpencode}
+        *) echo "amon-din-opencode-sync: OpenCode cannot use '$CARD'" >&2; exit 1 ;;
+      esac
       OC=''${OPENCODE_CONFIG_FILE:-$(pref opencode_config)}
       OC=''${OC:-$HOME/.config/opencode/opencode.jsonc}
       STAMP="$HOME/.config/amon-din/opencode-synced"
@@ -300,23 +367,34 @@ let
       OUTPUT_MARK='amon-din:nardol-output'
       MODEL_MARK='amon-din:nardol-model'
       INPUT_MARK='amon-din:nardol-input'
-      # The profile nardol reports serving. Without one, sync unconditionally.
+      URL_MARK='amon-din:nardol-url'
+      # The profile that card reports serving. Without one, sync unconditionally.
       profile=''${1:-}
       sync_identity() {
         # Hash the marked settings after an edit too, so our own rewrite
         # does not cause a second request on the next menu refresh.
         local digest
-        digest=$(grep -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" | sha256sum)
-        printf '%s' "$profile:${profilesHash}:$digest"
+        digest=$(grep -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" -e "$URL_MARK" "$OC" | sha256sum)
+        printf '%s' "$profile:${profilesHash}:$CARD:$digest"
       }
 
       [ -f "$OC" ] || exit 0
-      grep -q -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" "$OC" || exit 0
+      grep -q -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" -e "$URL_MARK" "$OC" || exit 0
       if [ -n "$profile" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$(sync_identity)" ]; then
         exit 0
       fi
 
-      models=$(curl -fs --max-time 5 "http://$HOST:8000/v1/models" 2>/dev/null || true)
+      # The other cards' settings must not reach a config that still asks nardol.
+      if ! grep -q "$URL_MARK" "$OC"; then
+        if [ "$CARD" != nardol-4090 ]; then
+          echo "amon-din-opencode-sync: mark OpenCode's baseURL line with $URL_MARK to use another card" >&2
+          exit 1
+        fi
+      elif grep "$URL_MARK" "$OC" | grep -Ev '"baseURL":[[:space:]]*"[^"]*"' >/dev/null; then
+        echo "amon-din-opencode-sync: place the url marker beside its baseURL" >&2
+        exit 1
+      fi
+      models=$(curl -fs --max-time 5 "$ask/v1/models" 2>/dev/null || true)
       printf '%s' "$models" | jq -e '.data[0] | type == "object"' >/dev/null || exit 1
       # A misplaced marker must not advance the stamp after a no-op edit.
       if grep "$CONTEXT_MARK" "$OC" | grep -Ev '"context":[[:space:]]*[0-9]+' >/dev/null ||
@@ -404,6 +482,9 @@ let
       if [ "$inputChanged" = 1 ]; then
         edits+=(-e "/$INPUT_MARK/ s/\"input\":[[:space:]]*\[[^]]*\]/\"input\": $inputs/")
       fi
+      if grep "$URL_MARK" "$OC" | grep -Fv "\"baseURL\": \"$url\"" >/dev/null; then
+        edits+=(-e "/$URL_MARK/ s|(\"baseURL\":[[:space:]]*)\"[^\"]*\"|\1\"$url\"|")
+      fi
       if [ "''${#edits[@]}" -gt 0 ]; then
         sed -i -E "''${edits[@]}" "$OC"
         # Only a running service has a config to reload; never start one.
@@ -413,7 +494,7 @@ let
         fi
         echo "opencode: nardol config synchronized"
         if [ "$(pref notify)" != 0 ]; then
-          /usr/bin/osascript -e "display notification \"Nardol model settings updated''${profile:+ ($profile)}\" with title \"opencode · nardol\"" >/dev/null 2>&1 || true
+          /usr/bin/osascript -e "display notification \"Now on $CARD''${profile:+ ($profile)}\" with title \"OpenCode\"" >/dev/null 2>&1 || true
         fi
       fi
       [ -z "$profile" ] || { mkdir -p "$(dirname "$STAMP")"; printf '%s\n' "$(sync_identity)" > "$STAMP"; }
@@ -651,7 +732,7 @@ let
       if [ "$(get poll)" = "1" ]; then
         # Every card, asked while nardol's own status is being read.
         cards=$(mktemp); trap 'rm -f "$cards"' EXIT
-        ${amonDinSeats}/bin/amon-din-seats > "$cards" 2>/dev/null &
+        ${amonDinSeats}/bin/amon-din-seats --json > "$cards" 2>/dev/null &
         cardsPid=$!
         st=$(nardol-local-seat-probe "http://$HOST:8002/status")
       else
@@ -690,7 +771,8 @@ let
       # Keep opencode's nardol context equal to what is serving (see
       # amonDinOpencodeSync). Detached and silent so the menu never waits on
       # it; it touches nardol only when the serving profile changed.
-      if [ -n "$serving" ] && { [ "$state" = ready ] || [ "$state" = busy ]; }; then
+      oc=$(get opencode_card); oc=''${oc:-nardol-4090}
+      if [ "$oc" = nardol-4090 ] && [ -n "$serving" ] && { [ "$state" = ready ] || [ "$state" = busy ]; }; then
         ( ${amonDinOpencodeSync}/bin/amon-din-opencode-sync "$serving" >/dev/null 2>&1 & )
       fi
 
@@ -702,13 +784,80 @@ let
         training) echo ":graduationcap.fill: | sfcolor=purple" ;;
         waking)   echo ":sunrise: | sfcolor=yellow" ;;
         asleep)   echo ":moon.zzz: | sfcolor=secondaryLabelColor" ;;
+        free)     echo ":circle.dashed: | sfcolor=secondaryLabelColor" ;;
         degraded) echo ":exclamationmark.triangle.fill: | sfcolor=red" ;;
         *)        echo ":questionmark.circle: | sfcolor=secondaryLabelColor" ;;
       esac
       echo "---"
       if [ -n "''${cardsPid:-}" ]; then
         wait "$cardsPid" || true
-        cat "$cards"
+        ${amonDinSeats}/bin/amon-din-seats --from "$cards"
+        echo "---"
+        ocServes=$(jq -r --arg c "$oc" '.seats[$c] | select(.mode == "serving") | .profile // empty' "$cards" 2>/dev/null || true)
+        if [ "$oc" != nardol-4090 ] && [[ "$ocServes" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          ( ${amonDinOpencodeSync}/bin/amon-din-opencode-sync "$ocServes" >/dev/null 2>&1 & )
+        fi
+        # Say once when a model stops with an error, not at every refresh.
+        failed=$(jq -r '.seats | to_entries[] | select(.value.mode == "failed") | .key' "$cards" 2>/dev/null | tr '\n' ' ')
+        was=$(get failed)
+        for c in $failed; do
+          case " $was " in
+            *" $c "*) ;;
+            *) [ "$(get notify)" != 1 ] || /usr/bin/osascript -e "display notification \"The model on $c stopped with an error\" with title \"Amon Dîn\"" >/dev/null 2>&1 || true ;;
+          esac
+        done
+        # A card that did not answer keeps what was known about it.
+        for c in $was; do
+          jq -e --arg c "$c" '.seats[$c]' "$cards" >/dev/null 2>&1 || failed="$failed$c "
+        done
+        if [ "$failed" != "$was" ]; then
+          if grep -q '^failed=' "$CFG"; then sed -i "s/^failed=.*/failed=$failed/" "$CFG"; else printf 'failed=%s\n' "$failed" >> "$CFG"; fi
+        fi
+
+        echo "Scenes | sfimage=square.stack.3d.up"
+        ${scene}/bin/amon-din-scene list | jq -r --arg act ${scene}/bin/amon-din-scene '
+          to_entries as $all
+          | ($all[] | "--\(.value.name) | bash=\($act) param1=ask param2=\(.key) terminal=false refresh=true\(if .value.summary then " tooltip=\"\(.value.summary)\"" else "" end)"),
+            "-----",
+            "--Save how the cards are now… | bash=\($act) param1=save terminal=false refresh=true sfimage=plus",
+            ([$all[] | select(.value.saved)] | if . == [] then empty else "--Forget a saved scene", (.[] | "----\(.value.name) | bash=\($act) param1=forget param2=\(.key) terminal=false refresh=true") end),
+            "--It shows what would stop and asks first | color=secondaryLabelColor size=11"'
+        jq -r --arg oc "$oc" --arg act ${scene}/bin/amon-din-scene --argjson cards ${
+          lib.escapeShellArg (
+            builtins.toJSON (
+              map (s: {
+                inherit (s) id;
+                name = "${s.host} ${s.card}";
+              }) forOpencode
+            )
+          )
+        } --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} --argjson names ${
+          lib.escapeShellArg (
+            builtins.toJSON (
+              lib.listToAttrs (map (s: lib.nameValuePair s.id "${s.host} ${s.card}") gpuSeats.seats)
+            )
+          )
+        } '
+          def clean: tostring | gsub("[^A-Za-z0-9 ._()-]"; "");
+          def model: $labels[.] // clean;
+          .seats as $seats
+          | "OpenCode uses \($names[$oc] // $oc) | sfimage=chevron.left.forwardslash.chevron.right",
+            ($cards[] | $seats[.id] as $r
+              | "--\(.name) · \(if $r.mode == "serving" then ($r.profile | model) else "no model ready there" end)\(if .id == $oc then " ✓" else "" end) | bash=\($act) param1=opencode param2=\(.id) terminal=false refresh=true"),
+            "Recent changes | sfimage=clock.arrow.circlepath",
+            (if .history == [] then "--Nothing yet | color=secondaryLabelColor" else
+              (.history[] | (.name // "") as $n
+                | "--\(.at | strflocaltime("%a %-I:%M %p"))  \($names[.seat] // (.seat | clean)) · \(
+                    if .what == "serve" then ($n | model) + (if .ok then "" else " did not start" end)
+                    elif .what == "free" then "freed"
+                    elif .what == "play" then "game started"
+                    elif .what == "play-end" then "game ended"
+                    elif .what == "train" then "queued \($n | clean)"
+                    elif .what == "pause" then "training paused"
+                    elif .what == "resume" then "training carried on"
+                    elif .what == "try" then "trying \($n | clean)"
+                    elif .what == "untry" then "stopped trying"
+                    else (.what | clean) end)\(if .by == "timer" then ", time was up" else "" end) | color=secondaryLabelColor size=12") end)' "$cards"
         echo "---"
       fi
       # nardol's games and models. The other cards' controls are in their rows.
@@ -720,6 +869,7 @@ let
         training) echo "Nardol · training" ;;
         waking)   echo "Nardol · waking up…" ;;
         asleep)   echo "Nardol · asleep, wakes when needed" ;;
+        free)     echo "Nardol · free, no model will load" ;;
         degraded) if [ "$limited" = true ]; then echo "Nardol · inference down, restart limit hit"
                   else echo "Nardol · inference down"; fi ;;
         *)        echo "Status polling is off" ;;
@@ -771,7 +921,7 @@ let
         done <<<"$tried"
       fi
       echo "-----"
-      if [ "$state" = ready ] || [ "$state" = busy ] || [ "$state" = loading ] || [ "$state" = degraded ]; then
+      if [ "$state" = ready ] || [ "$state" = busy ] || [ "$state" = loading ] || [ "$state" = degraded ] || [ "$state" = free ]; then
         echo "--Try a model from Hugging Face… | bash=${amonDinTry}/bin/amon-din-try terminal=false refresh=true sfimage=arrow.down.circle"
         if [ -n "$tried" ]; then
           echo "--Forget a tried model"
@@ -989,6 +1139,7 @@ in
   amon-din-try = amonDinTry;
   amon-din-seats = amonDinSeats;
   amon-din-seat = amonDinSeat;
+  amon-din-scene = scene;
   nardol-local-seat-probe = nardolLocalSeatProbe;
   amon-din-opencode-sync = amonDinOpencodeSync;
   inherit (localSeat) amon-din-local amon-din-local-serve;

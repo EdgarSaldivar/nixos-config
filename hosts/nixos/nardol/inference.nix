@@ -413,8 +413,17 @@ let
       DEFAULT=${profileData.default}
       PROFILES="${lib.concatStringsSep " " (lib.attrNames profileData.profiles)}"
 
+      seat() { ${config.fleet.gpuServe.package}/bin/seatctl nardol-4090 "$@"; }
       # The run that has, or is next for, the card.
-      training() { ${config.fleet.gpuServe.package}/bin/seatctl nardol-4090 who-trains; }
+      training() { seat who-trains; }
+      # A new choice, for the card's history and its timed changes. It also ends
+      # "free", which seatctl keeps: until then no model loads.
+      acted=
+      choose() {
+        seat chose "$1"
+        acted=$1
+        trap 'rc=$?; [ -z "$acted" ] || seat noted serve "$acted" "$([ "$rc" = 0 ] && echo ok || echo failed)"' EXIT
+      }
       current() { [ -r "$STATE" ] && cat "$STATE" || echo "$DEFAULT"; }
       USERDIR=${userDir}
       FAILDIR=${userFailDir}
@@ -498,6 +507,7 @@ let
             echo "$trains has the card for training; pause it to serve a model" >&2
             exit 1
           fi
+          choose "$(current)"
           # This command is the deliberate operator override: serving wins even
           # over a live Moonlight session. Stopping the target performs the
           # ordered GPU handoff and intentionally disconnects any current game.
@@ -528,6 +538,10 @@ let
             echo "unknown profile '$want'; known: $PROFILES $(tried_names | tr '\n' ' ')" >&2
             exit 1
           fi
+          # Set to free, it starts below; otherwise a stopped server stays stopped.
+          free=0
+          [ "$(seat choice)" != free ] || free=1
+          choose "$want"
           # A tried profile tweaked since it started is not "already serving":
           # its settings changed, so restart it.
           stale=0
@@ -542,6 +556,7 @@ let
           if [ "$want" = "$(current)" ] && [ "$(serving_now)" = "$want" ] \
             && [ "$(serving_fallback)" = 0 ] && [ "$stale" = 0 ] \
             && systemctl is-active --quiet docker-ikllama; then
+            acted=
             echo "already serving $want"; exit 0
           fi
           mkdir -p ${profileStateDir}
@@ -570,7 +585,10 @@ let
               exit 0
             fi
             systemctl reset-failed docker-ikllama.service || true
-          elif ! systemctl is-active --quiet docker-ikllama; then
+          elif [ "$free" = 1 ] && [ -n "$(training)" ]; then
+            echo "recorded $want; $(training) has the card for training, so it starts after that"
+            exit 0
+          elif [ "$free" = 0 ] && ! systemctl is-active --quiet docker-ikllama; then
             echo "recorded $want; inference is not running, so it starts with the next start"
             exit 0
           fi
@@ -614,6 +632,7 @@ let
           fi
           trains=$(training)
           if [ -n "$trains" ]; then echo "$trains has the card for training; pause it first" >&2; exit 1; fi
+          choose "$DEFAULT"
           systemctl reset-failed docker-ikllama.service || true
           mkdir -p ${profileStateDir}
           echo "$DEFAULT" > "$STATE"

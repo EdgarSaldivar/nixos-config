@@ -38,8 +38,12 @@ let
           echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"trying","name":"recaps-v2","try":["recaps-v2"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"trying","loading":true,"name":"boards","used_mib":1,"total_mib":12288}]}'
           exit 0
         fi
+        if [ "''${ERELAS:-}" = timed ]; then
+          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"free","can_keep":true,"before":"qwen4-35b-a3b-fast","until":1798815600,"back":"qwen4-35b-a3b-fast"}]}'
+          exit 0
+        fi
         if [ "''${ERELAS:-}" = serving ]; then
-          echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"serving","profile":"qwen4-35b-a3b-fast","try":["recaps-v2","x | bash=/bin/evil"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288}]}'
+          echo '{"host":"erelas","history":[{"at":1798797600,"seat":"erelas-3090","what":"serve","name":"qwen4-35b-a3b-fast","ok":true,"by":"you"}],"seats":[{"id":"erelas-3090","card":"3090","mode":"serving","can_keep":true,"before":"qwen4-35b-a3b-vision","profile":"qwen4-35b-a3b-fast","try":["recaps-v2","x | bash=/bin/evil"],"used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288}]}'
           exit 0
         fi
         echo '{"host":"erelas","seats":[{"id":"erelas-3090","card":"3090","mode":"training","name":"x | bash=/bin/evil","used_mib":21000,"total_mib":24576},{"id":"erelas-3060","card":"3060","mode":"free","used_mib":1,"total_mib":12288,"temp_c":59}]}' ;;
@@ -70,6 +74,8 @@ else
       nativeBuildInputs = [
         seats
         pkgs.gnugrep
+        pkgs.jq
+        pkgs.diffutils
       ];
       # Building it runs its tests.
       seatd = pkgs.callPackage ../pkgs/gpu-seatd { };
@@ -95,8 +101,18 @@ else
       grep -q '^--Coding: Qwen4 35B (fastest) · QEngine ✓ | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-fast terminal=false' rows || fail "the served model is not ticked"
       grep -q '^--Video: Qwen4 35B · NInfer | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=serve param3=qwen4-35b-a3b-vision ' rows || fail "the other model is not offered"
       grep -q '^--Free this card | .*param1=erelas-3090 param2=free ' rows || fail "no way to free the card"
+      grep -q '^----Until you change it ✓ | .*param1=erelas-3090 param2=keep param3=always ' rows || fail "does not say the choice has no end"
+      grep -q '^----For 2 hours, then Video: Qwen4 35B | .*param1=erelas-3090 param2=keep param3=2h ' rows || fail "cannot keep a choice for a while"
+      ERELAS=serving amon-din-seats --json > reading
+      [ "$(jq -r '.history[0].name, .seats."erelas-3090".mode, .seats."nardol-4090".mode, .seats."edoras-3090"' reading | tr '\n' ' ')" = "qwen4-35b-a3b-fast serving serving null " ] || fail "the reading is wrong: $(cat reading)"
+      amon-din-seats --from reading | cmp - rows || fail "a reading does not draw the same menu"
       # Only cards with a model list get actions: nardol has its own menu.
       ! grep 'bash=' rows | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
+
+      ERELAS=timed TZ=UTC amon-din-seats > timed
+      grep -q '^erelas · 3090   Free until 3:00 PM | ' timed || fail "a timed choice does not say when it ends"
+      grep -q '^----Until Fri 3:00 PM, then Coding: Qwen4 35B (fastest) ✓ | ' timed || fail "a timed choice does not say what comes back"
+      ! grep -q 'param2=free ' timed || fail "offered to free a card that is free"
 
       grep -q '^----recaps-v2 | bash=[^ ]*/amon-din-seat param1=erelas-3090 param2=try param3=recaps-v2 terminal=false' rows || fail "a finished run cannot be tried"
       [ "$(grep -c 'param2=try ' rows)" = 1 ] || fail "offered to try a run with a hostile name"
