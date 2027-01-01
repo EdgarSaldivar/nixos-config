@@ -268,7 +268,9 @@ else
       # Our own server counts as ours while its unit is up.
       begin active; echo "$uuid, 1, 18000" > apps; ctl $id serve $other || fail "blocked by its own server"
 
-      # A job's lock.
+      # A job's lock. flock must not open the file itself: for root the kernel
+      # refuses that in /tmp, which a build cannot show.
+      ! grep -qE 'flock [^|;]*"\$l"( true|;)' <(sed 's/8< "\$l"//' seatctl) || fail "flock opens the lock file itself"
       begin active; exec 9>>locks/gpu.lock; flock -n 9 || fail "setup"
       ! ctl $id serve $other 9>&- || fail "took the card from a job"; untouched "a job"
       grep -q 'a job holds' out || fail "did not say a job has the card"

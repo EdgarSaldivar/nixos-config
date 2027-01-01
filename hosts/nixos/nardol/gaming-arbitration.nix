@@ -101,11 +101,16 @@ lib.mkIf cfg.enable {
       # Wait for every compute process to disappear. Checking processes rather
       # than free bytes because a graphics context can hold memory without being
       # a compute app, and it is the compute apps that vLLM leaves behind.
+      # ⛔ WOLF ITSELF DOES NOT COUNT. After its first stream it keeps a CUDA
+      # context (412 MiB) until it restarts, so counting it refused every later
+      # Play (2026-12-30 and 2027-01-01). The card is being handed to Wolf anyway.
       for i in $(seq 1 60); do
-        procs=$($smi --query-compute-apps=pid --format=csv,noheader | ${pkgs.gnugrep}/bin/grep -c . || true)
+        apps=$($smi --query-compute-apps=process_name,used_memory --format=csv,noheader,nounits)
+        read -r procs wolf <<< "$(${pkgs.gawk}/bin/awk -F', ' '$1 == "/wolf/wolf" { w += $2; next } NF { n++ } END { print n + 0, w + 0 }' <<< "$apps")"
         used=$($smi --query-gpu=memory.used --format=csv,noheader,nounits)
+        used=$((used - wolf))
         if [ "$procs" = "0" ] && [ "$used" -lt 1024 ]; then
-          echo "GPU released: $used MiB in use, no compute processes"
+          echo "GPU released: $used MiB in use besides Wolf's $wolf, no other compute processes"
           ${config.fleet.gpuServe.command} nardol-4090 noted play || true
           exit 0
         fi
