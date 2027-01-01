@@ -115,6 +115,13 @@ let
       "--security-opt"
       "no-new-privileges"
     ]
+    # On a small host: a hard limit, and the first to go if RAM still runs out,
+    # so another model there is never the one the kernel stops.
+    ++ lib.optionals (m ? ramLimit) [
+      "--memory=${toString m.ramLimit}g"
+      "--memory-swap=${toString m.ramLimit}g"
+      "--oom-score-adj=1000"
+    ]
     ++ engines.${m.engine}.containerArgs {
       publish = "127.0.0.1:${toString models.${s.id}.port}";
       inherit (cfg) modelRoot;
@@ -729,6 +736,9 @@ in
               RuntimeDirectory = unitOf s;
               # SIGTERM and SIGKILL on a requested stop are clean exits.
               SuccessExitStatus = "143 137";
+              # Killed for memory also ends in 137. It must come back, or the
+              # card would just look free. A stop that was asked for never restarts.
+              RestartForceExitStatus = "137";
             };
           }
         ) servers

@@ -92,8 +92,9 @@ in
       # default is 35% of it (47 GB on nardol), which other work here needs.
       "--idle-ram"
       (toString (orElse 32 (p.idleRam or null)))
+      # What the engine leaves to the rest of the host.
       "--free-ram"
-      "16"
+      (toString (orElse 16 (p.freeRam or null)))
     ]
     ++ p.extraArgs;
 }

@@ -21,7 +21,7 @@
 #
 # Fields of a model: label, summary, engine (a file in lib/engines), maxModelLen, extraArgs,
 # and what that engine's file lists as required. Paths are relative to the
-# host's fleet.gpuServe.modelRoot.
+# host's fleet.gpuServe.modelRoot. `ramLimit` (GB) caps the host RAM a model may take.
 {
   # Pin Collector has first call on this card (owner, 2026-11-29).
   edoras-3090 = {
@@ -29,6 +29,57 @@
     port = 8010;
     default = "free";
     models = {
+      # ⛔ THIS HOST HAS 31 GB OF RAM AND NO SWAP, and Pin Collector's model needs
+      # its share at all times. Every model here has a `ramLimit`, and the two on
+      # QEngine keep the RAM settings they were measured with, next to that model.
+      #
+      # Measured on this card at 250 W, 2026-12-31, without touching that model:
+      # 99 / 213 / 239 tok/s for prose, code and JSON, 267 with four at once, a
+      # 12-second clip in 5 s and a minute in 22 s, a 249k-token prompt in 149 s.
+      # Peak 23.9 GB on the card.
+      "muse-glimmer-1.5-30b-uncensored" = {
+        label = "Coding + video: Muse 30B";
+        summary = "Uncensored. Images and video, 262k context, up to 16 at once from one shared pool.";
+        engine = "qengine";
+        # 2.7.3
+        image = "ghcr.io/bpx03/qengine@sha256:74eb84c2baf362848938cc76526f76a0985bcae684f89dd969f189b8ca33719a";
+        modelId = "muse-glimmer-1.5";
+        modelDir = "gguf/muse-glimmer-1.5-30b-uncensored-int4";
+        draftDir = "gguf/muse-glimmer-1.5-30b-int4-assistant";
+        maxModelLen = 262144;
+        idleRam = 2;
+        freeRam = 5;
+        ramLimit = 19;
+        extraArgs = [ ];
+      };
+
+      # Measured the same way: about 150 / 258 / 235 tok/s on text it has not seen,
+      # 314 with four at once, a 252k-token prompt in 39 s. Peak 24.0 GB on the card.
+      # ⚠️ REPEATING A PROMPT FLATTERS IT (225 / 460 / 465). Its 21 GB n-gram table
+      # does not fit in this host's RAM, so new text reads rows from disk. Loading
+      # the table first gained only 12-16%; a higher `ramLimit` gained nothing.
+      "qwen4-35b-a3b-fast" = {
+        label = "Coding: Qwen4 35B (fastest)";
+        summary = "The official model, not uncensored. Images but no video, 262k context, up to 4 at once from one shared pool.";
+        engine = "qengine";
+        # 2.7.3-vision
+        image = "ghcr.io/bpx03/qengine@sha256:63267e63ef406d1bf6c740f025c95ad47e8231f08b96994133eb7ed83ba06db4";
+        modelId = "qwen4-35b-a3b";
+        modelDir = "gguf/qwen4-35b-a3b-kf4";
+        draftDir = "gguf/qwen4-35b-a3b-dflash2";
+        draftOption = "--drafts";
+        maxModelLen = 262144;
+        idleRam = 2;
+        freeRam = 5;
+        ramLimit = 19;
+        extraArgs = [
+          "--max-seqs"
+          "4"
+          "--vision"
+          "1"
+        ];
+      };
+
       # The A4000's model, already on the host's disk. Measured on this card at
       # 250 W, 2026-12-31: room for 234,168 tokens over all requests; a 126,437
       # token prompt recalled facts from its start, middle and end in 60 s; 32
@@ -44,6 +95,7 @@
         model = "Qwen/Qwen3.5-9B";
         modelId = "qwen3.5-9b";
         maxModelLen = 131072;
+        ramLimit = 19;
         # Ampere has no FP8 hardware: see hosts/nixos/edoras/inference.nix.
         env = [ "VLLM_DISABLED_KERNELS=CutlassFP8ScaledMMLinearKernel" ];
         extraArgs = [

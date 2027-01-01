@@ -77,6 +77,16 @@ The folders of the last two are the ones nardol uses, fetched
 are off (`pkgs/skipcore`), and Muse has to be told so, which its entry does: without that it
 hangs the card for ten seconds and stops.
 
+### Files edoras's models need
+
+Muse and Qwen4 use the same folders and names as nardol, under `/srv/inference/gguf` too, so
+the commands in [Get the files](../runbooks/nardol/inference-profiles.md#get-the-files) work
+there unchanged. Skip the last one, the Basalt file. They take about 61 GB. Qwen3.5-9B comes
+from the Hugging Face folder Pin Collector's model already uses.
+
+edoras has 31 GB of RAM and no swap. A new model on its 3090 needs a `ramLimit`, so that it
+cannot take the memory of Pin Collector's model on the A4000.
+
 No card serves a model on Seppia now; its engine file stays for the next one that does.
 Seppia publishes programs, not images. Build the image on the host from
 [`pkgs/seppia-image`](../../pkgs/seppia-image/Dockerfile), then put its ID in the entry. A
