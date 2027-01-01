@@ -110,7 +110,7 @@ sudo docker build -t seppia:v0.8.7 . && sudo docker image inspect seppia:v0.8.7 
 
 ## Play on a card
 
-**Play** is on every card with games: now nardol's 4090. It stops the card's model, or lets a training
+**Play** is on every card with games: nardol's 4090 and erelas's 3060. It stops the card's model, or lets a training
 run save first, checks that the card can stream, and opens Moonlight. **End the game** brings back what
 the card did before; a card that was free stays free. A model chosen during a game loads when it ends.
 
@@ -217,8 +217,10 @@ One card per machine, because Wolf uses fixed ports. It can keep its models and 
 4. Deploy, then pair Moonlight with the machine and sign in to Steam there once.
 5. Test with a real stream while another card of the machine serves a model.
 
-`checks/games-contract.nix` builds such a machine from edoras's settings, without deploying it. Only
-nardol's setup has run real games.
+`checks/games-contract.nix` builds such a machine from edoras's settings, without deploying it.
+
+Moonlight calls a machine by `fleet.games.streamName`, so give each its own. To pair one, add it in
+Moonlight by its address, and answer the PIN on the page that its log names: `journalctl -u docker-wolf`.
 
 ## Make a training job show up by name
 

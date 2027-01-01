@@ -35,11 +35,18 @@
     ../../../modules/nixos/fleet/disk-health.nix
     ../../../modules/nixos/fleet/vram-temp.nix
     ../../../modules/nixos/fleet/rtx3090-fan-curve.nix
+    # Games on the 3060 (`games` in lib/gpu-seats.nix). Never on the 3090: its
+    # bad core is hidden from CUDA alone (./skip-bad-core.nix).
+    ../../../modules/nixos/games
     ../../../users/edgar
   ];
 
-  # Inference only, no games: the 32-bit graphics userspace stays off.
   fleet.nvidiaHeadless.enable = true;
+
+  fleet.games = {
+    renderNode = "/dev/dri/by-path/pci-0000:81:00.0-render";
+    streamName = "Erelas";
+  };
 
   # The RTX 3090's GDDR6X junction temperature, which NVML does not report.
   # Needed from the first boot: it is what the burn-in watches

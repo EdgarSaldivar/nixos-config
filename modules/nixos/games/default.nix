@@ -81,6 +81,14 @@ in
         the numbers do not follow the order of the cards, and can change.
       '';
     };
+    streamName = lib.mkOption {
+      type = lib.types.strMatching "[A-Za-z0-9 -]+";
+      default = "Wolf";
+      description = ''
+        What Moonlight calls this machine. Read when Wolf's settings are first
+        made; a name already there is kept.
+      '';
+    };
     gate = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       readOnly = true;

@@ -61,6 +61,8 @@ let
 
   # Games on a second card, on a machine that nothing wakes: only the card list
   # differs. Its ssh writes down where it went and what it ran there.
+  playing = lib.filter (s: s.games or false) data.seats;
+  playable = lib.concatMapStringsSep "|" (s: s.id) playing;
   twoGames = import ../pkgs/amon-din.nix {
     pkgs = pkgs // {
       openssh = pkgs.writeShellScriptBin "ssh" ''
@@ -111,7 +113,7 @@ else
       grep -q '^erelas · 3060   Free | ' rows || fail "a free card"
       [ "$(grep -c '^edoras · .*   No answer | ' rows)" = 2 ] || fail "a host that is down must keep its rows"
       # A name from the network cannot add SwiftBar parameters.
-      ! grep 'bash=' rows | grep -v '^--Play | bash=[^ ]*/amon-din param1=nardol-4090 terminal=false refresh=true sfimage=gamecontroller$' || fail "a job name injected a menu action"
+      ! grep 'bash=' rows | grep -vE '^--Play \| bash=[^ ]*/amon-din param1=(${playable}) terminal=false refresh=true sfimage=gamecontroller$' || fail "a job name injected a menu action"
       grep -q '^erelas · 3090   Training · x  bashbinevil | ' rows || fail "hostile name not cleaned"
       grep -q '^--Something else has this card' rows || fail "a busy card offered models"
 
@@ -131,8 +133,8 @@ else
         builtins.toJSON (map (s: s.id) data.seats)
       } and (.cards[0] | .games and .models[0].name == .fallback and (.models[0] | .label and .summary and .engine))
         and .opencode == ["nardol-4090","erelas-3090","edoras-3090"] and .labels["qwen4-35b-a3b-fast"]' > /dev/null || fail "the catalog is wrong"
-      # Only cards with a model list get actions: nardol has its own menu.
-      ! grep 'bash=' rows | grep -v '^--Play | .*param1=nardol-4090 ' | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
+      # Only cards with games or a model list get actions: nardol has its own menu.
+      ! grep 'bash=' rows | grep -vE '^--Play \| .*param1=(${playable}) ' | grep -qv 'param1=erelas-3090 ' || fail "actions on a card that has none"
 
       ERELAS=timed TZ=UTC amon-din-seats > timed
       grep -q '^erelas · 3090   Free until 3:00 PM | ' timed || fail "a timed choice does not say when it ends"
@@ -170,7 +172,7 @@ else
       ! grep -q 'param1=edoras-3090 param2=free' rows || fail "offered to free an empty card"
       # Play is on the cards with games, and ends where it is on.
       grep -q '^--Play | bash=[^ ]*/amon-din param1=nardol-4090 terminal=false' rows || fail "no Play on nardol's card"
-      [ "$(grep -c '^--Play' rows)" = 1 ] || fail "offered Play on a card without games"
+      [ "$(grep -c '^--Play' rows)" = ${toString (lib.length playing)} ] || fail "offered Play on a card without games"
       ${twoGames.amon-din-seats}/bin/amon-din-seats > rows
       grep -q '^--Play | .*param1=erelas-3060 ' rows && [ "$(grep -c '^--Play' rows)" = 2 ] || fail "no Play on a second card with games"
       ${twoGames.amon-din-seats}/bin/amon-din-seats --json | jq '.seats."erelas-3060".mode = "gaming"' > reading

@@ -76,7 +76,11 @@ let
   };
   wolfPaths = import ../wolf-paths.nix;
   wolfImageTags = builtins.attrNames wolfImagePins;
-  wolfConfigBase = builtins.readFile ../wolf-config.template.toml;
+  wolfConfigBase =
+    builtins.replaceStrings
+      [ "hostname = \"Wolf\"" ]
+      [ "hostname = \"${config.fleet.games.streamName}\"" ]
+      (builtins.readFile ../wolf-config.template.toml);
   guestMarker = "# Guest receives only the independently persisted Steam and desktop surfaces.";
   wolfConfigSource =
     if eglantineEnabled then

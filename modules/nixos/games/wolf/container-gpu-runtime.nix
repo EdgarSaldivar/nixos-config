@@ -132,8 +132,9 @@ in
           "/run/udev:/run/udev:rw"
           "${nvrtcLib}/lib:${nvrtcContainerPath}:ro"
         ];
-        devices = [
-          "/dev/dri:/dev/dri"
+        # With several cards, the runtime above already allows the one card's
+        # graphics devices, and this would allow the others' too.
+        devices = lib.optional (only == null) "/dev/dri:/dev/dri" ++ [
           "/dev/uinput:/dev/uinput"
           "/dev/uhid:/dev/uhid"
         ];
