@@ -220,6 +220,37 @@ else
       ctl $id free || fail "could not free"
       grep -q '^stop' calls && [ "$(cat state/$id)" = free ] || fail "free did not stop and stay free"
       ! ctl $id may-start || fail "a card set to free would start at boot"
+      # What changed, for the menu: two switches, the default, and free. Serving what was served is not one.
+      [ "$(cut -f2-6 state/history)" = "$(printf "$id\tserve\t%s\tok\tyou\n" $other $default; printf "$id\tfree\t\tok\tyou")" ] || fail "wrong history: $(cat state/history)"
+
+      # A timed choice: back to what it replaced when the time is up, on the host.
+      ctl $id keep 2h || fail "could not keep it for a while"
+      read -r at back < "state/$id.until"; left=$((at - $(date +%s)))
+      [ "$back" = "$default" ] && [ "$left" -gt 7100 ] && [ "$left" -le 7200 ] || fail "keep 2h: $at $back"
+      ctl $id keep 07:00 || fail "could not keep it until a time"; read -r at back < "state/$id.until"
+      [ "$at" -gt "$(date +%s)" ] && [ "$(date -d "@$at" +%H:%M)" = 07:00 ] || fail "keep 07:00 is not the next 7:00"
+      for w in 0h 25:00 soon 2 ""; do ! ctl $id keep "$w" || fail "accepted keep '$w'"; done
+      ctl $id keep always && [ ! -e "state/$id.until" ] || fail "could not cancel the time"
+      ctl $id keep 2h; ctl $id serve $other || fail "serve after keep"; [ ! -e "state/$id.until" ] || fail "a new choice must end the timed one"
+      [ "$(cat "state/$id.before")" = free ] || fail "did not remember what it replaced"
+      # The unit that does it. Its sleep ends it here, after one look at the cards.
+      fake sleep 'kill $PPID'
+      timed() { bash ./seatctl run-timed > out 2>&1 || true; }
+      ctl $id keep 2h; : > calls; timed; ! grep -qE '^(stop|restart)' calls && [ -e "state/$id.until" ] || fail "ended a timed choice early"
+      echo "1 free" > "state/$id.until"; timed
+      grep -q '^stop' calls && [ "$(cat "state/$id")" = free ] && [ ! -e "state/$id.until" ] || fail "did not go back when the time was up"
+      tail -n 1 state/history | grep -q "free.*timer$" || fail "history does not say the time was up"
+      # Not while a job has the card, and then it still happens.
+      echo "1 $other" > "state/$id.until"; echo inactive > unit; exec 9>>locks/gpu.lock; flock -n 9 || fail "setup"
+      : > calls; bash ./seatctl run-timed 9>&- > out 2>&1 || true
+      ! grep -q '^restart' calls && [ -s "state/$id.until" ] || fail "took the card from a job when the time was up, or forgot"
+      exec 9>&-; timed; grep -q '^restart' calls && [ "$(cat "state/$id")" = "$other" ] && [ ! -e "state/$id.until" ] || fail "did not go back after the job"
+      # A click while the timer is busy wins over it.
+      echo "99 $other" > "state/$id.until"; : > calls; ! SEAT_STILL="1 $default" ctl $id serve $default || fail "the timer undid a newer choice"
+      [ "$(cat "state/$id")" = "$other" ] && [ -e "state/$id.until" ] && ! grep -q '^restart' calls || fail "the timer changed a newer choice"
+      # A model that has left the list cannot be tried for ever.
+      echo "1 gone" > "state/$id.until"; timed; [ ! -e "state/$id.until" ] || fail "keeps trying a model that is gone"
+      fake sleep 'exit 0'
 
       begin inactive; ctl $id may-start || fail "an empty card refused to start"
       bash ./launcher 2>/dev/null; grep -qF "$defaultImage" calls || fail "no choice must serve the default"
@@ -296,6 +327,9 @@ else
       begin active; run long 'trap "echo saved > saved; exit 85" TERM; [ ! -e saved ] || exit 0; echo "50 200" > progress; while :; do '"$real"'/sleep 0.05; done'
       ctl $id train "$t/runs/long"; queue_up
       until_true grep -qs '^percent=25$' "$now"; locked || fail "training without the card's lock"
+      # A timed choice that ends meanwhile is for after the run.
+      echo "1 $other" > "state/$id.until"; : > calls
+      bash ./seatctl $id end-timed $other > out 2>&1 && [ "$(cat "state/$id")" = "$other" ] && [ ! -e "state/$id.until" ] && ! grep -qE '^(stop|restart)' calls || fail "a timed choice disturbed training"
       ctl $id pause || fail "could not pause"; kill -TERM $qpid; wait $qpid || fail "a pause is not a failure"
       grep -qx saved runs/long/saved && grep -q 'long saved' queue.log || fail "the run could not save"
       ls "$q/queue" | grep -q -- '-long$' || fail "a paused run left the queue"
@@ -364,7 +398,7 @@ else
 
       # nardol: another module's model server, and a gate that games close.
       sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$tunit|$t/run/\$tunit|g" \
-        -e "s|$nardolSmi|$t/bin/nvidia-smi|g" -e "s|^\( *\)gate=(.*|\1gate=($t/bin/gate)|" "$nardolScriptPath" > nardolctl
+        -e "s|$nardolSmi|$t/bin/nvidia-smi|g" -e "s|/run/current-system/sw/bin/nardol-model|$t/bin/nardol-model|g" -e "s|^\( *\)gate=(.*|\1gate=($t/bin/gate)|" "$nardolScriptPath" > nardolctl
       for l in $nardolLocks; do sed -i "s|$l|$t/locks/none|g" nardolctl; done
       grep -q "gate=($t/bin/gate)" nardolctl || fail "nardol's queue has no gate"
       n=nardol-4090; mkdir -p "$t/run/gpu-train-$n"; nctl() { bash ./nardolctl "$@" > out 2>&1; }
@@ -381,7 +415,22 @@ else
       nctl $n may-load || fail "nardol's model cannot come back"
       : > calls; fake gate 'exit 1'; nctl $n after-train; ! grep -q '^start' calls || fail "asked for the model back during a game"
       fake gate 'exit 0'; nctl $n after-train; grep -q '^start --no-block docker-ikllama$' calls || fail "nardol's model does not come back"
-      ! nctl $n free || fail "nardol's models are not switched here"
+      # Its models are switched by its own command; `free` is seatctl's.
+      fake nardol-model 'case "$1" in current) echo muse ;; *) echo "nardol-model $*" >> '"$t"'/calls ;; esac'
+      fake systemctl 'echo "$*" >> '"$t"'/calls; case "$1" in show) cat '"$t"'/unit ;; start | restart) echo active > '"$t"'/unit ;; stop) echo inactive > '"$t"'/unit ;; esac'
+      rm -rf state/*; echo active > unit; : > calls
+      nctl $n free && grep -qx 'stop docker-ikllama' calls || fail "could not free nardol's card"
+      ! nctl $n may-load && [ "$(nctl $n choice; cat out)" = free ] || fail "nardol's model would load on a card set to free"
+      [ "$(cat state/$n.before)" = muse ] && nctl $n keep 2h && grep -q ' muse$' "state/$n.until" || fail "nardol does not go back to its model"
+      echo inactive > unit; : > calls; nctl $n end-timed muse && grep -qx 'nardol-model switch muse' calls || fail "nardol's own command does not bring its model back"
+      grep -qx 'start docker-ikllama' calls || fail "serve must start a stopped server"
+      fake gate 'exit 1'; echo inactive > unit; : > calls; nctl $n end-timed muse; ! grep -qE '^(re)?start' calls || fail "a timer loaded a model during a game"; fake gate 'exit 0'
+      nctl $n chose muse && nctl $n may-load && [ ! -e "state/$n.until" ] || fail "a model chosen on nardol must end free"
+      ! nctl $n serve 'x; y' || fail "accepted a bad name for nardol"
+      fake gate 'exit 1'; echo "$(sed -n "s|^ *uuid=||p" nardolctl | head -1), 1, 9000" > apps
+      : > calls; nctl $n serve muse && grep -qx 'nardol-model switch muse' calls || fail "a choice during a game is recorded by nardol's command"
+      fake gate 'exit 0'; : > calls; ! nctl $n serve muse && ! grep -q nardol-model calls || fail "took nardol's card from another program"
+      : > apps
 
       # edoras: a card that starts empty, and one whose model is another module's unit.
       sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$unit|$t/run/\$unit|g" \

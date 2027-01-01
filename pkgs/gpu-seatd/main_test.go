@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -309,5 +310,38 @@ func TestHTTPIsReadOnlyAndCached(t *testing.T) {
 	resp, _ := http.Post(server.URL+"/seats", "", nil)
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST = %d", resp.StatusCode)
+	}
+}
+
+func TestTimedChoiceAndHistory(t *testing.T) {
+	f := idle()
+	c := testConfig
+	c.Seats = append([]seatConfig{}, testConfig.Seats...)
+	c.Seats[0].ChoiceFile, c.History = "/s/a", "/s/history"
+	f.files["/s/a.before"] = "some-model\n"
+	s := snapshot(f.host(), c)
+	if !s[0].CanKeep || s[0].Before != "some-model" || s[0].Until != 0 || s[1].CanKeep {
+		t.Fatalf("no end set: %+v", s)
+	}
+	f.files["/s/a.until"] = "1798000000 some-model\n"
+	if s := snapshot(f.host(), c)[0]; s.Until != 1798000000 || s.Back != "some-model" {
+		t.Fatalf("end set: %+v", s)
+	}
+	f.files["/s/a.until"] = "garbage"
+	if s := snapshot(f.host(), c)[0]; s.Until != 0 || s.Back != "" {
+		t.Fatalf("a broken file must say nothing: %+v", s)
+	}
+
+	lines := "junk\n"
+	for i := range 20 {
+		lines += fmt.Sprintf("%d\ta\tserve\tm%d|x\tok\tyou\n", 100+i, i)
+	}
+	f.files["/s/history"] = lines + "200\ta\tserve\tbad\tfailed\ttimer\n"
+	h := history(f.host(), c.History)
+	if len(h) != maxChanges || h[0] != (change{200, "a", "serve", "bad", false, "timer"}) || h[1].Name != "m19x" || !h[1].OK {
+		t.Fatalf("history = %+v", h)
+	}
+	if h := history(f.host(), ""); h == nil || len(h) != 0 {
+		t.Fatalf("a host without one must send an empty list: %v", h)
 	}
 }

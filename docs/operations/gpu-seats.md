@@ -40,7 +40,15 @@ sudo seatctl                                       # cards, choices and models
 sudo seatctl erelas-3090 serve qwen4-35b-a3b-fast
 sudo seatctl erelas-3090 free                      # stop, and stay empty after a reboot
 sudo seatctl erelas-3090 restore                   # the default model
+sudo seatctl erelas-3090 keep 2h                   # then back to what it was set to before
+sudo seatctl erelas-3090 keep 07:00                # the same, at the next 7:00; `always` cancels it
 ```
+
+`free` and `keep` work on nardol too, as `nardol-4090`. Choosing a model there ends `free`.
+
+A timed choice is ended on the host by `gpu-seat-timed`, so the Mac can sleep and a reboot does
+not lose it. When the time comes and a job has the card, it waits for the job. During training
+it only records the model, which loads after the run. Any new choice cancels it.
 
 The choice survives reboots. It never takes a card from something else: a held job lock,
 or another program with more than 1.5 GB on the card, stops the command and the unit's own
@@ -99,6 +107,35 @@ echo '51c64501ed3795880ee785c5069b2c08bc201f626eb0507a2f883c7908dead41  cu134.ta
 cp <repository>/pkgs/seppia-image/Dockerfile .
 sudo docker build -t seppia:v0.8.7 . && sudo docker image inspect seppia:v0.8.7 --format '{{.Id}}'
 ```
+
+## Change several cards at once
+
+**Scenes** in the Amon Dîn menu are in [`lib/gpu-scenes.nix`](../../lib/gpu-scenes.nix). A scene
+first says what it would change and stop, and does nothing until you agree. It leaves a card
+alone when that card trains, runs someone's job or does not answer; only Play goes over a training
+run from the queue, which saves first. **Save how the cards are now** keeps your own scenes in
+`~/.config/amon-din/scenes.json` on the Mac.
+
+```sh
+amon-din-scene preview game-night    # what it would do now
+amon-din-scene apply game-night      # without asking
+```
+
+## Choose the card OpenCode uses
+
+**OpenCode uses** in the menu, or `amon-din-scene opencode erelas-3090`. Amon Dîn then rewrites the
+address, model name and context size in OpenCode's config once that card serves a model. It changes
+only lines with a marker, and another card needs one beside the address:
+
+```jsonc
+"baseURL": "http://nardol:8000/v1", // amon-din:nardol-url
+```
+
+## See what changed
+
+**Recent changes** in the menu lists the last changes to every card, including games and timed
+choices that ended. Each host keeps its own in `/var/lib/gpu-seats/history`, and serves them
+without a login, by model or run name only.
 
 ## Add a card
 

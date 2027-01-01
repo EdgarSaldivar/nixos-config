@@ -53,6 +53,7 @@ var (
 	gamingUnit    = flag.String("gaming-unit", "nardol-gaming.target", "systemd gaming unit")
 	inferenceUnit = flag.String("inference-unit", "docker-ikllama.service", "systemd inference unit")
 	trainingUnit  = flag.String("training-unit", "", "systemd unit of the GPU's training queue")
+	seatChoice    = flag.String("seat-choice", "", "where seatctl records that the card is set to free")
 	servingState  = flag.String("serving-state", "/run/nardol-inference/serving", "what the launcher actually started")
 )
 
@@ -198,9 +199,17 @@ func statusSnapshot(
 		return map[string]any{"state": "loading", "detail": "inference service loading", "model_profile": model}
 	case *trainingUnit != "" && unitState(*trainingUnit) == "active":
 		return map[string]any{"state": "training", "detail": "a training run has the GPU", "model_profile": model}
+	case setToFree():
+		return map[string]any{"state": "free", "detail": "the card is set to stay free", "model_profile": model}
 	default:
 		return map[string]any{"state": "degraded", "detail": "inference service unavailable", "model_profile": model}
 	}
+}
+
+// setToFree tells a card left empty on purpose from a server that is down.
+func setToFree() bool {
+	payload, err := os.ReadFile(*seatChoice)
+	return err == nil && strings.TrimSpace(string(payload)) == "free"
 }
 
 // servingInfo reads what the inference launcher actually started, as written

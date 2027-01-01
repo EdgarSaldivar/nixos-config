@@ -217,5 +217,21 @@ else
         fail "accepted output marker without a same-line context marker"
       fi
       cmp -s "$STAMP" valid-stamp || fail "advanced stamp for misplaced output marker"
+
+      # Another card: its address and its model arrive together, or not at all.
+      echo opencode_card=erelas-3090 >> .config/amon-din/config; : > "$FAKE_LOG"
+      cp short-context.jsonc no-url.jsonc
+      if OPENCODE_CONFIG_FILE=$PWD/no-url.jsonc FAKE_CTX=131072 amon-din-opencode-sync m; then fail "another card's settings without its address"; fi
+      cmp -s no-url.jsonc short-context.jsonc && [ ! -s "$FAKE_LOG" ] || fail "touched a config that cannot follow"
+      printf '%s\n' '{ "baseURL": "http://nardol:8000/v1", // amon-din:nardol-url' '"a": { "limit": { "context": 1000 } }, // amon-din:nardol-context' '"baseURL": "http://127.0.0.1:8080/v1" }' > url.jsonc
+      export OPENCODE_CONFIG_FILE=$PWD/url.jsonc
+      cp url.jsonc url-before; if FAKE_CTX=null amon-din-opencode-sync m; then fail "no context from the other card"; fi
+      cmp -s url.jsonc url-before || fail "moved to a card that did not answer properly"
+      FAKE_CTX=262144 amon-din-opencode-sync m
+      grep -q '"baseURL": "http://erelas:8080/v1", //' url.jsonc && grep -q '"context": 262144' url.jsonc || fail "did not move to the other card"
+      grep -q '"baseURL": "http://127.0.0.1:8080/v1" }' url.jsonc || fail "changed an address that is not marked"
+      grep -qx 'http://erelas:8080/v1/models' "$FAKE_LOG" && ! grep -q 8000 "$FAKE_LOG" || fail "asked the wrong card"
+      sed -i 's/^opencode_card=.*/opencode_card=nardol-4090/' .config/amon-din/config
+      FAKE_CTX=262144 amon-din-opencode-sync m; grep -q '"baseURL": "http://nardol:8000/v1", //' url.jsonc || fail "did not come back, though the profile has the same name"
       touch $out
     ''

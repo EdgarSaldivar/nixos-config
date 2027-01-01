@@ -25,6 +25,10 @@ It refuses to restart during a live game. It records the choice instead, and
 the new profile starts when gaming ends. vLLM takes about 2.5 minutes to answer
 `/health`; ik-llama takes under a minute.
 
+`sudo seatctl nardol-4090 free` unloads the model and keeps the card empty, after a
+reboot and after a game too, until a model is chosen again
+([GPU cards](../../operations/gpu-seats.md#choose-what-a-card-serves)).
+
 `nardol-gaming.target` remains the explicit play choice after Moonlight exits.
 Activation and ordinary inference restarts skip the model while that target or
 its GPU handover is active; they do not end play. `sudo nardol-model serve` is

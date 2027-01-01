@@ -106,6 +106,7 @@ lib.mkIf cfg.enable {
         used=$($smi --query-gpu=memory.used --format=csv,noheader,nounits)
         if [ "$procs" = "0" ] && [ "$used" -lt 1024 ]; then
           echo "GPU released: $used MiB in use, no compute processes"
+          ${config.fleet.gpuServe.command} nardol-4090 noted play || true
           exit 0
         fi
         echo "waiting for GPU: $procs compute process(es), $used MiB still allocated"
@@ -173,6 +174,7 @@ lib.mkIf cfg.enable {
         if ${pkgs.systemd}/bin/systemctl is-active --quiet nardol-gaming.target; then
           exit 0
         fi
+        ${config.fleet.gpuServe.command} nardol-4090 noted play-end || true
         # --no-block: this runs inside the target's own transaction, and waiting
         # on a unit that orders itself after that transaction deadlocks.
         # A run that the game interrupted carries on, and then the model's own

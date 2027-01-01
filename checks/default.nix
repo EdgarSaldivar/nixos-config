@@ -48,6 +48,7 @@ ctx: {
   gpu-serve-contract = import ./gpu-serve-contract.nix ctx;
   seat-run = import ./seat-run.nix ctx;
   amon-din-local-contract = import ./amon-din-local-contract.nix ctx;
+  amon-din-scene-contract = import ./amon-din-scene-contract.nix ctx;
   amon-din-opencode-sync-contract = import ./amon-din-opencode-sync-contract.nix ctx;
   nardol-dungeon-scriber-worker-contract = import ./nardol-dungeon-scriber-worker-contract.nix ctx;
   pelargir-tang-contract = import ./pelargir-tang-contract.nix ctx;

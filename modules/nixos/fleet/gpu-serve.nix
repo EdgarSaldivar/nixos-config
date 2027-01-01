@@ -8,6 +8,8 @@
 #   sudo seatctl erelas-3090 serve <model>
 #   sudo seatctl erelas-3090 free             stop, and stay empty after a reboot
 #   sudo seatctl erelas-3090 restore          back to the default model
+#   sudo seatctl erelas-3090 keep 2h          then back to what it was set to before
+#   sudo seatctl erelas-3090 keep 07:00       the same, at that time; `always` cancels it
 #
 # Training runs wait in one queue per card. A run is a folder with a `run.sh`;
 # which trainer it uses is its own business. The contract is in
@@ -31,8 +33,9 @@
 # nothing is stopped to make room.
 #
 # nardol's models have their own module (hosts/nixos/nardol/inference.nix),
-# because that card is also handed to games. Only its training queue is here:
-# `external` names the unit to stop for a run, and the gate to wait at.
+# because that card is also handed to games. Its training queue is here, and
+# `free` and `keep`: `external` names the unit to stop for a run, the gate to wait
+# at, and the command that switches its models.
 {
   config,
   lib,
@@ -77,6 +80,8 @@ let
       unit = "";
       gate = [ ];
       publish = "";
+      switch = "";
+      default = "";
     };
   # Where a tried model listens: the card's usual address.
   publishOf =
@@ -183,7 +188,8 @@ let
             uuid=${s.uuid}
             device=${deviceOf s}
             port=${toString models.${s.id}.port}
-            default=${models.${s.id}.default}
+            default=${if (externalOf s).switch != "" then (externalOf s).default else models.${s.id}.default}
+            switch=${lib.escapeShellArg (externalOf s).switch}
             models="${lib.concatStringsSep " " (lib.attrNames models.${s.id}.models)}"
             trains=${if models.${s.id}.train then "1" else "0"}
             watts=${toString models.${s.id}.trainWatts}
@@ -206,11 +212,42 @@ let
       chosen() {
         local c
         c=$(cat "$STATE/$seat" 2>/dev/null || true)
+        # That command keeps the model's name itself; only `free` is ours.
+        if [ -n "$switch" ] && [ "$c" != free ]; then "$switch" current; return; fi
         case " $models free " in *" ''${c:-?} "*) echo "$c" ;; *) echo "$default" ;; esac
       }
-      save() { mkdir -p "$STATE"; echo "$1" > "$STATE/$seat"; }
+      # A new choice ends a timed one, and remembers what it replaced.
+      save() {
+        local old
+        # The timer only ends the choice it read: someone may have just made another.
+        if [ -n "''${SEAT_STILL:-}" ] && [ "$(cat "$STATE/$seat.until" 2>/dev/null || true)" != "$SEAT_STILL" ]; then
+          echo "$seat: changed meanwhile; left as it is"; exit 1
+        fi
+        old=$(chosen)
+        mkdir -p "$STATE"
+        [ "$old" = "$1" ] || echo "$old" > "$STATE/$seat.before"
+        echo "$1" > "$STATE/$seat"
+        rm -f "$STATE/$seat.until"
+        acted=1
+      }
+      # What a timed choice goes back to.
+      before() {
+        local b
+        b=$(cat "$STATE/$seat.before" 2>/dev/null || true)
+        [ -n "$b" ] && [ "$b" != "$(chosen)" ] || b=$default
+        [ "$b" != "$(chosen)" ] || b=free
+        echo "$b"
+      }
+      # What changed here and when, for the menu: time, card, what, which, result, who.
+      note() {
+        mkdir -p "$STATE"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$seat" "$1" "$2" "$3" "''${SEAT_BY:-you}" >> "$STATE/history"
+        if [ "$(wc -l < "$STATE/history")" -gt 400 ]; then
+          tail -n 200 "$STATE/history" > "$STATE/.history" && mv "$STATE/.history" "$STATE/history"
+        fi
+      }
       # An external unit with a model list has just the one, and records nothing.
-      serving() { if [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
+      serving() { if [ -n "$switch" ]; then "$switch" current; elif [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
 
       # The queue is one file per run, named <number>-<name>, holding its folder.
       runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
@@ -316,16 +353,43 @@ let
         exit 0
       fi
 
+      if [ "$1" = run-timed ]; then
+        # The unit that ends timed choices. Always running, so that setting one
+        # never races with it stopping.
+        while :; do
+          for f in "$STATE"/*.until; do
+            [ -s "$f" ] || continue
+            s=$(basename "$f" .until)
+            case " $SEATS " in *" $s "*) ;; *) continue ;; esac
+            read -r at back < "$f" || continue
+            [[ "$at" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -ge "$at" ] || continue
+            rc=0
+            SEAT_BY=timer SEAT_STILL="$at $back" "$BASH" "$0" "$s" end-timed "$back" || rc=$?
+            # 75 is "not yet": a job has the card. Any other end is the end of
+            # it, unless a new one was set meanwhile.
+            [ "$rc" = 75 ] || [ "$(cat "$f" 2>/dev/null || true)" != "$at $back" ] || rm -f "$f"
+          done
+          sleep 30
+        done
+      fi
+
       load "$1"
       verb=''${2:-}
       want=''${3:-}
       [ "$verb" != restore ] || { verb=serve; want=$default; }
       [ "$verb/$want" != serve/free ] || verb=free
+      acted=
       case "$verb" in
-        serve | free)
-          [ -n "$models" ] || { echo "$seat has no models to switch here" >&2; exit 2; } ;;
+        serve | free | keep)
+          [ -n "$models$switch" ] || { echo "$seat has no models to switch here" >&2; exit 2; } ;;
         train | pause | resume | drop | queue | try | untry)
           [ "$trains" = 1 ] || { echo "$seat does not take training runs" >&2; exit 2; } ;;
+      esac
+      # A refusal changed nothing, so it is not history. What nardol's own
+      # command changes, it notes itself.
+      case "$verb" in
+        serve) [ -n "$switch" ] || trap 'rc=$?; [ -z "$acted" ] || note serve "$want" "$([ "$rc" = 0 ] && echo ok || echo failed)"' EXIT ;;
+        free | train | pause | resume | try | untry) trap 'rc=$?; [ "$rc" != 0 ] || note "$verb" "$(basename "$want")" ok' EXIT ;;
       esac
       case "$verb" in
         train)
@@ -425,6 +489,7 @@ let
         training-now) ! grep -qsx state=training "/run/$tunit/current" || sed -n 's/^name=//p' "/run/$tunit/current" ;;
         may-load)
           # For a model server that is not ours: 1 skips its start.
+          if [ "$(cat "$STATE/$seat" 2>/dev/null || true)" = free ]; then echo "$seat is set to free"; exit 1; fi
           who=$(training)
           if [ -n "$who" ]; then echo "not loading a model: $who has the card for training"; exit 1; fi
           ;;
@@ -568,7 +633,57 @@ let
             fi
           done
           ;;
+        chose)
+          # From a card's own switch command, before it writes the new name.
+          save "$want"
+          ;;
+        choice) chosen ;;
+        who-else) other_user ;;
+        noted) note "$want" "''${4:-}" "''${5:-ok}" ;;
+        keep)
+          now=$(date +%s)
+          case "$want" in
+            always) rm -f "$STATE/$seat.until"; echo "$seat stays as it is until you change it"; exit 0 ;;
+            [1-9]h | [1-9][0-9]h) at=$((now + ''${want%h} * 3600)) ;;
+            [0-2][0-9]:[0-5][0-9])
+              at=$(date -d "$want" +%s) || exit 2
+              [ "$at" -gt "$now" ] || at=$(date -d "tomorrow $want" +%s) ;;
+            *) echo "usage: seatctl $seat keep <hours>h | HH:MM | always" >&2; exit 2 ;;
+          esac
+          back=$(before)
+          mkdir -p "$STATE"
+          printf '%s %s\n' "$at" "$back" > "$STATE/.until"
+          mv "$STATE/.until" "$STATE/$seat.until"
+          echo "$seat: $(chosen) until $(date -d "@$at" '+%a %H:%M'), then $back"
+          ;;
+        end-timed)
+          if [ -s "$tdir/try" ]; then exit 75; fi
+          # After training the card takes up its choice by itself.
+          if [ -z "$switch" ] && [ -n "$(training)" ]; then save "$want"; note serve "$want" ok; exit 0; fi
+          if [ "$want" != free ] && [ -z "$(training)" ] && [ -n "$(other_user)" ]; then exit 75; fi
+          echo "$seat: its time is up; back to $want"
+          exec "$BASH" "$0" "$seat" serve "$want"
+          ;;
         serve)
+          # nardol's own command also knows its games and its tried models.
+          if [ -n "$switch" ]; then
+            not_trying
+            [[ "$want" =~ ^[a-z0-9][a-z0-9.-]{0,39}$ ]] || { echo "bad model name" >&2; exit 2; }
+            if [ -z "$(training)" ] && gate_open; then
+              who=$(other_user)
+              if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
+            fi
+            "$switch" switch "$want"
+            # It leaves a server that was stopped by hand alone. This was asked to
+            # serve, so start it; the unit itself refuses during a game.
+            if gate_open && [ -z "$(training)" ] && [ "$(systemctl show -P ActiveState "$unit")" != active ]; then
+              systemctl reset-failed "$unit" 2>/dev/null || true
+              systemctl start "$unit"
+              port=$publish
+              wait_ready "$want" || { note serve "$want" failed; exit 1; }
+            fi
+            exit 0
+          fi
           case " $models " in
             *" $want "*) [ -n "$want" ] ;;
             *) echo "$seat cannot serve '$want'; it has: $models" >&2; exit 2 ;;
@@ -580,6 +695,7 @@ let
           if [ -n "$who" ]; then echo "$seat is busy: $who. Nothing was changed." >&2; exit 1; fi
           if [ "$(systemctl show -P ActiveState "$unit")" = active ] && [ "$(serving profile)" = "$want" ]; then
             save "$want"
+            acted=
             echo "$seat: already serving $want"
             exit 0
           fi
@@ -605,7 +721,7 @@ let
           who=$(other_user)
           if [ -n "$who" ]; then echo "not starting $seat: $who"; exit 1; fi
           ;;
-        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | train <folder> [name] | pause | resume | drop <name> | queue | try <folder> | untry]" >&2; exit 2 ;;
+        *) echo "usage: seatctl [new <name> | <card> serve <model> | free | restore | keep <hours>h, HH:MM or always | train <folder> [name] | pause | resume | drop <name> | queue | try <folder> | untry]" >&2; exit 2 ;;
       esac
     '';
   };
@@ -642,6 +758,20 @@ in
               type = lib.types.listOf lib.types.str;
               default = [ ];
               description = "A command that fails while the card belongs to something that comes first.";
+            };
+            switch = lib.mkOption {
+              type = lib.types.str;
+              default = "";
+              description = ''
+                A command with its own list of models for this card, taking `current` and
+                `switch <model>`. It must call `<command> <card> chose <model>` before it
+                records a model. Empty when lib/seat-models.nix has the list.
+              '';
+            };
+            default = lib.mkOption {
+              type = lib.types.str;
+              default = "";
+              description = "The default model of `switch`.";
             };
             publish = lib.mkOption {
               type = lib.types.str;
@@ -776,6 +906,24 @@ in
           }
         ) trainers
       )
+      // {
+        # Ends timed choices (`seatctl <card> keep`). On the host, so that it works
+        # with the Mac asleep; the time is in a file, so a reboot does not lose it.
+        gpu-seat-timed = {
+          description = "Put GPU cards back when their timed choice ends";
+          wantedBy = [ "multi-user.target" ];
+          after = [
+            "docker.service"
+            "network-online.target"
+          ];
+          wants = [ "network-online.target" ];
+          serviceConfig = {
+            ExecStart = "${seatctl}/bin/seatctl run-timed";
+            Restart = "always";
+            RestartSec = "30s";
+          };
+        };
+      }
       // lib.optionalAttrs (servers != [ ]) {
         # The same shape as edoras's vllm-tailnet-serve: plain HTTP inside
         # WireGuard, on the tailnet addresses only. The engines have no login.
@@ -805,6 +953,7 @@ in
         };
       };
 
+    fleet.gpuSeats.historyFile = "${stateDir}/history";
     fleet.gpuSeats.seats = lib.listToAttrs (
       map (
         s:
@@ -813,6 +962,9 @@ in
             inferenceUnit = "${unitOf s}.service";
             healthUrl = "http://127.0.0.1:${toString models.${s.id}.port}/v1/models";
             servingFile = "/run/${unitOf s}/serving";
+          }
+          // lib.optionalAttrs (models.${s.id}.models != { } || (externalOf s).switch != "") {
+            choiceFile = "${stateDir}/${s.id}";
           }
           // lib.optionalAttrs models.${s.id}.train {
             trainFile = "/run/${trainUnitOf s}/current";
