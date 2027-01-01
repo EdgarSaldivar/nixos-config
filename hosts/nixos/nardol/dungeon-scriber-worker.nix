@@ -290,7 +290,7 @@ in
     assertions = [
       {
         assertion = inference.enable;
-        message = "nardol.dungeonScriberWorker plugs into the gaming arbitration in modules/nixos/games, which exists only with nardol.inference.enable";
+        message = "nardol.dungeonScriberWorker needs nardol.inference.enable";
       }
       {
         assertion = cfg.image != null;

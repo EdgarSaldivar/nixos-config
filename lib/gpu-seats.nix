@@ -17,8 +17,9 @@
   # Read-only status, one service per host, tailnet only.
   port = 8003;
 
-  # Machines the Mac can wake (`mac`) or must find at another address than their
-  # tailnet name. One that is not here is simply on, or does not answer.
+  # Machines the Mac can wake (`mac`), or logs in to at another address than
+  # their tailnet name. Status and models always use that name. A machine that
+  # is not here is simply on, or does not answer.
   hosts.nardol = {
     address = "10.0.0.118";
     mac = "1c:86:0b:3f:08:53";

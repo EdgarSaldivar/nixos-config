@@ -78,12 +78,15 @@ in
 
     systemd.services.nvidia-container-toolkit-cdi-generator.serviceConfig = lib.mkIf (only != null) {
       ExecStartPost = pkgs.writeShellScript "games-cdi" ''
-        set -eu
+        # ⛔ NEVER FAIL: Docker requires this unit, so a missing card would take
+        # the other card's models down too. Games alone then find no card.
+        cd ${cdiDir} || exit 0
         ${lib.getExe pkgs.jq} --arg card ${only} '.kind = "fleet.games/gpu"
           | .devices |= map(select(.name == $card) | .name = "all")
           | if .devices == [] then error("no such card: " + $card) else . end' \
-          ${cdiDir}/nvidia-container-toolkit.json > ${cdiDir}/.games.json
-        mv ${cdiDir}/.games.json ${cdiDir}/fleet-games.json
+          nvidia-container-toolkit.json > fleet-games.new \
+          && mv fleet-games.new fleet-games.json \
+          || rm -f fleet-games.new fleet-games.json
       '';
     };
 

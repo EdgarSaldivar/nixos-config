@@ -215,6 +215,8 @@ let
     # the handover, and a stop is passed on to whatever requires it.
     || handover.restartIfChanged
     || restore.restartIfChanged
+    # And this one stops Wolf, which requires it.
+    || cfg.systemd.services.nardol-gaming-readiness.restartIfChanged
     || !lib.hasInfix "systemctl stop docker-ikllama.service" handover.script
     # A game takes the card from training too: the run saves before the release
     # probe, and carries on when gaming ends. A model never loads over a run.

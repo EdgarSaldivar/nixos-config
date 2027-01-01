@@ -120,7 +120,7 @@ sudo seatctl nardol-4090 play             # on the host
 sudo seatctl nardol-4090 end-game
 ```
 
-If something will not let go of the card within two minutes, no game starts and the model comes back.
+If something will not let go of the card within two minutes, no game starts and the model comes back. If someone's job held the card, that job is left alone.
 
 ## Change several cards at once
 
@@ -199,8 +199,9 @@ Nothing else names cards: the menu, the app and the planner take them from that 
    `modules/nixos/fleet`, and set `enable = true` on `fleet.gpuSeats`, `fleet.gpuServe` and
    `fleet.nvidiaHeadless`. It needs Docker and Tailscale.
 2. Put its model files in one folder and set `fleet.gpuServe.modelRoot` to it.
-3. If it can sleep and wake by network, or its tailnet name is not its address on the Mac, add it under
-   `hosts` in `lib/gpu-seats.nix`. Commands then wake it first.
+3. If it can wake by network, add its `mac` under `hosts` in `lib/gpu-seats.nix`; commands then wake it
+   first. `address` there is for logging in to it only. Its cards and models are always asked by its
+   tailnet name, which must match `networking.hostName`.
 4. Add its cards as above.
 
 ## Give a card games

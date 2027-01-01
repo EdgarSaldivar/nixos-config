@@ -134,6 +134,10 @@ in
       "nvidia-container-toolkit-cdi-generator.service"
       "nvidia-persistenced.service"
     ];
+    # ⛔ A switch must never restart this gate: the stop reaches Wolf, which
+    # requires it, and ends a stream, and nothing starts Wolf again. A changed
+    # check applies here from the next boot, and in the verifier above at once.
+    restartIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;

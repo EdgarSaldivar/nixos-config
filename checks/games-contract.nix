@@ -144,12 +144,15 @@ else
         reset-failed/*) ! is "$unit" failed || echo inactive > "$f" ;;
         start/edoras-gaming.target)
           is "$unit" active && exit 0
+          echo on > "$T/u/restore"
           echo activating > "$T/u/edoras-gpu-handover"
           if bash "$T/handover" > "$T/handover.log" 2>&1; then echo active > "$T/u/edoras-gpu-handover"; echo active > "$f"
           else echo failed > "$T/u/edoras-gpu-handover"; exit 1; fi ;;
         stop/edoras-gaming.target)
-          is "$unit" active || exit 0
-          echo inactive > "$f"; echo inactive > "$T/u/edoras-gpu-handover"; bash "$T/restore" ;;
+          # Its restore unit starts with it and stops with it, a failed start too.
+          was=$(cat "$T/u/restore" 2>/dev/null); rm -f "$T/u/restore"
+          echo inactive > "$f"; is edoras-gpu-handover failed || echo inactive > "$T/u/edoras-gpu-handover"
+          [ -z "$was" ] || bash "$T/restore" ;;
         start/edoras-gaming-verify) [ -z "''${BADCARD:-}" ] ;;
         start/gpu-seat-*) bash "$T/seatctl" "''${unit#gpu-seat-}" may-start > "$T/may" || exit 0
           echo active > "$f"; echo "profile=$(cat "$T/state/''${unit#gpu-seat-}" 2>/dev/null)" > "$T/run/$unit/serving" ;;
@@ -178,8 +181,11 @@ else
       grep -q 'is ready for a game' out; on edoras-gaming.target; on "gpu-seat-$card" inactive
       ! ctl "$card" may-start || fail "its model would load during a game"
       cut -f2,3 state/history | grep -qx "$card	play" || fail "the game is not in the card's history"
-      # A model chosen during the game waits for its end, and so does a timed one.
-      : > calls; ctl "$card" serve "$model" || fail "could not choose a model during a game"
+      # A model chosen during the game waits for its end, and so does a timed one,
+      # even while the game itself computes on the card.
+      echo "$uuid game, 9000" > apps; : > calls; bash ./seatctl "$card" end-timed "$model" > out 2>&1 || fail "a timed choice kept waiting during a game"
+      grep -q 'a game is on' out && ! grep -qE '^(re)?start' calls || fail "a timed choice loaded a model over a game"
+      : > apps; : > calls; ctl "$card" serve "$model" || fail "could not choose a model during a game"
       grep -q 'a game is on' out && ! grep -qE '^(re)?start' calls || fail "loaded a model over a game"
       ctl "$card" end-game || fail "could not end the game"; on edoras-gaming.target inactive; on "gpu-seat-$card"
       grep -q "serving $model" out || fail "does not say what came back"
@@ -197,11 +203,17 @@ else
       grep -q 'What it did before is back' out || fail "does not say the model is back"
       on edoras-gaming.target inactive; on edoras-gpu-handover inactive; on "gpu-seat-$card"
 
+      # Someone's job has the card, with no model beside it: it is left alone.
+      begin; echo "$uuid blender, 18000" > apps
+      ! ctl "$card" play || fail "started a game over a job"
+      on edoras-gpu-handover inactive; on "gpu-seat-$card" inactive; ! grep -q "^start.* gpu-seat-$card" calls || fail "asked for a model on top of a job"
+      grep -q 'another program is using it.*Nothing was changed' out || fail "does not say who has the card"
+
       # Wolf's own leftover from an earlier stream does not count.
       serving; echo "$uuid /wolf/wolf, 412" > apps; ctl "$card" play || fail "Wolf blocked its own game"; ctl "$card" end-game
 
       # A card that cannot be trusted to stream, and Wolf being down.
-      serving; ! BADCARD=1 ctl "$card" play || fail "played on a card that failed its check"; grep -q 'failed its check' out || fail "does not say why"
+      serving; ! BADCARD=1 ctl "$card" play || fail "played on a card that failed its check"; grep -q 'failed its check.*is back' out && on "gpu-seat-$card" && on edoras-gaming.target inactive || fail "a card that failed its check lost its model"
       serving; echo inactive > u/docker-wolf; ctl "$card" play || fail "Wolf was down"; on docker-wolf
 
       # The run that trains comes back first, and the model only after it.
@@ -217,6 +229,6 @@ else
         devices: [{name: $a, containerEdits: {n: 0}}, {name: $b, containerEdits: {n: 1}}, {name: "all", containerEdits: {n: 2}}]}' > cdi/nvidia-container-toolkit.json
       bash cdi.sh || fail "no device entry for games"
       jq -e '.kind == "fleet.games/gpu" and .devices == [{name: "all", containerEdits: {n: 0}}] and .containerEdits.hooks == [1]' cdi/fleet-games.json > /dev/null || fail "games would see another card: $(cat cdi/fleet-games.json)"
-      jq '.devices = []' cdi/nvidia-container-toolkit.json > c2; mv c2 cdi/nvidia-container-toolkit.json; ! bash cdi.sh 2>/dev/null || fail "a missing card went unnoticed"
+      jq '.devices = []' cdi/nvidia-container-toolkit.json > c2; mv c2 cdi/nvidia-container-toolkit.json; bash cdi.sh 2>/dev/null && [ "$(ls cdi)" = nvidia-container-toolkit.json ] || fail "a missing card would stop Docker, or games would still see the old one"
       touch $out
     ''

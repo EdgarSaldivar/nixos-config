@@ -205,6 +205,9 @@ let
             heat=${lib.escapeShellArg (heatOf s)}
             publish=${lib.escapeShellArg (publishOf s)}
             external=${lib.escapeShellArg (externalOf s).unit}
+            record=${
+              lib.escapeShellArg (toString (config.fleet.gpuSeats.seats.${s.id} or { }).servingFile or "")
+            }
             games=${lib.escapeShellArg (cfg.games.${s.id} or { name = ""; }).name}
             gate=(${lib.escapeShellArgs (cfg.games.${s.id} or { gate = [ ]; }).gate})
             locks=(${lib.escapeShellArgs s.locks})
@@ -215,6 +218,8 @@ let
         unit=''${external:-gpu-seat-$1}
         # Is there a model server to stop for a run, and to bring back after it?
         served="$models$external"
+        external_s=600
+        [ -z "$external" ] || external_s=900
         tunit=gpu-train-$1
         tdir=$STATE/$1.train
       }
@@ -257,7 +262,7 @@ let
         fi
       }
       # An external unit with a model list has just the one, and records nothing.
-      serving() { if [ -n "$switch" ]; then "$switch" current; elif [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
+      serving() { if [ -n "$switch" ]; then sed -n "s/^$1=//p" "$record" 2>/dev/null || true; elif [ -n "$external" ]; then echo "$models"; else sed -n "s/^$1=//p" "/run/$unit/serving" 2>/dev/null || true; fi; }
 
       # The queue is one file per run, named <number>-<name>, holding its folder.
       runs() { local f; for f in "$tdir"/queue/*; do [ -f "$f" ] && basename "$f"; done; true; }
@@ -312,7 +317,8 @@ let
 
       wait_ready() {
         local state
-        for _ in $(seq 300); do
+        # Ten minutes, or fifteen for another module's server: vLLM is slow.
+        for _ in $(seq $((external_s / 2))); do
           state=$(systemctl show -P ActiveState "$unit")
           case "$state" in failed | inactive) break ;; esac
           if [ "$state" = active ] && curl -fsS -m 2 "http://127.0.0.1:$port/v1/models" >/dev/null 2>&1; then
@@ -733,16 +739,25 @@ let
           if [ -n "$who" ]; then echo "$seat: no model will load here; $who keeps training (pause stops it)"; else echo "$seat: free"; fi
           ;;
         play)
+          # Was the card ours, with a model or a run? Otherwise what holds it is
+          # someone's job, and a model must not load on top of that.
+          ours=$(training)
+          case "$(systemctl show -P ActiveState "$unit")" in inactive | failed) ;; *) ours=1 ;; esac
+          give_back() { if "$BASH" "$0" "$seat" end-game >&2; then echo "$seat: $1. What it did before is back." >&2; else echo "$seat: $1, and what it did before did not come back" >&2; fi; }
           # The target's handover stops what has the card, after a run has saved,
           # and proves that it is free. Starting it waits for all of that.
           if ! systemctl start "$games-gaming.target"; then
             systemctl status "$games-gpu-handover" --no-pager -n 15 >&2 || true
-            # By now the model is stopped, so bring it back. Only when the
-            # handover is known to have failed.
-            if systemctl is-failed --quiet "$games-gpu-handover" && "$BASH" "$0" "$seat" end-game >&2; then
-              echo "$seat: something still holds the card, so no game. What it did before is back." >&2
-            else
+            if ! systemctl is-failed --quiet "$games-gpu-handover"; then
               echo "$seat: could not get the card ready for a game" >&2
+            elif [ -n "$ours" ]; then
+              give_back "something still holds the card, so no game"
+            else
+              # Only the claim goes. Stopping the target would load the model.
+              systemctl stop "$games-gpu-handover"
+              systemctl reset-failed "$games-gpu-handover" 2>/dev/null || true
+              who=$(other_user)
+              echo "$seat: no game: ''${who:-something still holds the card}. Nothing was changed." >&2
             fi
             exit 1
           fi
@@ -751,10 +766,10 @@ let
           # modules/nixos/games/wolf/readiness-assertions.nix.
           if ! systemctl start --wait "$games-gaming-verify"; then
             systemctl status "$games-gaming-verify" --no-pager -n 15 >&2 || true
-            echo "$seat: the card failed its check, so it cannot stream a game" >&2
+            give_back "the card failed its check, so it cannot stream a game"
             exit 1
           fi
-          systemctl is-active --quiet docker-wolf || systemctl start docker-wolf || { echo "$seat: could not start Wolf, which streams the games" >&2; exit 1; }
+          systemctl is-active --quiet docker-wolf || systemctl start docker-wolf || { give_back "could not start Wolf, which streams the games"; exit 1; }
           echo "$seat is ready for a game"
           ;;
         end-game)

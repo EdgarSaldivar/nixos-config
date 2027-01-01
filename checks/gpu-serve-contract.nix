@@ -402,6 +402,7 @@ else
       sed -e '/^export PATH=/d' -e "s|/var/lib/gpu-seats|$t/state|g" -e "s|/run/\$tunit|$t/run/\$tunit|g" \
         -e "s|$nardolSmi|$t/bin/nvidia-smi|g" -e "s|/run/current-system/sw/bin/nardol-model|$t/bin/nardol-model|g" -e "s|^\( *\)gate=(.*|\1gate=($t/bin/gate)|" "$nardolScriptPath" > nardolctl
       for l in $nardolLocks; do sed -i "s|$l|$t/locks/none|g" nardolctl; done
+      sed -i "s|/run/nardol-inference|$t/run/nardol-inference|" nardolctl
       grep -q "gate=($t/bin/gate)" nardolctl || fail "nardol's queue has no gate"
       n=nardol-4090; mkdir -p "$t/run/gpu-train-$n"; nctl() { bash ./nardolctl "$@" > out 2>&1; }
       begin inactive; run game 'echo "$SEAT_DEVICE" > ran'; fake gate 'exit 1'
