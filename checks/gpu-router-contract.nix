@@ -60,6 +60,7 @@ let
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
     case "''${!#}" in
       */apps) [ -s apps ] && cat apps || exit 28 ;;
+      */usage) [ -s usage ] && cat usage || exit 28 ;;
       *:8005/pin/* | *:8005/reserve/*) echo "$*" >> put; [ -s answer ] && cat answer || exit 28 ;;
       *) exit 28 ;;
     esac
@@ -101,7 +102,7 @@ else if
   || lib.hasInfix "os/exec" (builtins.readFile ../pkgs/gpu-router/main.go)
   # What is set by hand outlives a restart.
   || unit.serviceConfig.StateDirectory or null != "gpu-router"
-  || !lib.hasInfix "--state /var/lib/gpu-router/by-hand.json" unit.serviceConfig.ExecStart
+  || !lib.hasInfix "--state /var/lib/gpu-router" unit.serviceConfig.ExecStart
 then
   throw "gpu-router: it forwards requests, and may do nothing else to a card"
 
@@ -166,6 +167,20 @@ else
         ! amon-din-route $bad 2> /dev/null || fail "accepts: $bad"
       done
       [ "$(wc -l < put)" = 6 ] || fail "sent something it should have refused"
+
+      # Who used the cards: nothing without the router, and no names from it.
+      ! grep -q '^Usage' out || fail "shows a usage nobody counted"
+      jq -n '{apps: [{id: "home", title: "Home Assistant | bash=/evil", requests: 1234567, failed: 2, read: 45600, wrote: 999, speed: 187, card: "nardol-4090"}, {id: "x", title: "X", requests: 1, failed: 0, read: 0, wrote: 0, card: "x | bash=/evil"}, {id: "x | bash=/evil", title: "no", requests: 1}, 7 | select(type == "object")],
+          cards: [{card: "nardol-4090", working: 5400, modes: {serving: 36000, gaming: 7200, off: 900}}, {card: "edoras-3090", working: 5, modes: {serving: 120}}, {card: "gone", working: 9, modes: {}}]} as $s
+        | {today: $s, week: ($s + {apps: []}), days: [{day: "2027-01-01", apps: {home: 3}, cards: {"nardol-4090": 5400, "x | bash=/evil": 1}}]}' > usage
+      menu; grep -q '^Usage | sfimage' out || fail "no usage"
+      grep -q '^--Home Assistant  *bashevil · 1.2M requests, mostly nardol 4090$' out && grep -q '^--   read 46k and wrote 999 tokens · 187 tokens/s · 2 failed | ' out || fail "what an app used"
+      grep -q '^--X · 1 request$' out || fail "an app without a count"
+      grep -q '^--nardol 4090 · worked 1.5 h of 12 h on, 2 h of games$' out && grep -q '^--edoras 3090 · idle for 2 min$' out || fail "what a card did"
+      grep -q '^--No app used the shared address | ' out || fail "an empty week"
+      ! grep -q 'bash=/evil' out || fail "took an action from the network"
+      amon-din-seats --json | jq -e '.usage.days == [{day: "2027-01-01", apps: {home: 3}, cards: {"nardol-4090": 5400}}] and (.usage.today.apps | length) == 2' > /dev/null || fail "the days for the app"
+      echo '{"today":{}}' > usage; menu; ! grep -q '^Usage' out || fail "half an answer"
 
       # On the shared address OpenCode is never moved by a scene or a suggestion.
       mkdir -p .config/amon-din; echo opencode_card=shared >> .config/amon-din/config

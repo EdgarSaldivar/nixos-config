@@ -23,6 +23,7 @@ type config struct {
 }
 
 type card struct {
+	id     string
 	Name   string `json:"name"`
 	Status string `json:"status"` // its host's gpu-seatd
 	URL    string `json:"url"`    // its model server
@@ -126,6 +127,9 @@ type reading struct {
 	// When a timed choice ends, in Unix time, and what comes back then.
 	Until int64  `json:"until"`
 	Back  string `json:"back"`
+	// How hard it works: see usage.go.
+	Watts  float64 `json:"watts"`
+	LimitW float64 `json:"limit_w"`
 }
 
 // at is what a card that last said this does at another time, as far as that can

@@ -70,7 +70,7 @@ struct Ridge: View {
     }
 
     private func button(_ card: Catalog.Card) -> some View {
-        let seat = panel.seat(card.id), on = panel.selected == card.id
+        let seat = panel.seat(card.id), on = panel.selected == card.id && !panel.showUsage
         return Button { panel.selected = card.id } label: {
             VStack(spacing: 2) {
                 Spacer()

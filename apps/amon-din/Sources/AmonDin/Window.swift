@@ -17,7 +17,9 @@ struct PanelWindow: View {
                 }
                 .font(.system(size: 13, weight: .medium)).padding(.horizontal, 24).padding(.vertical, 8).background(Ink.raised)
             }
-            if let card = panel.card {
+            if panel.showUsage, panel.loaded {
+                UsageView(panel: panel)
+            } else if let card = panel.card {
                 HStack(alignment: .top, spacing: 0) {
                     CardDetail(panel: panel, card: card).frame(maxWidth: .infinity, alignment: .topLeading).padding(24)
                     ScrollView { CardChoices(panel: panel, card: card).padding(.vertical, 20).padding(.horizontal, 12) }
@@ -67,6 +69,7 @@ struct PanelWindow: View {
                     Menu("Forget") { ForEach(saved, id: \.id) { s in Button(s.scene.name) { panel.forgetScene(s.id, s.scene.name) } } }
                 }
             } label: { Label("My scenes", systemImage: "square.stack.3d.up") }
+            Toggle(isOn: $panel.showUsage) { Label("Usage", systemImage: "chart.bar.xaxis") }.help("Who used the cards, and how long they worked")
         }
     }
 }

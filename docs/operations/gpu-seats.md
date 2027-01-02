@@ -201,6 +201,20 @@ An app that is set to one card gets an error when that one cannot take it, and g
 even when that is reserved. For OpenCode use `amon-din-scene opencode <card>`, which covers both of its addresses. The
 router keeps these in `/var/lib/gpu-router/by-hand.json` on pelargir.
 
+## See who uses the cards
+
+**Usage** in the menu and in the Mac app shows today and the last 7 days: for each app its requests, tokens and speed,
+and for each card how long it worked. The router counts both and keeps 30 days in `/var/lib/gpu-router/usage.json`
+on pelargir, never what was asked or answered.
+
+- An app that talks to a card directly is not among the apps. Its work is in the card's hours.
+- A card counts as working above 30% of its power limit, looked at every 15 seconds.
+- Speed is tokens a second from the first word, for answers that are streamed by a server that counts them.
+
+```sh
+curl -s http://pelargir:8005/usage
+```
+
 ## See what changed
 
 **Recent changes** in the menu lists the last changes to every card, including games and timed
