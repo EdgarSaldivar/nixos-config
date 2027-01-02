@@ -20,6 +20,9 @@ let
   settings = pkgs.writeText "gpu-router.json" (
     builtins.toJSON (import ../../../lib/gpu-router.nix { inherit lib; })
   );
+  # ⛔ Not 443: Traefik has that on this host through a hostPort, which takes what
+  # comes to the tailnet address too, and `ss` does not show it.
+  httpsPort = 8443;
   local = map (a: a.loopback) (lib.filter (a: a ? loopback) apps.apps);
 in
 {
@@ -68,7 +71,7 @@ in
   };
 
   # The same address over HTTPS, for apps that take nothing else, such as Dungeon
-  # Scriber's extractor: https://pelargir.<tailnet>.ts.net. The shape of edoras's
+  # Scriber's extractor: https://pelargir.<tailnet>.ts.net:8443. The shape of edoras's
   # vllm-tailnet-serve. tailscaled keeps what it serves, so stopping this turns it
   # off. It listens on the tailnet addresses only. A pod here reaches those too,
   # and then the router sees tailscaled and not the pod, so the router refuses
@@ -82,10 +85,10 @@ in
     path = [ pkgs.tailscale ];
     script = ''
       set -eu
-      tailscale serve --bg --https=443 http://127.0.0.1:${toString apps.port}
+      tailscale serve --bg --https=${toString httpsPort} http://127.0.0.1:${toString apps.port}
     '';
     preStop = ''
-      tailscale serve --https=443 off || true
+      tailscale serve --https=${toString httpsPort} off || true
     '';
     serviceConfig = {
       Type = "oneshot";
@@ -106,7 +109,7 @@ in
         !lib.any (p: lib.elem p config.networking.firewall.allowedTCPPorts) (
           [
             apps.port
-            443
+            httpsPort
           ]
           ++ local
         );

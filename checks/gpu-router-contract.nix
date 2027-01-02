@@ -107,8 +107,8 @@ else if
 then
   throw "gpu-router: it forwards requests, and may do nothing else to a card"
 else if
-  !lib.hasInfix "tailscale serve --bg --https=443 http://127.0.0.1:${toString data.port}\n" https.script
-  || !lib.hasInfix "tailscale serve --https=443 off" https.preStop
+  !lib.hasInfix "tailscale serve --bg --https=8443 http://127.0.0.1:${toString data.port}\n" https.script
+  || !lib.hasInfix "tailscale serve --https=8443 off" https.preStop
   || lib.hasInfix "funnel" https.script
 then
   throw "gpu-router: HTTPS must be for the tailnet alone, and go off with its unit"

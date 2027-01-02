@@ -166,7 +166,7 @@ serves a model good enough for that app right now, so an app keeps working while
 | one model of an app | the same, and `<app>:<model>` as the model, such as `coding:qwen4-35b-a3b-fast` |
 | exactly one model, on any card | `http://pelargir:8005/v1`, and the model's own name, such as `qwen4-35b-a3b-fast` |
 
-For an app that takes only HTTPS, put `https://pelargir.<tailnet>.ts.net` in place of `http://pelargir:8005`. It needs the
+For an app that takes only HTTPS, put `https://pelargir.<tailnet>.ts.net:8443` in place of `http://pelargir:8005`. It needs the
 full name, which `tailscale status --self` shows on pelargir. It is for the tailnet only, like the other address.
 
 A card is passed over when it has a game, a training run or a job on it, is free, or serves a model that is not on
