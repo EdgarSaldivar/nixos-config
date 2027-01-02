@@ -13,11 +13,11 @@
 # `needs`: what every request of it needs, of `can` there. A request that carries
 #   an image or a video is matched by itself, whatever this says.
 # `context`: the shortest window that will do.
-# `wake`: a machine that sleeps may be woken for it. Leave it out for anything
-#   that runs unattended: a machine put to sleep should stay asleep.
 # `loopback`: also answer on this port of pelargir itself, for this app alone.
 #
-# Any model can be asked for by its own name too, on whichever card serves it.
+# Any model can be asked for by its own name too, on whichever card serves it, and
+# an app can hold itself to one of its models with `id:model`. What the owner sets
+# by hand (one card for an app, a card for no app) comes before the order here.
 {
   # No login, so tailnet only.
   port = 8005;
@@ -40,7 +40,6 @@
         "erelas-3090"
         "edoras-3090"
       ];
-      wake = true;
       # Where its integration has always pointed.
       loopback = 8001;
     }
@@ -60,7 +59,6 @@
         "erelas-3090"
         "edoras-3090"
       ];
-      wake = true;
     }
     {
       id = "dungeon-scriber";

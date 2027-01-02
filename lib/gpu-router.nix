@@ -48,7 +48,6 @@ let
   named = map (a: {
     inherit (a) id title;
     listed = true;
-    wake = a.wake or false;
     cards = places a a.cards;
   }) apps.apps;
 
@@ -57,7 +56,6 @@ let
   single = lib.mapAttrsToList (id: title: {
     inherit id title;
     listed = false;
-    wake = false;
     cards = places { models = [ id ]; } (map (s: s.id) cards);
   }) labels;
 in

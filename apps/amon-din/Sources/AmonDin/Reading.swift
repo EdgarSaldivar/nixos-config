@@ -6,6 +6,8 @@ struct Reading: Decodable, Equatable {
     var history: [Change] = []
     /// Where each app would go through the shared address. Nil without an answer.
     var apps: [Landing]?
+    /// Cards that no app is sent to, unless it is set to use one.
+    var reserved: [String] = []
 
     init() {}
     /// One card this version cannot read must not hide the others.
@@ -18,14 +20,17 @@ struct Reading: Decodable, Equatable {
         seats = try c.decode([String: Maybe<Seat>].self, forKey: .seats).compactMapValues(\.value)
         history = (try c.decodeIfPresent([Maybe<Change>].self, forKey: .history) ?? []).compactMap(\.value)
         apps = try c.decodeIfPresent([Maybe<Landing>].self, forKey: .apps)?.compactMap(\.value)
+        reserved = (try? c.decodeIfPresent([String].self, forKey: .reserved)) ?? []
     }
-    private enum Keys: CodingKey { case seats, history, apps }
+    private enum Keys: CodingKey { case seats, history, apps, reserved }
 }
 
 struct Landing: Decodable, Equatable {
     var id: String
     var state: String
     var card: String?
+    /// The one card it may use, when that was set by hand.
+    var pin: String?
 }
 
 struct Seat: Decodable, Equatable {
@@ -90,9 +95,10 @@ struct Catalog: Decodable, Equatable {
         var engine: String
         var id: String { name }
     }
-    struct App: Decodable, Equatable {
+    struct App: Decodable, Equatable, Identifiable {
         var id: String
         var title: String
+        var cards: [String]? = nil
     }
     var cards: [Card] = []
     var apps: [App]? = nil
@@ -132,6 +138,12 @@ extension Catalog {
     func landing(on card: Card, _ reading: Reading, opencode: String) -> [String] {
         (reading.apps ?? []).filter { $0.card == card.id && $0.state == "ready" && ($0.id != "coding" || opencode == "shared") }
             .compactMap { l in apps?.first { $0.id == l.id }?.title }
+    }
+
+    /// The apps that can be held to this card. OpenCode's row does that for it,
+    /// and an app with a single card has nothing to choose.
+    func pinnable(on card: Card) -> [App] {
+        (apps ?? []).filter { $0.id != "coding" && ($0.cards?.count ?? 0) > 1 && $0.cards!.contains(card.id) }
     }
 
     func label(_ name: String?) -> String {

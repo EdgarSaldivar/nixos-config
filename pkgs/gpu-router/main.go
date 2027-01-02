@@ -7,7 +7,7 @@
 // Three rules drive the rest:
 //
 //  1. IT LOADS, STOPS AND MOVES NOTHING. It uses what is running. The one thing
-//     it may do to a machine is wake it, for an app that says so.
+//     it may do to a machine is wake it, when no card that is awake will do.
 //
 //  2. NEVER REPLAY A REQUEST THAT MAY HAVE REACHED A MODEL. A completion can call
 //     tools, and a light switched twice is worse than an error. Another card is
@@ -46,6 +46,9 @@ const (
 	// How long a card may look empty while it changes its model. One that was
 	// left empty costs an app that much before it is told.
 	passing = 20 * time.Second
+	// The slowest model is there in 2.5 minutes. gpu-seatd calls one that hangs
+	// "loading" too, and nothing good comes of waiting for that.
+	stuck = 5 * time.Minute
 )
 
 // What may be asked of a model server. Everything else some engines have, such
@@ -61,6 +64,7 @@ type router struct {
 	wait time.Duration
 	poll time.Duration
 	pass time.Duration
+	slow time.Duration
 	// How long a machine's answer counts as new.
 	fresh time.Duration
 	held  atomic.Int64
@@ -69,14 +73,19 @@ type router struct {
 	hosts map[string]*host // by status address
 	woken map[string]time.Time
 	use   map[string]*use
+	set   byHand
+	file  string // where that is kept; empty in a test
 }
 
 // host keeps one machine's last answer for a moment, so that a burst asks once.
 type host struct {
 	sync.Mutex
 	at     time.Time
-	cards  map[string]*reading // nil when it did not answer
-	asking chan struct{}       // closed when the question on its way is answered
+	cards  map[string]*reading  // nil when it did not answer
+	last   map[string]*reading  // its last answer, however long ago
+	since  map[string]time.Time // when each card was first seen doing what it does
+	missed int                  // questions without an answer since
+	asking chan struct{}        // closed when the question on its way is answered
 }
 
 type use struct {
@@ -109,7 +118,7 @@ var (
 
 func newRouter(c config) (*router, error) {
 	r := &router{
-		conf: c, apps: map[string]*app{}, wait: time.Duration(c.Wait) * time.Second, poll: time.Second, pass: passing, fresh: time.Second,
+		conf: c, apps: map[string]*app{}, wait: time.Duration(c.Wait) * time.Second, poll: time.Second, pass: passing, slow: stuck, fresh: time.Second,
 		hosts: map[string]*host{}, woken: map[string]time.Time{}, use: map[string]*use{},
 	}
 	for _, x := range c.Cards {
@@ -134,12 +143,20 @@ func newRouter(c config) (*router, error) {
 	return r, nil
 }
 
-// read asks a card's machine what the card does. Nil means no answer.
+// seen is what is known about a card.
+type seen struct {
+	now, last *reading // now is nil when there is no answer
+	since     time.Time
+	missed    int
+	skipped   bool
+}
+
+// read asks a card's machine what the card does.
 //
 // With `quick` it does not wait for a machine that did not answer last time: one
 // that is off must not cost every request its silence. `skipped` says that it
 // did so; the question goes out all the same, for the next one to read.
-func (r *router) read(c *card, id string, quick bool) (now *reading, skipped bool) {
+func (r *router) read(c *card, id string, quick bool) seen {
 	h := r.hosts[c.Status]
 	h.Lock()
 	if time.Since(h.at) > r.fresh {
@@ -148,8 +165,8 @@ func (r *router) read(c *card, id string, quick bool) (now *reading, skipped boo
 			go h.ask(c.Status)
 		}
 		if quick && !h.at.IsZero() && h.cards == nil {
-			h.Unlock()
-			return nil, true
+			defer h.Unlock()
+			return seen{last: h.last[id].at(time.Now().Unix()), missed: h.missed, skipped: true}
 		}
 		wait := h.asking
 		h.Unlock()
@@ -157,7 +174,7 @@ func (r *router) read(c *card, id string, quick bool) (now *reading, skipped boo
 		h.Lock()
 	}
 	defer h.Unlock()
-	return h.cards[id], false
+	return seen{now: h.cards[id], last: h.last[id].at(time.Now().Unix()), since: h.since[id], missed: h.missed}
 }
 
 func (h *host) ask(url string) {
@@ -178,7 +195,22 @@ func (h *host) ask(url string) {
 	}
 	h.Lock()
 	defer h.Unlock()
-	h.cards, h.at = cards, time.Now()
+	h.at = time.Now()
+	if cards == nil {
+		h.missed++
+	} else {
+		since := map[string]time.Time{}
+		for id, now := range cards {
+			since[id] = h.at
+			// Neither a lost answer nor the next try of a model that keeps crashing
+			// is a new start.
+			if old := h.last[id]; old != nil && old.Mode == now.Mode && (old.Profile == now.Profile || now.Mode == "loading") {
+				since[id] = h.since[id]
+			}
+		}
+		h.last, h.since, h.missed = cards, since, 0
+	}
+	h.cards = cards
 	close(h.asking)
 	h.asking = nil
 }
@@ -217,17 +249,34 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 	// When a card last was on its way, for one that changes its model meanwhile.
 	hope := time.Time{}
 	for quick := true; ; quick = false {
+		// Read anew each time: the owner may change it while this waits.
+		set := r.byHand()
+		places, pinned := set.of(a)
 		// Every machine at once; the loop below then reads the answers in order.
-		for _, p := range a.Cards {
+		for _, p := range places {
 			go r.read(r.conf.Cards[p.Card], p.Card, true)
 		}
 		var whys []string
-		best, skipped := no, false
-		for _, p := range a.Cards {
+		var sleepers []*card
+		// `awake` is the best of the cards that are, as far as it is worth waiting
+		// for: not one that has been empty or stuck for long.
+		best, awake, skipped := no, no, false
+		for _, p := range places {
 			c := r.conf.Cards[p.Card]
-			now, skip := r.read(c, p.Card, quick)
-			skipped = skipped || skip
-			st, why := judge(a, p, c, now, wants)
+			if !pinned && slices.Contains(set.Reserved, p.Card) {
+				whys = append(whys, c.Name+" is reserved")
+				continue
+			}
+			s := r.read(c, p.Card, quick)
+			now := s.now
+			skipped = skipped || s.skipped
+			st, why := judge(p, c, now, s.last, wants)
+			if now == nil && st == no && s.missed == 1 && s.last != nil {
+				// One answer that got lost says nothing about a card that was fine.
+				if was, _ := judge(p, c, s.last, nil, wants); was >= soon {
+					st, s.since = maybe, time.Now()
+				}
+			}
 			if now == nil && st == no && !hope.IsZero() {
 				st = maybe // one answer that got lost does not end a wait
 			}
@@ -241,15 +290,27 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 				} else if conn, err := dial(ctx, "tcp", strings.TrimPrefix(c.URL, "http://")); err != nil {
 					release()
 					st, why = soon, "does not answer any more"
+				} else if !r.mayUse(a, p.Card) {
+					// Set by hand while this was under way.
+					conn.Close()
+					release()
+					st, why = soon, "was just set aside"
 				} else {
 					return c, c.Models[now.Profile], conn, release, nil
 				}
 			}
 			whys = append(whys, c.Name+" "+why)
 			best = max(best, st)
-			if st == asleep && !skip {
-				r.wakeUp(c)
-				woke = true
+			hopeful := time.Since(s.since) < r.pass
+			if st == soon && now.Mode == "loading" {
+				hopeful = time.Since(s.since) < r.slow
+			} else if st == soon {
+				hopeful = time.Since(began) < r.pass
+			}
+			if st == asleep {
+				sleepers = append(sleepers, c)
+			} else if hopeful {
+				awake = max(awake, st)
 			}
 		}
 		if err := ctx.Err(); err != nil {
@@ -257,6 +318,14 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 		}
 		if skipped {
 			continue // now with their answers
+		}
+		// ⛔ ONLY WHEN NO OTHER CARD WILL DO. A machine that the owner put to sleep
+		// stays awake once it is woken.
+		if awake == no {
+			for _, c := range sleepers {
+				r.wakeUp(c)
+				woke = true
+			}
 		}
 		over := time.Since(began) >= r.wait || best == no
 		if best > maybe {
@@ -269,7 +338,11 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 			over = over || time.Since(since) >= r.pass
 		}
 		if over {
-			return nil, model{}, nil, nil, fmt.Errorf("no card can take this for %s now: %s", a.Title, reasons(whys))
+			text := "no card can take this for %s now: %s"
+			if pinned {
+				text = "%s is set to use one card only: %s"
+			}
+			return nil, model{}, nil, nil, fmt.Errorf(text, a.Title, reasons(whys))
 		}
 		select {
 		case <-ctx.Done():
@@ -437,6 +510,10 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 		name = s.model
 	}
 	a := r.apps[name]
+	// "coding:qwen4-35b-a3b-fast" is that app with that model and no other.
+	if id, one, more := strings.Cut(name, ":"); a == nil && more && r.apps[id] != nil {
+		a = r.apps[id].only(one)
+	}
 	if a == nil {
 		fail(w, http.StatusNotFound, false, fmt.Sprintf("there is no app or model called %q; GET /v1/models lists them", name))
 		return
@@ -539,7 +616,7 @@ func (r *router) describe(a *app) map[string]any {
 // now is where each app would land, from what the cards say. It asks no model
 // server, so a menu can read it every minute.
 func (r *router) now() []map[string]any {
-	out := []map[string]any{}
+	set, out := r.byHand(), []map[string]any{}
 	var wg sync.WaitGroup
 	for id, c := range r.conf.Cards {
 		wg.Go(func() { r.read(c, id, false) })
@@ -550,12 +627,21 @@ func (r *router) now() []map[string]any {
 			continue
 		}
 		e := map[string]any{"id": a.ID, "title": a.Title, "state": "none"}
+		places, pinned := set.of(a)
+		if pinned {
+			e["pin"] = set.Pins[a.ID]
+		}
 		var whys []string
 		best := no
-		for _, p := range a.Cards {
+		for _, p := range places {
 			c := r.conf.Cards[p.Card]
-			s, _ := r.read(c, p.Card, false)
-			st, why := judge(a, p, c, s, nil)
+			if !pinned && slices.Contains(set.Reserved, p.Card) {
+				whys = append(whys, c.Name+" is reserved")
+				continue
+			}
+			seen := r.read(c, p.Card, false)
+			s := seen.now
+			st, why := judge(p, c, s, seen.last, nil)
 			if st > max(best, maybe) {
 				best = st
 				e["state"] = map[state]string{maybe: "none", asleep: "asleep", soon: "loading", ready: "ready"}[st]
@@ -579,6 +665,87 @@ func (r *router) now() []map[string]any {
 		out = append(out, e)
 	}
 	return out
+}
+
+func (r *router) byHand() byHand {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.set
+}
+
+// mayUse says whether an app may use a card at this moment.
+func (r *router) mayUse(a *app, card string) bool {
+	set := r.byHand()
+	places, pinned := set.of(a)
+	return slices.ContainsFunc(places, func(p place) bool { return p.Card == card }) && (pinned || !slices.Contains(set.Reserved, card))
+}
+
+// load takes up what was set before a restart. An app or card that is gone since
+// takes its line with it.
+func (r *router) load(file string) {
+	var old byHand
+	raw, err := os.ReadFile(file)
+	if err == nil {
+		err = json.Unmarshal(raw, &old)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		log.Printf("what was set by hand is lost: %v", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.file = file
+	for id, card := range old.Pins {
+		if a := r.apps[id]; a != nil && a.Listed {
+			if next, err := r.set.pin(a, card); err == nil {
+				r.set = next
+			}
+		}
+	}
+	for _, card := range old.Reserved {
+		if r.conf.Cards[card] != nil {
+			r.set = r.set.reserve(card, true)
+		}
+	}
+}
+
+// change sets one thing by hand: PUT /pin/<app>?card=<card>, with no card for
+// the usual order, or PUT /reserve/<card>?on=true|false.
+func (r *router) change(w http.ResponseWriter, q *http.Request) {
+	// A web page can send this from a browser on the tailnet. They all say so.
+	if q.Header.Get("Origin") != "" {
+		fail(w, http.StatusForbidden, false, "not from a web page")
+		return
+	}
+	what, id, _ := strings.Cut(strings.TrimPrefix(q.URL.Path, "/"), "/")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next, err := r.set, error(nil)
+	switch on := q.URL.Query().Get("on"); {
+	case what == "pin" && r.apps[id] != nil && r.apps[id].Listed && q.URL.Query().Has("card"):
+		next, err = next.pin(r.apps[id], q.URL.Query().Get("card"))
+	case what == "reserve" && r.conf.Cards[id] != nil && (on == "true" || on == "false"):
+		next = next.reserve(id, on == "true")
+	default:
+		err = errors.New("there is no such app, card or setting")
+	}
+	if err != nil {
+		fail(w, http.StatusBadRequest, false, err.Error())
+		return
+	}
+	if r.file != "" {
+		raw, _ := json.Marshal(next)
+		if err = os.WriteFile(r.file+".new", raw, 0o600); err == nil {
+			err = os.Rename(r.file+".new", r.file)
+		}
+		if err != nil {
+			log.Printf("could not keep what was set: %v", err)
+			fail(w, http.StatusInternalServerError, false, "could not be kept, so nothing changed")
+			return
+		}
+	}
+	r.set = next
+	log.Printf("set by hand: pins %v, reserved %v", next.Pins, next.Reserved)
+	answer(w, next)
 }
 
 func answer(w http.ResponseWriter, v any) {
@@ -607,7 +774,9 @@ func (r *router) handler(fixed string) http.Handler {
 			}
 			answer(w, map[string]any{"object": "list", "data": list})
 		case q.Method == "GET" && path == "/apps" && name == "":
-			answer(w, map[string]any{"apps": r.now()})
+			answer(w, map[string]any{"apps": r.now(), "reserved": append([]string{}, r.byHand().Reserved...)})
+		case q.Method == "PUT" && name == "":
+			r.change(w, q)
 		// This address answers, whatever the cards do.
 		case q.Method == "GET" && path == "/health":
 			answer(w, map[string]string{"status": "ok"})
@@ -621,6 +790,7 @@ func (r *router) handler(fixed string) http.Handler {
 
 func main() {
 	file := flag.String("config", "", "cards and apps, as JSON")
+	kept := flag.String("state", "", "where to keep what is set by hand")
 	flag.Parse()
 	var c config
 	raw, err := os.ReadFile(*file)
@@ -634,6 +804,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	if *kept != "" {
+		r.load(*kept)
+	}
+	// Before a machine goes to sleep, this has seen what it was doing.
+	go func() {
+		for ; ; time.Sleep(15 * time.Second) {
+			for id, x := range c.Cards {
+				go r.read(x, id, true)
+			}
+		}
+	}()
 	// ⚠️ NO SLOW STOP. Waiting for answers here would leave Home Assistant without
 	// an address meanwhile, and the longest ones would still be cut.
 	failed := make(chan error)

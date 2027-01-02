@@ -38,7 +38,10 @@ in
         "${router}/bin/gpu-router"
         "--config"
         "${settings}"
+        "--state"
+        "/var/lib/gpu-router/by-hand.json"
       ];
+      StateDirectory = "gpu-router";
       Restart = "always";
       RestartSec = "5s";
 
