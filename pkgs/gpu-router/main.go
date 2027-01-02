@@ -30,6 +30,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -586,6 +587,12 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 			for _, h := range []string{"Authorization", "X-Api-Key", "Cookie", "Expect", "Idempotency-Key", "X-Idempotency-Key"} {
 				p.Out.Header.Del(h)
 			}
+			// Who asks, which tailscaled adds to what comes over HTTPS.
+			for h := range p.Out.Header {
+				if strings.HasPrefix(h, "Tailscale-") {
+					delete(p.Out.Header, h)
+				}
+			}
 		},
 		ModifyResponse: func(p *http.Response) error {
 			p.Header.Set("X-Gpu-Card", c.Name)
@@ -772,10 +779,30 @@ func answer(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// tailnets are the addresses Tailscale gives to machines.
+var tailnets = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// outside says that tailscaled, which does the HTTPS on this machine, passed on
+// a request from something that is not on the tailnet: a pod here. Asked
+// directly, the service's own rules refuse it, and this must not be a way round.
+func outside(q *http.Request) bool {
+	from, err := netip.ParseAddrPort(q.RemoteAddr)
+	said := q.Header.Values("X-Forwarded-For")
+	if err != nil || !from.Addr().Unmap().IsLoopback() || len(said) == 0 {
+		return false
+	}
+	who, err := netip.ParseAddr(said[0])
+	return err != nil || len(said) > 1 || !slices.ContainsFunc(tailnets, func(p netip.Prefix) bool { return p.Contains(who.Unmap()) })
+}
+
 // handler serves one listener. An app is named by the listener, by the first
 // part of the path (/home/v1/…) or by the model in the request, in that order.
 func (r *router) handler(fixed string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if outside(q) {
+			fail(w, http.StatusForbidden, false, "only for machines on the tailnet")
+			return
+		}
 		name, path := fixed, q.URL.Path
 		if name == "" {
 			first, rest, more := strings.Cut(strings.TrimPrefix(path, "/"), "/")
