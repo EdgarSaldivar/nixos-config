@@ -5,7 +5,7 @@
 #   amon-din-scene apply <scene>     without asking
 #   amon-din-scene suggestion <reading>   the planner's, if it has one; its scene is "suggested"
 #   amon-din-scene save | forget <scene> | list
-#   amon-din-scene opencode <card>   which card OpenCode talks to, or `shared`
+#   amon-din-scene opencode <card>   the one card OpenCode uses, or `shared`
 #
 # It decides from the hosts' status over HTTP and changes cards only through
 # amon-din-seat and amon-din, so a scene can do nothing that a click cannot, and
@@ -19,6 +19,8 @@
   seat,
   play,
   sync,
+  # Tells the router, which OpenCode can ask as well.
+  route,
   # A check must never open a dialog on the Mac that runs it.
   osascript ? "/usr/bin/osascript",
 }:
@@ -128,8 +130,12 @@ pkgs.writeShellApplication {
       jq -ne --arg c "$1" --slurpfile d ${dataFile} '$d[0].opencode | index($c)' >/dev/null || { echo "OpenCode cannot use $1."; return 2; }
       OPENCODE_CARD=$1 ${sync}/bin/amon-din-opencode-sync --check 2>&1 || return 2
       if grep -qs '^opencode_card=' "$CFG"; then sed -i "s/^opencode_card=.*/opencode_card=$1/" "$CFG"; else printf 'opencode_card=%s\n' "$1" >> "$CFG"; fi
+      # The same card for what it asks through the shared address.
+      local why=""
+      QUIET=1 ${route}/bin/amon-din-route pin coding "$([ "$1" = shared ] && echo auto || echo "$1")" >/dev/null 2>&1 || why="The shared address did not take it, so OpenCode's models there go where they did. "
       # Without an argument it asks the card what it serves, now.
-      ${sync}/bin/amon-din-opencode-sync >/dev/null 2>&1 || { echo "OpenCode moves to $1 once it serves a model."; return 1; }
+      ${sync}/bin/amon-din-opencode-sync >/dev/null 2>&1 || { echo "''${why}OpenCode moves to $1 once it serves a model."; return 1; }
+      [ -z "$why" ] || { echo "$why"; return 1; }
     }
 
     apply() {

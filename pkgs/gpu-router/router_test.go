@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -77,7 +78,7 @@ var world = map[string]*card{
 }
 
 func TestJudge(t *testing.T) {
-	a := &app{ID: "x", Wake: true, Cards: []place{{"a", []string{"big"}}, {"b", []string{"big"}}}}
+	a := &app{ID: "x", Cards: []place{{"a", []string{"big"}}, {"b", []string{"big"}}}}
 	for _, c := range []struct {
 		r     *reading
 		wants []string
@@ -102,18 +103,35 @@ func TestJudge(t *testing.T) {
 		{&reading{}, nil, no, "does not say"},
 		{nil, nil, asleep, "does not answer"},
 	} {
-		if st, why := judge(a, a.Cards[0], world["a"], c.r, c.wants); st != c.want || !strings.Contains(why, c.why) {
+		if st, why := judge(a.Cards[0], world["a"], c.r, nil, c.wants); st != c.want || !strings.Contains(why, c.why) {
 			t.Errorf("%+v %v: %v %q", c.r, c.wants, st, why)
 		}
 	}
-	if st, why := judge(a, a.Cards[1], world["b"], &reading{Mode: "serving", Profile: "big"}, []string{"video"}); st != no || why != "serves Big, which cannot take video" {
+	if st, why := judge(a.Cards[1], world["b"], &reading{Mode: "serving", Profile: "big"}, nil, []string{"video"}); st != no || why != "serves Big, which cannot take video" {
 		t.Errorf("sent a video to a card without it: %v %q", st, why)
 	}
-	if st, _ := judge(a, a.Cards[1], world["b"], nil, nil); st != no {
+	if st, _ := judge(a.Cards[1], world["b"], nil, nil, nil); st != no {
 		t.Error("would wake a machine that cannot be woken")
 	}
-	if st, _ := judge(&app{}, a.Cards[0], world["a"], nil, nil); st != no {
-		t.Error("wakes a machine for an app that may not")
+	// What it did when it last answered is what it wakes up with.
+	for _, c := range []struct {
+		last  reading
+		wants []string
+		want  state
+	}{
+		{reading{Mode: "serving", Profile: "big"}, []string{"video"}, asleep},
+		{reading{Mode: "loading", Profile: "big"}, nil, asleep},
+		{reading{Mode: "loading"}, nil, asleep},
+		{reading{Mode: "serving", Profile: "text"}, nil, no},
+		{reading{Mode: "serving", Profile: "big"}, []string{"audio"}, no},
+		{reading{Mode: "free"}, nil, no},
+		// A game or a job ends with the machine.
+		{reading{Mode: "gaming"}, nil, asleep},
+		{reading{Mode: "job"}, nil, asleep},
+	} {
+		if st, why := judge(a.Cards[0], world["a"], nil, &c.last, c.wants); st != c.want {
+			t.Errorf("asleep after %+v: %v %q", c.last, st, why)
+		}
 	}
 	if !possible(a, world, []string{"video"}) || possible(a, world, []string{"audio"}) {
 		t.Error("possible")
@@ -215,7 +233,7 @@ func start(t *testing.T) *fleet {
 		c.Cards[id] = &n
 	}
 	c.Apps = []*app{
-		{ID: "home", Title: "Home", Listed: true, Wake: true, Cards: []place{{"a", []string{"big"}}, {"b", []string{"big"}}}},
+		{ID: "home", Title: "Home", Listed: true, Cards: []place{{"a", []string{"big"}}, {"b", []string{"big"}}}},
 		{ID: "sheets", Title: "Sheets", Listed: true, Cards: []place{{"b", []string{"big"}}}},
 		{ID: "text", Title: "Text", Cards: []place{{"a", []string{"text"}}}},
 	}
@@ -341,15 +359,209 @@ func TestWaits(t *testing.T) {
 	if f.woken[world["a"].MAC].IsZero() {
 		t.Error("nobody woke it")
 	}
-	// An app that may not wake is told at once.
+	// It would wake up with a model that is not for this one.
 	f.set("a", "")
 	began := time.Now()
 	if resp, _ := f.post(t, chat, `{"model":"text"}`); resp.StatusCode != 503 || time.Since(began) > 5*time.Second {
-		t.Error("waited for a machine it may not wake")
+		t.Error("waited for a machine that would not help")
 	}
 	f.wait = 50 * time.Millisecond
 	if resp, _ := f.post(t, chat, `{"model":"home"}`); resp.StatusCode != 503 {
 		t.Error("waits for ever")
+	}
+}
+
+// ask is post with the router's memory as it is.
+func (f *fleet) ask(t *testing.T, name string) (int, string, string) {
+	t.Helper()
+	resp, err := http.Post(f.url+chat, "application/json", strings.NewReader(`{"model":"`+name+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("X-Gpu-Card"), string(b)
+}
+
+func (f *fleet) wokeA() bool {
+	f.router.mu.Lock()
+	defer f.router.mu.Unlock()
+	return !f.woken[world["a"].MAC].IsZero()
+}
+
+func (f *fleet) put(t *testing.T, path string) int {
+	t.Helper()
+	q, _ := http.NewRequest("PUT", f.url+path, nil)
+	resp, err := http.DefaultClient.Do(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestWakesOnlyForNeed(t *testing.T) {
+	f := start(t)
+	f.wait = 300 * time.Millisecond
+	f.set("a", "serving big")
+	f.set("b", "serving big")
+	if _, on, _ := f.ask(t, "home"); on != "host a" {
+		t.Fatal("this test proves nothing")
+	}
+	// Put to sleep, and another card has the model: in the very first request too.
+	f.set("a", "")
+	f.sick["a"] = true
+	for range 3 {
+		if code, on, body := f.ask(t, "home"); code != 200 || on != "host b" {
+			t.Fatalf("%d %s %s", code, on, body)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if f.wokeA() {
+		t.Error("woke a machine though another card was ready")
+	}
+	// The other one is loading it: worth waiting for.
+	f.set("b", "loading big")
+	f.ask(t, "home")
+	if f.wokeA() {
+		t.Error("woke a machine though another card was loading")
+	}
+	f.set("b", "gaming")
+	time.Sleep(30 * time.Millisecond)
+	f.ask(t, "home")
+	if !f.wokeA() {
+		t.Error("nobody woke it")
+	}
+}
+
+func TestWakesForOneThatHangs(t *testing.T) {
+	f := start(t)
+	f.wait = time.Second
+	f.sick["a"], f.sick["b"] = true, true
+	f.set("b", "serving big")
+	f.ask(t, "home")
+	if !f.wokeA() {
+		t.Error("waited for a card that says it serves and does not answer")
+	}
+}
+
+func TestByHand(t *testing.T) {
+	f := start(t)
+	file := t.TempDir() + "/by-hand.json"
+	f.load(file)
+	f.apps["big"], f.use["big"] = &app{ID: "big", Title: "Big", Cards: f.apps["home"].Cards}, &use{}
+	f.set("a", "serving big")
+	f.set("b", "serving big")
+	expect := func(what, name, card string) {
+		t.Helper()
+		if code, on, body := f.ask(t, name); on != card || (card == "") != (code == 503) {
+			t.Errorf("%s: %s went to %q: %d %s", what, name, on, code, body)
+		}
+	}
+	do := func(path string) {
+		t.Helper()
+		if code := f.put(t, path); code != 200 {
+			t.Fatalf("%s: %d", path, code)
+		}
+	}
+	expect("as listed", "home", "host a")
+	do("/reserve/a?on=true")
+	expect("reserved", "home", "host b")
+	expect("reserved", "big", "host b")
+	do("/pin/home?card=a")
+	expect("pinned to a reserved card", "home", "host a")
+	expect("a pin is one app's", "big", "host b")
+	// Strict: nothing goes elsewhere in silence.
+	f.set("a", "serving text")
+	time.Sleep(30 * time.Millisecond)
+	if code, _, body := f.ask(t, "home"); code != 503 || !strings.Contains(body, "Home is set to use one card only: host a serves Text") {
+		t.Errorf("pinned: %d %s", code, body)
+	}
+	// Both are there after a restart, and what does not exist any more is not.
+	again := start(t)
+	again.load(file)
+	if s := again.router.set; s.Pins["home"] != "a" || !slices.Equal(s.Reserved, []string{"a"}) {
+		t.Errorf("after a restart: %+v", s)
+	}
+	os.WriteFile(file, []byte(`{"pins":{"home":"gone","gone":"a","big":"a","sheets":"a"},"reserved":["gone","b"]}`), 0o600)
+	again = start(t)
+	again.load(file)
+	if s := again.router.set; len(s.Pins) != 0 || !slices.Equal(s.Reserved, []string{"b"}) {
+		t.Errorf("took up what is not there: %+v", s)
+	}
+	os.WriteFile(file, []byte(`{"pi`), 0o600)
+	again = start(t)
+	again.load(file)
+
+	resp, err := http.Get(f.url + "/apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Apps     []map[string]any
+		Reserved []string
+	}
+	json.NewDecoder(resp.Body).Decode(&got)
+	resp.Body.Close()
+	if got.Apps[0]["pin"] != "a" || got.Apps[0]["state"] != "none" || got.Apps[1]["pin"] != nil || !slices.Equal(got.Reserved, []string{"a"}) {
+		t.Errorf("the list says %+v", got)
+	}
+	do("/pin/home?card=")
+	do("/reserve/a?on=false")
+	f.set("a", "serving big")
+	time.Sleep(30 * time.Millisecond)
+	expect("as listed again", "home", "host a")
+
+	for _, path := range []string{"/pin/home", "/pin/home?card=c", "/pin/sheets?card=a", "/pin/big?card=a", "/pin/x?card=a", "/reserve/x?on=true", "/reserve/a", "/reserve/a?on=1", "/", "/v1/models"} {
+		if code := f.put(t, path); code != 400 {
+			t.Errorf("PUT %s: %d", path, code)
+		}
+	}
+	q, _ := http.NewRequest("PUT", f.url+"/reserve/a?on=true", nil)
+	q.Header.Set("Origin", "http://evil.example")
+	if resp, err := http.DefaultClient.Do(q); err != nil || resp.StatusCode != 403 {
+		t.Error("a web page can change it")
+	}
+	// It cannot be kept, so it does not count either.
+	f.file = t.TempDir() + "/no/such/folder"
+	if code := f.put(t, "/reserve/a?on=true"); code != 500 || len(f.byHand().Reserved) != 0 {
+		t.Errorf("half a change: %d", code)
+	}
+}
+
+// A card that is reserved while its machine sleeps is not woken for anyone.
+func TestReservedSleeps(t *testing.T) {
+	f := start(t)
+	f.wait = 300 * time.Millisecond
+	f.set("b", "gaming")
+	f.put(t, "/reserve/a?on=true")
+	if code, _, body := f.ask(t, "home"); code != 503 || !strings.Contains(body, "host a is reserved") || f.wokeA() {
+		t.Errorf("%d %s", code, body)
+	}
+}
+
+func TestOneModelOfAnApp(t *testing.T) {
+	f := start(t)
+	f.apps["home"].Cards[0].Models = []string{"text", "big"}
+	f.set("a", "serving text")
+	f.set("b", "serving big")
+	for name, card := range map[string]string{"home": "host a", "home:big": "host b", "home:text": "host a"} {
+		if code, on, body := f.ask(t, name); code != 200 || on != card {
+			t.Errorf("%s: %d %s %s", name, code, on, body)
+		}
+	}
+	// The app's pin holds for it too, and the use is the app's.
+	f.put(t, "/pin/home?card=a")
+	if code, _, _ := f.ask(t, "home:big"); code != 503 {
+		t.Error("left the card it is pinned to")
+	}
+	if f.use["home"].Last == 0 {
+		t.Error("not counted")
+	}
+	for _, name := range []string{"home:", "home:none", "x:big", "sheets:text"} {
+		if code, _, _ := f.ask(t, name); code != 404 {
+			t.Errorf("%s: %d", name, code)
+		}
 	}
 }
 

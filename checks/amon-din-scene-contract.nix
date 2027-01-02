@@ -73,6 +73,11 @@ let
       [ ! -e "$T/meanwhile" ] || mv "$T/meanwhile" "$T/cards"
       [ -n "''${YES:-}" ]
     ''}/bin/osascript";
+    # Its own file: a card is what `calls` is about.
+    route = fake "amon-din-route" ''
+      echo "$*" >> "$T/routed"
+      [ -z "''${NOROUTER:-}" ]
+    '';
     sync = fake "amon-din-opencode-sync" ''
       if [ "$1" = --check ]; then [ -z "''${NOMARK:-}" ] || { echo "no marker for $OPENCODE_CARD"; exit 1; }; exit 0; fi
       echo "sync $*" >> "$T/calls"
@@ -120,6 +125,8 @@ else
       run apply game-night || fail "could not apply"
       did "play nardol-4090 yes=" "seat erelas-3090 serve $muse quiet=1" "sync "
       grep -qx opencode_card=erelas-3090 $CFG || fail "OpenCode did not move"
+      # What OpenCode asks through the shared address goes to the same card.
+      [ "$(cat routed)" = "pin coding erelas-3090" ] || fail "the router was not told: $(cat routed)"
       # Already so: nothing is restarted.
       begin gaming serving:$muse free; echo opencode_card=erelas-3090 >> $CFG; run apply game-night || fail "again"; [ ! -s calls ] || fail "changed cards that were already right"
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -47,13 +48,73 @@ type app struct {
 	Title string `json:"title"`
 	// Named in lib/gpu-apps.nix. The others are one model's name each.
 	Listed bool    `json:"listed"`
-	Wake   bool    `json:"wake"`
 	Cards  []place `json:"cards"`
 }
 
 type place struct {
 	Card   string   `json:"card"`
 	Models []string `json:"models"`
+}
+
+// byHand is what the owner set over the order in lib/gpu-apps.nix. It is never
+// changed in place: a change makes a new one.
+type byHand struct {
+	// An app and the one card it may use.
+	Pins map[string]string `json:"pins"`
+	// Cards that no app gets, unless it is pinned to one.
+	Reserved []string `json:"reserved"`
+}
+
+// of is the cards an app has to choose from, and whether one was set for it.
+func (h byHand) of(a *app) ([]place, bool) {
+	id, set := h.Pins[a.ID]
+	if !set {
+		return a.Cards, false
+	}
+	return slices.DeleteFunc(slices.Clone(a.Cards), func(p place) bool { return p.Card != id }), true
+}
+
+func (h byHand) pin(a *app, card string) (byHand, error) {
+	h.Pins = maps.Clone(h.Pins)
+	if card == "" {
+		delete(h.Pins, a.ID)
+		return h, nil
+	}
+	if !slices.ContainsFunc(a.Cards, func(p place) bool { return p.Card == card }) {
+		return h, fmt.Errorf("%s has nothing that %s can use", card, a.Title)
+	}
+	if h.Pins == nil {
+		h.Pins = map[string]string{}
+	}
+	h.Pins[a.ID] = card
+	return h, nil
+}
+
+func (h byHand) reserve(card string, on bool) byHand {
+	h.Reserved = slices.DeleteFunc(slices.Clone(h.Reserved), func(c string) bool { return c == card })
+	if on {
+		h.Reserved = append(h.Reserved, card)
+		slices.Sort(h.Reserved)
+	}
+	return h
+}
+
+// only is an app held to one of its models: same order, same pin. Nil when none
+// of its cards has that model for it.
+func (a *app) only(name string) *app {
+	one, found := *a, false
+	one.Cards = nil
+	for _, p := range a.Cards {
+		q := place{Card: p.Card}
+		if slices.Contains(p.Models, name) {
+			q.Models, found = []string{name}, true
+		}
+		one.Cards = append(one.Cards, q)
+	}
+	if !found {
+		return nil
+	}
+	return &one
 }
 
 // reading is the part of gpu-seatd's answer that matters here. A card whose host
@@ -74,13 +135,25 @@ const (
 	ready
 )
 
-// judge says whether a card can take a request, and if not, why in words.
-func judge(a *app, p place, c *card, r *reading, wants []string) (state, string) {
+// judge says whether a card can take a request, and if not, why in words. `last`
+// is what it did when its machine last answered: it wakes up doing the same, so
+// one that had the wrong model is left asleep.
+func judge(p place, c *card, r, last *reading, wants []string) (state, string) {
 	if r == nil {
-		if a.Wake && c.MAC != "" {
-			return asleep, "does not answer"
+		if c.MAC == "" {
+			return no, "does not answer"
 		}
-		return no, "does not answer"
+		if last != nil {
+			switch last.Mode {
+			case "free":
+				return no, "does not answer, and had no model loaded"
+			case "serving", "loading":
+				if st, why := judge(p, c, last, nil, wants); st == no {
+					return no, "does not answer, and last " + why
+				}
+			}
+		}
+		return asleep, "does not answer"
 	}
 	switch r.Mode {
 	case "serving":

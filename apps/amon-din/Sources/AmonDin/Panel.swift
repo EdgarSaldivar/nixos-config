@@ -250,7 +250,16 @@ final class Panel {
         Task { _ = await tools.run("amon-din-scene", ["forget", id]); say("scenes", "Forgot \(name)."); await readScenes() }
     }
 
-    func useForOpencode(_ card: Catalog.Card) {
-        act("opencode", "Moving OpenCode…", "amon-din-scene", ["opencode", card.id], done: "OpenCode uses \(card.title).")
+    /// Nil is any ready card.
+    func useForOpencode(_ card: Catalog.Card?) {
+        act("opencode", "Moving OpenCode…", "amon-din-scene", ["opencode", card?.id ?? "shared"], done: "OpenCode uses \(card?.title ?? "any ready card").")
+    }
+
+    func pin(_ app: Catalog.App, to card: Catalog.Card?) {
+        act("route", "Setting \(app.title)…", "amon-din-route", ["pin", app.id, card?.id ?? "auto"], done: "\(app.title) uses \(card.map { "only \($0.title)" } ?? "any ready card").")
+    }
+
+    func reserve(_ card: Catalog.Card, _ on: Bool) {
+        act("route", "Setting \(card.title)…", "amon-din-route", ["reserve", card.id, on ? "on" : "off"], done: on ? "Apps stay off \(card.title)." : "Apps may use \(card.title) again.")
     }
 }

@@ -55,6 +55,10 @@ private func seat(_ json: String) throws -> Seat { try JSONDecoder().decode(Seat
     let c = try JSONDecoder().decode(Catalog.self, from: Data(#"{"cards":[{"id":"n","host":"h","card":"c","games":false,"models":[]}],"labels":{},"opencode":["n"],"apps":[{"id":"home","title":"Home Assistant"},{"id":"coding","title":"OpenCode"},{"id":"sheets","title":"Sheets"}]}"#.utf8))
     #expect(c.landing(on: c.cards[0], r, opencode: "n") == ["Home Assistant"])
     #expect(c.landing(on: c.cards[0], r, opencode: "shared") == ["Home Assistant", "OpenCode"])
+    let set = try JSONDecoder().decode(Reading.self, from: Data(#"{"seats":{},"apps":[{"id":"home","state":"none","pin":"n"}],"reserved":["n"]}"#.utf8))
+    #expect(set.reserved == ["n"] && set.apps?.first?.pin == "n" && r.reserved.isEmpty)
+    let more = try JSONDecoder().decode(Catalog.self, from: Data(#"{"cards":[{"id":"n","host":"h","card":"c","games":false,"models":[]}],"labels":{},"opencode":[],"apps":[{"id":"home","title":"Home","cards":["n","m"]},{"id":"coding","title":"OpenCode","cards":["n","m"]},{"id":"sheets","title":"Sheets","cards":["n"]}]}"#.utf8))
+    #expect(more.pinnable(on: more.cards[0]).map(\.id) == ["home"] && c.pinnable(on: c.cards[0]).isEmpty)
     // Packages or a router from before this: nothing to say, and nothing breaks.
     let old = try JSONDecoder().decode(Reading.self, from: Data(#"{"seats":{}}"#.utf8))
     #expect(old.apps == nil && Catalog().landing(on: c.cards[0], r, opencode: "n").isEmpty)

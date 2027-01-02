@@ -139,13 +139,18 @@ amon-din-scene apply game-night      # without asking
 
 **OpenCode uses** in the menu, or `amon-din-scene opencode erelas-3090`. **Any ready card**
 (`amon-din-scene opencode shared`) is the [shared address](#give-an-app-the-shared-address): OpenCode then follows
-its models by itself, and no scene or suggestion moves it. For one card, Amon Dîn rewrites the
+its models by itself, and no scene or suggestion moves it. One card means that one only, also for what OpenCode asks
+through the shared address. For one card, Amon Dîn rewrites the
 address, model name and context size in OpenCode's config once that card serves a model. It changes
 only lines with a marker, and another card needs one beside the address:
 
 ```jsonc
 "baseURL": "http://nardol:8000/v1", // amon-din:nardol-url
 ```
+
+A second provider with the address `http://pelargir:8005/v1` puts the choice of model in OpenCode's own picker:
+`coding` is any coding model, and `coding:muse-glimmer-1.5-30b-uncensored` is that one alone. A marker at the end of
+the line keeps its context size right, such as `// amon-din:app coding`.
 
 ## Give an app the shared address
 
@@ -158,6 +163,7 @@ serves a model good enough for that app right now, so an app keeps working while
 |---|---|
 | only an address | `http://pelargir:8005/<app>/v1`, with any model name and any key |
 | an address and a model | `http://pelargir:8005/v1`, and the app's id as the model |
+| one model of an app | the same, and `<app>:<model>` as the model, such as `coding:qwen4-35b-a3b-fast` |
 | exactly one model, on any card | `http://pelargir:8005/v1`, and the model's own name, such as `qwen4-35b-a3b-fast` |
 
 A card is passed over when it has a game, a training run or a job on it, is free, or serves a model that is not on
@@ -176,8 +182,23 @@ To add an app, add an entry to `lib/gpu-apps.nix` and deploy pelargir. Try it wi
 was only checked with one must name that one alone. An app that sends related requests one after another, such as
 counting tokens and then completing them, needs a single model too.
 
-Home Assistant uses the same router on pelargir itself, at `127.0.0.1:8001`. For it and for OpenCode the router may
-wake nardol.
+Home Assistant uses the same router on pelargir itself, at `127.0.0.1:8001`.
+
+**Two machines with the same model:** the first card in the app's `cards` gets the request, also when it is busy.
+
+**A machine that sleeps** is woken for any app that lists its card, but only when no card that is awake will do, and
+not when the model it had before it slept is not for that app. It stays awake afterwards.
+
+**By hand**, in the menu or the Mac app, for every device at once and until it is changed back:
+
+| Setting | In the menu | Command |
+|---|---|---|
+| an app uses one card only | **Shared address ▸** the app **▸ Only …** | `amon-din-route pin home erelas-3090`, and `auto` to undo |
+| no app uses a card | the card **▸ Keep apps off this card** | `amon-din-route reserve nardol-4090 on`, and `off` to undo |
+
+An app that is set to one card gets an error when that one cannot take it, and goes nowhere else. It may use its card
+even when that is reserved. For OpenCode use `amon-din-scene opencode <card>`, which covers both of its addresses. The
+router keeps these in `/var/lib/gpu-router/by-hand.json` on pelargir.
 
 ## See what changed
 

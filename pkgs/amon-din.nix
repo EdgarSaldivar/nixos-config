@@ -80,17 +80,48 @@ let
   ) gpuSeats.seats;
   # The router's address for one app. OpenCode's is the choice "shared": its
   # requests then follow the models, and nothing here has to move it.
-  appUrl = id: "http://${apps.host}:${toString apps.port}/${id}/v1";
+  routerUrl = "http://${apps.host}:${toString apps.port}";
+  appUrl = id: "${routerUrl}/${id}/v1";
+  # The cards that apps are sent to, which can be reserved.
+  routed = lib.unique (lib.concatMap (a: a.cards) apps.apps);
+  appList = map (a: {
+    inherit (a) id title cards;
+    address = appUrl a.id;
+  }) apps.apps;
+  # What OpenCode can ask the router for, and the shortest window behind it.
+  codingChoices =
+    let
+      coding = lib.findFirst (a: a.id == "coding") { models = [ ]; } apps.apps;
+      windows =
+        m:
+        lib.concatMap (
+          s:
+          let
+            models = if ofNardol s then profiles.profiles else seatModels.${s.id}.models or { };
+          in
+          lib.optional (lib.elem s.id coding.cards && models ? ${m}) models.${m}.maxModelLen
+        ) gpuSeats.seats;
+      shortest = ms: lib.foldl' lib.min 262144 (lib.concatMap windows ms);
+    in
+    lib.optionals (coding.models != [ ]) (
+      [
+        {
+          id = "coding";
+          context = shortest coding.models;
+        }
+      ]
+      ++ map (m: {
+        id = "coding:${m}";
+        context = shortest [ m ];
+      }) coding.models
+    );
 
   # Everything that does not change while the cards work, for the Mac app.
   catalog = pkgs.writeText "amon-din-catalog.json" (
     builtins.toJSON {
       inherit labels;
       opencode = map (s: s.id) forOpencode;
-      apps = map (a: {
-        inherit (a) id title;
-        address = appUrl a.id;
-      }) apps.apps;
+      apps = appList;
       cards = map (
         s:
         let
@@ -141,6 +172,7 @@ let
     seat = amonDinSeat;
     inherit play;
     sync = amonDinOpencodeSync;
+    route = amonDinRoute;
   };
 
   # A wired relay, kept as redundancy rather than necessity.
@@ -240,7 +272,8 @@ let
       # Which card each app would land on, told by the router the same way.
       next=$(jq -c --slurpfile a "$tmp/.apps" '
         .apps = [$a[0].apps[] | select(type == "object" and (.id | type) == "string" and (.state | type) == "string")
-          | {id, state, card, model} | select(all(.card, .model; . == null or type == "string"))]' <<<"$got" 2>/dev/null) && got=$next
+          | {id, state, card, model, pin} | select(all(.card, .model, .pin; . == null or type == "string"))]
+        | .reserved = [$a[0].reserved // [] | .[] | strings]' <<<"$got" 2>/dev/null) && got=$next
       # Without the planner everything else works the same, and so it does with one
       # of another version: an entry of a shape not known here is left out.
       next=$(jq -c --slurpfile p "$tmp/.plan" '
@@ -257,6 +290,8 @@ let
         --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} \
         --argjson defaults ${lib.escapeShellArg (builtins.toJSON defaults)} \
         --arg act ${amonDinSeat}/bin/amon-din-seat \
+        --arg route ${amonDinRoute}/bin/amon-din-route \
+        --argjson routed ${lib.escapeShellArg (builtins.toJSON routed)} \
         --arg play ${play}/bin/amon-din \
         --argjson games ${lib.escapeShellArg (builtins.toJSON (map (s: s.id) playing))} \
         --argjson notes ${
@@ -306,7 +341,8 @@ let
             (if .watts and .limit_w then "\(.watts | round) of \(.limit_w | round) W" else empty end)
           ] | join(" · ");
         $seats[] as $s | $got.seats[$s.id] as $r | ($r | look) as [$text, $icon, $color]
-        | "\($s.host) · \($s.card)   \($text)\(if $r.until and $r.mode != "gaming" then " until \($r.until | strflocaltime("%-I:%M %p"))" else "" end) | sfimage=\($icon) sfcolor=\($color)",
+        | (($got.reserved // []) | index($s.id) != null) as $reserved
+        | "\($s.host) · \($s.card)   \($text)\(if $r.until and $r.mode != "gaming" then " until \($r.until | strflocaltime("%-I:%M %p"))" else "" end)\(if $reserved then " · reserved" else "" end) | sfimage=\($icon) sfcolor=\($color)",
           if $r == null then
             "--\($s.host) is off, Tailscale is not connected, or its status service is down | color=secondaryLabelColor size=11"
           else
@@ -346,7 +382,10 @@ let
                 (["2h", "For 2 hours"], ["8h", "For 8 hours"], ["07:00", "Until 7 AM"]
                   | "----\(.[1]), then \($back) | bash=\($act) param1=\($s.id) param2=keep param3=\(.[0]) terminal=false refresh=true")
               else empty end)
-          end'
+          end,
+          # Of use for a machine that sleeps too: then no app wakes it.
+          (if $got.apps == null or ($routed | index($s.id) | not) then empty else
+            "--Keep apps off this card\(if $reserved then " ✓" else "" end) | bash=\($route) param1=reserve param2=\($s.id) param3=\(if $reserved then "off" else "on" end) terminal=false refresh=true sfimage=hand.raised tooltip=\"The shared address skips it, except for an app you set to use only this card\"" end)'
     '';
   };
 
@@ -375,6 +414,43 @@ let
         notify "$out"
       else
         alert "Could not change $seat" "''${out//\"/}"; exit 1
+      fi
+    '';
+  };
+
+  # What the router on pelargir is told by hand: which card an app may use, and
+  # which cards no app gets. It keeps both, for every device.
+  amonDinRoute = pkgs.writeShellApplication {
+    name = "amon-din-route";
+    runtimeInputs = [
+      curl
+      pkgs.coreutils
+      pkgs.gnused
+      pkgs.jq
+    ];
+    text = ''
+      set -uo pipefail
+      usage() { echo "usage: amon-din-route pin <app> <card or auto> | reserve <card> on | reserve <card> off" >&2; exit 2; }
+      what=''${1:-}; id=''${2:-}; to=''${3:-}
+      [[ "$id" =~ ^[a-z0-9-]+$ && "$to" =~ ^[a-z0-9-]+$ ]] || usage
+      case "$what:$to" in
+        pin:auto) path="pin/$id?card="; said="$id uses any ready card." ;;
+        pin:*) path="pin/$id?card=$to"; said="$id uses only $to." ;;
+        reserve:on) path="reserve/$id?on=true"; said="Apps stay off $id." ;;
+        reserve:off) path="reserve/$id?on=false"; said="Apps may use $id again." ;;
+        *) usage ;;
+      esac
+      notify() {
+        [ -z "''${QUIET:-}" ] && [ "$(sed -n 's/^notify=//p' "$HOME/.config/amon-din/config" 2>/dev/null)" != 0 ] || return 0
+        /usr/bin/osascript -e 'on run a' -e 'display notification (item 1 of a) with title "Amon Dîn"' -e 'end run' "$1" >/dev/null 2>&1 || true
+      }
+      got=$(curl -sS --connect-timeout 3 --max-time 8 -X PUT "${routerUrl}/$path" 2>/dev/null) || true
+      if jq -e '.error | not' <<<"''${got:-x}" >/dev/null 2>&1; then
+        echo "$said"; notify "$said"
+      else
+        why=$(jq -r '.error.message // empty' <<<"$got" 2>/dev/null) || true
+        why="Nothing changed: ''${why:-the shared address does not answer}."
+        echo "$why" >&2; notify "$why"; exit 1
       fi
     '';
   };
@@ -451,13 +527,15 @@ let
       MODEL_MARK='amon-din:nardol-model'
       INPUT_MARK='amon-din:nardol-input'
       URL_MARK='amon-din:nardol-url'
+      # A model that OpenCode asks the router for. Its window is known here.
+      APP_MARK='amon-din:app'
       # The profile that card reports serving. Without one, sync unconditionally.
       profile=''${1:-}
       sync_identity() {
         # Hash the marked settings after an edit too, so our own rewrite
         # does not cause a second request on the next menu refresh.
         local digest
-        digest=$(grep -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" -e "$URL_MARK" "$OC" | sha256sum)
+        digest=$(grep -e "$CONTEXT_MARK" -e "$OUTPUT_MARK" -e "$MODEL_MARK" -e "$INPUT_MARK" -e "$URL_MARK" -e "$APP_MARK" "$OC" | sha256sum)
         printf '%s' "$profile:${profilesHash}:$CARD:$digest"
       }
 
@@ -478,6 +556,25 @@ let
         exit 1
       fi
       [ "$profile" != --check ] || exit 0
+      reload() {
+        # Only a running service has a config to reload; never start one.
+        pgrep -f 'opencode serve --service' >/dev/null || return 0
+        local oc
+        oc=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v opencode || true)
+        [ -z "$oc" ] || "$oc" reload >/dev/null 2>&1 || true
+      }
+      # These do not depend on what any card serves now.
+      apps=(${
+        lib.concatMapStringsSep " " (
+          c:
+          "-e "
+          + lib.escapeShellArg ''/amon-din:app ${c.id}$/ s/("context":[[:space:]]*)[0-9]+/\1${toString c.context}/''
+        ) codingChoices
+      })
+      if [ "$(sed -E "''${apps[@]}" "$OC" | sha256sum)" != "$(sha256sum < "$OC")" ]; then
+        sed -i -E "''${apps[@]}" "$OC"
+        reload
+      fi
       models=$(curl -fs --max-time 5 "$ask/v1/models" 2>/dev/null || true)
       printf '%s' "$models" | jq -e '.data[0] | type == "object"' >/dev/null || exit 1
       # A misplaced marker must not advance the stamp after a no-op edit.
@@ -571,11 +668,7 @@ let
       fi
       if [ "''${#edits[@]}" -gt 0 ]; then
         sed -i -E "''${edits[@]}" "$OC"
-        # Only a running service has a config to reload; never start one.
-        if pgrep -f 'opencode serve --service' >/dev/null; then
-          oc=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v opencode || true)
-          [ -n "$oc" ] && "$oc" reload >/dev/null 2>&1 || true
-        fi
+        reload
         echo "opencode: nardol config synchronized"
         if [ "$(pref notify)" != 0 ]; then
           /usr/bin/osascript -e "display notification \"Now on $CARD''${profile:+ ($profile)}\" with title \"OpenCode\"" >/dev/null 2>&1 || true
@@ -872,16 +965,7 @@ let
               }) forOpencode
             )
           )
-        } --arg copy ${copyAddress}/bin/amon-din-copy --argjson apps ${
-          lib.escapeShellArg (
-            builtins.toJSON (
-              map (a: {
-                inherit (a) id title;
-                address = appUrl a.id;
-              }) apps.apps
-            )
-          )
-        } --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} --argjson names ${
+        } --arg copy ${copyAddress}/bin/amon-din-copy --arg route ${amonDinRoute}/bin/amon-din-route --argjson apps ${lib.escapeShellArg (builtins.toJSON appList)} --argjson labels ${lib.escapeShellArg (builtins.toJSON labels)} --argjson names ${
           lib.escapeShellArg (
             builtins.toJSON (
               lib.listToAttrs (map (s: lib.nameValuePair s.id "${s.host} ${s.card}") gpuSeats.seats)
@@ -895,15 +979,25 @@ let
             ($cards[] | $seats[.id] as $r
               | "--\(.name) · \(if $r.mode == "serving" then ($r.profile | model) else "no model ready there" end)\(if .id == $oc then " ✓" else "" end) | bash=\($act) param1=opencode param2=\(.id) terminal=false refresh=true"),
             "--Any ready card\(if $oc == "shared" then " ✓" else "" end) | bash=\($act) param1=opencode param2=shared terminal=false refresh=true tooltip=\"Through the shared address: the first card with a coding model\"",
-            "Shared address | sfimage=arrow.triangle.branch",
+            ((.reserved // []) | map(select($names[.]))) as $reserved
+            | "Shared address\(if $reserved != [] or any(.apps[]?; .pin) then " · set by hand" else "" end) | sfimage=arrow.triangle.branch",
             (if .apps == null then "--It does not answer | color=secondaryLabelColor" else
               (.apps as $at | $apps[] | . as $a | ($at[] | select(.id == $a.id)) as $r
                 | "--\($a.title) · \(
-                  if $r.state == "ready" then "\($names[$r.card] // "another card"), \($r.model // "" | model)"
+                  if $r.pin and $r.state != "ready" then "only \($names[$r.pin] // "one card"), \({loading: "which is loading", asleep: "which it wakes"}[$r.state] // "which has no model for it")"
+                  elif $r.pin then "only \($names[$r.pin] // "one card"), \($r.model // "" | model)"
+                  elif $r.state == "ready" then "\($names[$r.card] // "another card"), \($r.model // "" | model)"
                   elif $r.state == "loading" then "\($names[$r.card] // "another card") is loading"
                   elif $r.state == "asleep" then "wakes \($names[$r.card] // "a card")"
-                  else "no card has a model for it" end) | bash=\($copy) param1=\($a.address) terminal=false tooltip=\"Copy \($a.address)\""),
-              "--Where each app would go now. Click one to copy its address | color=secondaryLabelColor size=11" end),
+                  else "no card has a model for it" end)",
+                  # OpenCode has one setting, whichever way it asks.
+                  (if ($a.cards | length) < 2 then empty else
+                    (if $a.id == "coding" then "bash=\($act) param1=opencode param2=" else "bash=\($route) param1=pin param2=\($a.id) param3=" end) as $set
+                    | "----Any ready card\(if $r.pin then "" else " ✓" end) | \($set)\(if $a.id == "coding" then "shared" else "auto" end) terminal=false refresh=true",
+                      ($a.cards[] | "----Only \($names[.])\(if . == $r.pin then " ✓" else "" end) | \($set)\(.) terminal=false refresh=true") end),
+                  "----Copy its address | bash=\($copy) param1=\($a.address) terminal=false sfimage=doc.on.doc tooltip=\"\($a.address)\""),
+              ($reserved[] | "--\($names[.]) is reserved, click to let apps use it | bash=\($route) param1=reserve param2=\(.) param3=off terminal=false refresh=true sfimage=hand.raised"),
+              "--Where each app would go now | color=secondaryLabelColor size=11" end),
             "Recent changes | sfimage=clock.arrow.circlepath",
             (if .history == [] then "--Nothing yet | color=secondaryLabelColor" else
               (.history[] | (.name // "") as $n
@@ -1171,6 +1265,7 @@ in
   amon-din-seats = amonDinSeats;
   amon-din-seat = amonDinSeat;
   amon-din-scene = scene;
+  amon-din-route = amonDinRoute;
   nardol-local-seat-probe = nardolLocalSeatProbe;
   amon-din-opencode-sync = amonDinOpencodeSync;
   inherit (localSeat) amon-din-local amon-din-local-serve;

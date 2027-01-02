@@ -236,6 +236,14 @@ else
       for i in 1 2; do FAKE_CTX=262144 FAKE_ID='"coding"' amon-din-opencode-sync shared; done
       grep -q '"baseURL": "http://pelargir:8005/coding/v1", //' url.jsonc || fail "did not move to the shared address"
       [ "$(cat "$FAKE_LOG")" = http://pelargir:8005/coding/v1/models ] || fail "asked something else, or asked twice: $(cat "$FAKE_LOG")"
+      # What OpenCode asks the router for by name has a window of its own, which no
+      # card has to be asked about.
+      cp url.jsonc apps.jsonc; sed -i '$d' apps.jsonc
+      printf '%s\n' '"m": { "limit": { "context": 5, "output": 1 } }, // amon-din:app coding' '"n": { "limit": { "context": 6 } }, // amon-din:app coding:qwen4-35b-a3b-fast' '"o": { "limit": { "context": 7 } } } // amon-din:app other' >> apps.jsonc
+      ! OPENCODE_CONFIG_FILE=$PWD/apps.jsonc FAKE_CTX=null amon-din-opencode-sync m2 || fail "this test proves nothing"
+      [ "$(grep -c '"context": ${
+        toString sharedProfiles.profiles."qwen4-35b-a3b-fast".maxModelLen
+      }.* // amon-din:app coding' apps.jsonc)" = 2 ] && grep -q '"context": 7 .*app other' apps.jsonc && grep -q '"output": 1 ' apps.jsonc || { cat apps.jsonc; fail "the windows of the router's models"; }
       sed -i 's/^opencode_card=.*/opencode_card=nardol-4090/' .config/amon-din/config
       FAKE_CTX=262144 amon-din-opencode-sync m; grep -q '"baseURL": "http://nardol:8000/v1", //' url.jsonc || fail "did not come back, though the profile has the same name"
       touch $out

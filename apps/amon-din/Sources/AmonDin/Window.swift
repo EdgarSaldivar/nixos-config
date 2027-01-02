@@ -185,14 +185,21 @@ struct CardChoices: View {
                 ForEach(runs, id: \.self) { r in row(r, detail: nil, right: seat?.failed?.contains(r) == true ? "failed last time" : "", on: false) { panel.training(card, "train", r) }.disabled(panel.busy[card.id] != nil) }
             }
             let landing = panel.catalog.landing(on: card, panel.reading, opencode: panel.opencode)
-            if !landing.isEmpty {
+            if panel.reading.apps != nil, panel.catalog.apps?.contains(where: { $0.cards?.contains(card.id) == true }) == true {
+                let reserved = panel.reading.reserved.contains(card.id)
                 heading("Shared address")
-                Text("\(landing.formatted(.list(type: .and))) would use this card now.")
+                Text(landing.isEmpty ? "No app would use this card now." : "\(landing.formatted(.list(type: .and))) would use this card now.")
                     .font(.system(size: 12)).foregroundStyle(Ink.soft).padding(.horizontal, 12)
+                row("Keep apps off this card", detail: reserved ? "Except those set to use only this one" : nil, right: "", on: reserved) { panel.reserve(card, !reserved) }.disabled(panel.busy["route"] != nil)
+                ForEach(panel.catalog.pinnable(on: card)) { app in
+                    let here = panel.reading.apps?.first { $0.id == app.id }?.pin == card.id
+                    row("\(app.title) only here", detail: nil, right: "", on: here) { panel.pin(app, to: here ? nil : card) }.disabled(panel.busy["route"] != nil)
+                }
             }
             if panel.catalog.opencode.contains(card.id) {
                 heading("Used by")
                 row("OpenCode", detail: seat?.mode == "serving" || panel.opencode == card.id ? nil : "No model is ready here", right: "", on: panel.opencode == card.id) { panel.useForOpencode(card) }.disabled(panel.busy["opencode"] != nil || seat?.mode != "serving")
+                row("OpenCode on any ready card", detail: nil, right: "", on: panel.opencode == "shared") { panel.useForOpencode(nil) }.disabled(panel.busy["opencode"] != nil)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

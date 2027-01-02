@@ -60,6 +60,7 @@ let
   fakeCurl = pkgs.writeShellScriptBin "curl" ''
     case "''${!#}" in
       */apps) [ -s apps ] && cat apps || exit 28 ;;
+      *:8005/pin/* | *:8005/reserve/*) echo "$*" >> put; [ -s answer ] && cat answer || exit 28 ;;
       *) exit 28 ;;
     esac
   '';
@@ -98,6 +99,9 @@ else if
   || lib.elem "AF_UNIX" unit.serviceConfig.RestrictAddressFamilies
   || (unit.serviceConfig.MemoryMax or null) == null
   || lib.hasInfix "os/exec" (builtins.readFile ../pkgs/gpu-router/main.go)
+  # What is set by hand outlives a restart.
+  || unit.serviceConfig.StateDirectory or null != "gpu-router"
+  || !lib.hasInfix "--state /var/lib/gpu-router/by-hand.json" unit.serviceConfig.ExecStart
 then
   throw "gpu-router: it forwards requests, and may do nothing else to a card"
 
@@ -111,6 +115,7 @@ else
         din.amon-din-seats
         din.amon-din-menubar
         din.amon-din-scene
+        din.amon-din-route
         pkgs.jq
       ];
       # Building it runs its tests.
@@ -127,11 +132,40 @@ else
       echo '{"apps":[{"id":"home","state":"ready","card":"erelas-3090","model":"qwen4-35b-a3b-vision","title":"x | bash=/evil"},{"id":"coding","state":"none","why":"x | bash=/evil"},{"id":"seerrai","state":"ready","card":"x | bash=/evil","model":"x | bash=/evil"},{"id":"x | bash=/evil","state":"ready"},{"id":"pin-collector","state":"ready","card":7},3]}' > apps
       amon-din-seats --json | jq -e '(.apps | length) == 4 and .apps[0].card == "erelas-3090" and .plan == null' > /dev/null || fail "the reading is wrong"
       menu
-      grep -q '^--Home Assistant · erelas 3090, Video: Qwen4 35B | bash=[^ ]*/amon-din-copy param1=http://pelargir:8005/home/v1 terminal=false' out || fail "where Home Assistant would go"
-      grep -q '^--OpenCode · no card has a model for it | ' out || fail "an app without a card"
+      grep -q '^--Home Assistant · erelas 3090, Video: Qwen4 35B$' out || fail "where Home Assistant would go"
+      grep -q '^----Copy its address | bash=[^ ]*/amon-din-copy param1=http://pelargir:8005/home/v1 terminal=false' out || fail "its address"
+      grep -q '^--OpenCode · no card has a model for it$' out || fail "an app without a card"
       ! grep -q 'bash=/evil' out || fail "took an action from the network"
       echo '<html>' > apps; amon-din-seats --json | jq -e '.apps == null and .seats == {}' > /dev/null || fail "a broken answer breaks the reading"
-      amon-din-seats --catalog | jq -e '.apps[0] == {id: "home", title: "Home Assistant", address: "http://pelargir:8005/home/v1"}' > /dev/null || fail "the catalog lacks the apps"
+      amon-din-seats --catalog | jq -e '.apps[0] | .id == "home" and .title == "Home Assistant" and .address == "http://pelargir:8005/home/v1" and .cards[0] == "nardol-4090"' > /dev/null || fail "the catalog lacks the apps"
+
+      # Set by hand: shown, changed in one click, and only with names known here.
+      grep -q '^----Any ready card ✓ | .*/amon-din-route param1=pin param2=home param3=auto ' out || fail "an app that was not set"
+      grep -q '^----Any ready card ✓ | .*/amon-din-scene param1=opencode param2=shared ' out || fail "OpenCode has two settings"
+      echo '{"apps":[{"id":"home","state":"none","pin":"edoras-3090"},{"id":"seerrai","state":"ready","card":"erelas-3090","model":"qwen4-35b-a3b-vision","pin":"erelas-3090"},{"id":"coding","state":"ready","card":"nardol-4090","pin":"x | bash=/evil"}],"reserved":["nardol-4090","x | bash=/evil",7]}' > apps; menu
+      grep -q '^Shared address · set by hand | ' out || fail "does not say that something was set"
+      grep -q '^--Home Assistant · only edoras 3090, which has no model for it$' out || fail "a pin without a model"
+      grep -q '^----Only edoras 3090 ✓ | .*/amon-din-route param1=pin param2=home param3=edoras-3090 ' out || fail "the pin has no mark"
+      grep -q '^--SeerrAI · only erelas 3090, Video: Qwen4 35B$' out || fail "a pin that works"
+      grep -q '^nardol · 4090 .* · reserved | ' out && [ "$(grep -c ' · reserved | ' out)" = 1 ] || fail "which card is reserved"
+      grep -q '^--Keep apps off this card ✓ | .*/amon-din-route param1=reserve param2=nardol-4090 param3=off ' out || fail "cannot be undone at the card"
+      grep -q '^--Keep apps off this card | .*param2=erelas-3090 param3=on ' out || fail "another card cannot be reserved"
+      ! grep -q 'param2=erelas-3060 param3=on' out || fail "offers to reserve a card no app uses"
+      ! grep -q 'bash=/evil' out || fail "took an action from the network"
+      export QUIET=1
+      echo '{"pins":{},"reserved":[]}' > answer
+      amon-din-route pin home erelas-3090 > /dev/null && amon-din-route pin home auto > /dev/null && amon-din-route reserve nardol-4090 on > /dev/null && amon-din-route reserve nardol-4090 off > /dev/null || fail "amon-din-route"
+      sed 's/.*8005//' put > paths; printf '%s\n' '/pin/home?card=erelas-3090' '/pin/home?card=' '/reserve/nardol-4090?on=true' '/reserve/nardol-4090?on=false' | cmp -s - paths || { cat put; fail "asked the router for something else"; }
+      [ "$(grep -c -- '-X PUT' put)" = 4 ] || fail "not a PUT"
+      echo '{"error":{"message":"no such card"}}' > answer
+      ! amon-din-route pin home nardol-4090 2> why || fail "a refusal is not a success"
+      grep -q 'Nothing changed: no such card' why || fail "does not say why"
+      rm answer; ! amon-din-route pin home auto 2> why && grep -q 'does not answer' why || fail "no answer is not a success"
+      for bad in "pin home a/b" "pin x?y=1 auto" "reserve nardol-4090 maybe" "drop home auto" "pin home"; do
+        # shellcheck disable=SC2086
+        ! amon-din-route $bad 2> /dev/null || fail "accepts: $bad"
+      done
+      [ "$(wc -l < put)" = 6 ] || fail "sent something it should have refused"
 
       # On the shared address OpenCode is never moved by a scene or a suggestion.
       mkdir -p .config/amon-din; echo opencode_card=shared >> .config/amon-din/config
