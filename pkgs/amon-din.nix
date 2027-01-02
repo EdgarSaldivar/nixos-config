@@ -262,7 +262,8 @@ let
         curl -fsS --connect-timeout 2 --max-time 4 "http://$h:${toString gpuSeats.port}/seats" > "$tmp/$h" 2>/dev/null &
       done
       curl -fsS --connect-timeout 2 --max-time 4 "http://${needs.host}:${toString needs.port}/plan" > "$tmp/.plan" 2>/dev/null &
-      curl -fsS --connect-timeout 2 --max-time 4 "http://${apps.host}:${toString apps.port}/apps" > "$tmp/.apps" 2>/dev/null &
+      curl -fsS --connect-timeout 2 --max-time 4 "${routerUrl}/apps" > "$tmp/.apps" 2>/dev/null &
+      curl -fsS --connect-timeout 2 --max-time 4 "${routerUrl}/usage" > "$tmp/.usage" 2>/dev/null &
       wait
       got='{"seats":{},"history":[]}'
       for h in "''${hosts[@]}"; do
@@ -274,6 +275,14 @@ let
         .apps = [$a[0].apps[] | select(type == "object" and (.id | type) == "string" and (.state | type) == "string")
           | {id, state, card, model, pin} | select(all(.card, .model, .pin; . == null or type == "string"))]
         | .reserved = [$a[0].reserved // [] | .[] | strings]' <<<"$got" 2>/dev/null) && got=$next
+      # Who used the cards, counted by the router. Numbers and plain names only.
+      next=$(jq -c --slurpfile u "$tmp/.usage" '
+        def plain: type == "string" and test("^[A-Za-z0-9._-]{1,80}$");
+        def counts: with_entries(select((.key | plain) and (.value | type) == "number"));
+        def span: {
+          apps: [.apps[] | select((.id | plain) and (.title | type) == "string") | {id, title, card: (.card | if plain then . else null end)} + ({requests, failed, read, wrote, speed} | map_values(numbers))],
+          cards: [.cards[] | select((.card | plain) and (.working | type) == "number") | {card, working, modes: (.modes | counts)}]};
+        .usage = ($u[0] | {today: (.today | span), week: (.week | span), days: [.days[] | select(.day | plain) | {day, apps: (.apps | counts), cards: (.cards | counts)}]})' <<<"$got" 2>/dev/null) && got=$next
       # Without the planner everything else works the same, and so it does with one
       # of another version: an entry of a shape not known here is left out.
       next=$(jq -c --slurpfile p "$tmp/.plan" '
@@ -998,6 +1007,24 @@ let
                   "----Copy its address | bash=\($copy) param1=\($a.address) terminal=false sfimage=doc.on.doc tooltip=\"\($a.address)\""),
               ($reserved[] | "--\($names[.]) is reserved, click to let apps use it | bash=\($route) param1=reserve param2=\(.) param3=off terminal=false refresh=true sfimage=hand.raised"),
               "--Where each app would go now | color=secondaryLabelColor size=11" end),
+            (if .usage == null then empty else
+              def many: if . >= 999500 then "\(. / 100000 | round / 10)M" elif . >= 1000 then "\(. / 1000 | round)k" else tostring end;
+              def long: if . >= 3600 then "\(. / 360 | round / 10) h" elif . >= 60 then "\(. / 60 | round) min" else "under a minute" end;
+              def grey: "\(.) | color=secondaryLabelColor size=12";
+              def lines($none):
+                (if .apps == [] then "--\($none)" | grey else (.apps[]
+                  | "--\(.title | clean) · \(.requests | many) request\(if .requests == 1 then "" else "s" end)\(if $names[.card // ""] then ", mostly \($names[.card])" else "" end)",
+                    ([(if (.read // 0) > 0 or (.wrote // 0) > 0 then "read \(.read // 0 | many) and wrote \(.wrote // 0 | many) tokens" else empty end),
+                      (if .speed then "\(.speed) tokens/s" else empty end),
+                      (if (.failed // 0) > 0 then "\(.failed | many) failed" else empty end)] | if . == [] then empty else "--   \(join(" · "))" | grey end)) end),
+                (.cards[] | select($names[.card]) | ([.modes | to_entries[] | select(.key != "off") | .value] | add // 0) as $on
+                  | "--\($names[.card]) · \(if $on < 60 then "off" elif .working < 60 then "idle for \($on | long)" else "worked \(.working | long) of \($on | long) on" end)\(if (.modes.gaming // 0) >= 60 then ", \(.modes.gaming | long) of games" else "" end)\(if (.modes.training // 0) >= 60 then ", \(.modes.training | long) of training" else "" end)");
+              "Usage | sfimage=chart.bar.xaxis",
+              ("--Today" | grey), (.usage.today | lines("No app used the shared address yet")),
+              "-----",
+              ("--Last 7 days" | grey), (.usage.week | lines("No app used the shared address")),
+              "-----",
+              ("--Apps that talk to a card directly count only in its hours" | grey) end),
             "Recent changes | sfimage=clock.arrow.circlepath",
             (if .history == [] then "--Nothing yet | color=secondaryLabelColor" else
               (.history[] | (.name // "") as $n

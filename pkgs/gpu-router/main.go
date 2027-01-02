@@ -32,10 +32,12 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -73,8 +75,11 @@ type router struct {
 	hosts map[string]*host // by status address
 	woken map[string]time.Time
 	use   map[string]*use
-	set   byHand
-	file  string // where that is kept; empty in a test
+	usage *usage
+	// What each app and model is called.
+	titles map[string]string
+	set    byHand
+	file   string // where that is kept; empty in a test
 }
 
 // host keeps one machine's last answer for a moment, so that a burst asks once.
@@ -119,9 +124,10 @@ var (
 func newRouter(c config) (*router, error) {
 	r := &router{
 		conf: c, apps: map[string]*app{}, wait: time.Duration(c.Wait) * time.Second, poll: time.Second, pass: passing, slow: stuck, fresh: time.Second,
-		hosts: map[string]*host{}, woken: map[string]time.Time{}, use: map[string]*use{},
+		hosts: map[string]*host{}, woken: map[string]time.Time{}, use: map[string]*use{}, usage: newUsage(), titles: map[string]string{},
 	}
-	for _, x := range c.Cards {
+	for id, x := range c.Cards {
+		x.id = id
 		r.hosts[x.Status] = &host{}
 	}
 	for _, a := range c.Apps {
@@ -129,6 +135,7 @@ func newRouter(c config) (*router, error) {
 			return nil, fmt.Errorf("%s is there twice", a.ID)
 		}
 		r.apps[a.ID], r.use[a.ID] = a, &use{}
+		r.titles[a.ID] = a.Title
 		for _, p := range a.Cards {
 			if c.Cards[p.Card] == nil {
 				return nil, fmt.Errorf("%s: no card %s", a.ID, p.Card)
@@ -528,6 +535,7 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 	if err != nil {
 		if q.Context().Err() == nil {
 			log.Printf("%s: %v", a.ID, err)
+			r.usage.request(a.ID, "", tally{Failed: 1})
 			fail(w, http.StatusServiceUnavailable, true, err.Error())
 		}
 		return
@@ -549,6 +557,8 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 		u.Active--
 		r.mu.Unlock()
 	}()
+
+	count := func(t tally) { r.usage.request(a.ID, c.id, t) }
 
 	// The card's own name for its model goes where the app's was.
 	served, _ := json.Marshal(m.Served)
@@ -584,12 +594,21 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 			if p.StatusCode >= 500 {
 				p.Header.Set("X-Should-Retry", "false")
 			}
+			p.Body = &meter{ReadCloser: p.Body, stream: streams(p), done: func(t tally, broken bool) {
+				// An app that hangs up breaks it off too, and that is no failure.
+				if p.StatusCode >= 500 || broken && q.Context().Err() == nil {
+					t.Failed = 1
+				}
+				count(t)
+			}}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, q *http.Request, err error) {
 			if q.Context().Err() != nil {
+				count(tally{})
 				return
 			}
+			count(tally{Failed: 1})
 			log.Printf("%s: %s stopped: %v", a.ID, c.Name, err)
 			fail(w, http.StatusFailedDependency, false, c.Name+" stopped while answering. It may have acted on the request already")
 		},
@@ -775,6 +794,8 @@ func (r *router) handler(fixed string) http.Handler {
 			answer(w, map[string]any{"object": "list", "data": list})
 		case q.Method == "GET" && path == "/apps" && name == "":
 			answer(w, map[string]any{"apps": r.now(), "reserved": append([]string{}, r.byHand().Reserved...)})
+		case q.Method == "GET" && path == "/usage" && name == "":
+			answer(w, r.usage.report(r.titles))
 		case q.Method == "PUT" && name == "":
 			r.change(w, q)
 		// This address answers, whatever the cards do.
@@ -790,7 +811,7 @@ func (r *router) handler(fixed string) http.Handler {
 
 func main() {
 	file := flag.String("config", "", "cards and apps, as JSON")
-	kept := flag.String("state", "", "where to keep what is set by hand")
+	kept := flag.String("state", "", "the folder for what is set by hand, and the usage")
 	flag.Parse()
 	var c config
 	raw, err := os.ReadFile(*file)
@@ -805,16 +826,10 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 	if *kept != "" {
-		r.load(*kept)
+		r.load(*kept + "/by-hand.json")
+		r.usage.load(*kept + "/usage.json")
 	}
-	// Before a machine goes to sleep, this has seen what it was doing.
-	go func() {
-		for ; ; time.Sleep(15 * time.Second) {
-			for id, x := range c.Cards {
-				go r.read(x, id, true)
-			}
-		}
-	}()
+	go r.watch()
 	// ⚠️ NO SLOW STOP. Waiting for answers here would leave Home Assistant without
 	// an address meanwhile, and the longest ones would still be cut.
 	failed := make(chan error)
@@ -823,5 +838,12 @@ func main() {
 		go func() { failed <- srv.ListenAndServe() }()
 		log.Printf("on %s %s", l.Addr, l.App)
 	}
-	log.Fatal(<-failed)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	select {
+	case err := <-failed:
+		log.Fatal(err)
+	case <-stop:
+		r.usage.save()
+	}
 }

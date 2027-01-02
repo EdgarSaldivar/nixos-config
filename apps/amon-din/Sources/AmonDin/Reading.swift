@@ -8,6 +8,8 @@ struct Reading: Decodable, Equatable {
     var apps: [Landing]?
     /// Cards that no app is sent to, unless it is set to use one.
     var reserved: [String] = []
+    /// Nil without an answer, or from packages that do not ask for it yet.
+    var usage: Usage?
 
     init() {}
     /// One card this version cannot read must not hide the others.
@@ -21,8 +23,9 @@ struct Reading: Decodable, Equatable {
         history = (try c.decodeIfPresent([Maybe<Change>].self, forKey: .history) ?? []).compactMap(\.value)
         apps = try c.decodeIfPresent([Maybe<Landing>].self, forKey: .apps)?.compactMap(\.value)
         reserved = (try? c.decodeIfPresent([String].self, forKey: .reserved)) ?? []
+        usage = try? c.decodeIfPresent(Usage.self, forKey: .usage)
     }
-    private enum Keys: CodingKey { case seats, history, apps, reserved }
+    private enum Keys: CodingKey { case seats, history, apps, reserved, usage }
 }
 
 struct Landing: Decodable, Equatable {

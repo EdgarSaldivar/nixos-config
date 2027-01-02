@@ -39,7 +39,7 @@ in
         "--config"
         "${settings}"
         "--state"
-        "/var/lib/gpu-router/by-hand.json"
+        "/var/lib/gpu-router"
       ];
       StateDirectory = "gpu-router";
       Restart = "always";

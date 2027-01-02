@@ -75,7 +75,9 @@ final class Panel {
     var scenes: [(id: String, scene: Scene)] = []
     var opencode = "nardol-4090"
     var suggestion: String?
-    var selected = "nardol-4090"
+    var selected = "nardol-4090" { didSet { showUsage = false } }
+    /// The usage is in the place of the selected card.
+    var showUsage = ProcessInfo.processInfo.environment["AMON_DIN_SHOW"] == "usage"
     var question: Question?
     var notes: [Note] = []
     var busy: [String: String] = [:] { didSet { if busy.isEmpty, !oldValue.isEmpty { idle?() } } } // card or scene -> what is happening to it
