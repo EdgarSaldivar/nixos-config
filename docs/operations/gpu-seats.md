@@ -187,7 +187,8 @@ Home Assistant uses the same router on pelargir itself, at `127.0.0.1:8001`.
 **Two machines with the same model:** the first card in the app's `cards` gets the request, also when it is busy.
 
 **A machine that sleeps** is woken for any app that lists its card, but only when no card that is awake will do, and
-not when the model it had before it slept is not for that app. It stays awake afterwards.
+not when the model it had before it slept is not for that app. A card that is changing its model gets 20 seconds
+first, and one that is loading gets 5 minutes. The machine stays awake afterwards.
 
 **By hand**, in the menu or the Mac app, for every device at once and until it is changed back:
 

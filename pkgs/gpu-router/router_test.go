@@ -133,6 +133,29 @@ func TestJudge(t *testing.T) {
 			t.Errorf("asleep after %+v: %v %q", c.last, st, why)
 		}
 	}
+	// A choice that ran out while it slept: what comes back then is what counts.
+	timed := &reading{Mode: "free", Until: 100, Back: "big"}
+	for _, c := range []struct {
+		r    *reading
+		at   int64
+		want state
+	}{
+		{timed, 99, no}, {timed, 100, asleep},
+		{&reading{Mode: "serving", Profile: "big", Until: 100, Back: "free"}, 100, no},
+		{&reading{Mode: "serving", Profile: "big", Until: 100, Back: "text"}, 100, no},
+		{&reading{Mode: "free", Until: 100}, 100, asleep},
+		{nil, 100, asleep},
+	} {
+		if st, why := judge(a.Cards[0], world["a"], nil, c.r.at(c.at), nil); st != c.want {
+			t.Errorf("%+v at %d: %v %q", c.r, c.at, st, why)
+		}
+	}
+	// Held to a model that this card never has: not worth waking or waiting for.
+	for _, r := range []*reading{nil, {Mode: "free"}, {Mode: "serving", Profile: "big"}} {
+		if st, _ := judge(place{Card: "a"}, world["a"], r, nil, nil); st != no {
+			t.Errorf("without the model: %+v %v", r, st)
+		}
+	}
 	if !possible(a, world, []string{"video"}) || possible(a, world, []string{"audio"}) {
 		t.Error("possible")
 	}
@@ -435,13 +458,78 @@ func TestWakesOnlyForNeed(t *testing.T) {
 }
 
 func TestWakesForOneThatHangs(t *testing.T) {
+	// gpu-seatd says "loading" of a model that hangs, for as long as it does.
+	for _, mode := range []string{"serving big", "loading big"} {
+		f := start(t)
+		f.wait, f.slow = time.Second, 300*time.Millisecond
+		f.sick["a"], f.sick["b"] = true, true
+		f.set("b", mode)
+		f.ask(t, "home")
+		if !f.wokeA() {
+			t.Errorf("waited for a card that says %q and does not answer", mode)
+		}
+	}
+}
+
+func TestWaitsBeforeItWakes(t *testing.T) {
+	// The other card changes its model: that is worth a moment.
 	f := start(t)
-	f.wait = time.Second
-	f.sick["a"], f.sick["b"] = true, true
+	f.wait, f.pass = 5*time.Second, 2*time.Second
+	f.set("b", "other")
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		f.set("b", "serving big")
+	}()
+	if code, on, body := f.ask(t, "home"); code != 200 || on != "host b" || f.wokeA() {
+		t.Errorf("a switch: %d %s %s, woke it: %v", code, on, body, f.wokeA())
+	}
+	// One lost answer of a card that is fine. It is asked first, as for SeerrAI.
+	f = start(t)
+	f.wait, f.pass = 5*time.Second, 2*time.Second
+	slices.Reverse(f.apps["home"].Cards)
 	f.set("b", "serving big")
 	f.ask(t, "home")
-	if !f.wokeA() {
-		t.Error("waited for a card that says it serves and does not answer")
+	f.set("b", "")
+	time.Sleep(30 * time.Millisecond)
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		f.set("b", "serving big")
+	}()
+	if code, on, body := f.ask(t, "home"); code != 200 || on != "host b" || f.wokeA() {
+		t.Errorf("a lost answer: %d %s %s, woke it: %v", code, on, body, f.wokeA())
+	}
+	// Empty for long: nothing will come of it, so there is no wait before waking.
+	f = start(t)
+	f.wait, f.pass = 300*time.Millisecond, 100*time.Millisecond
+	f.set("b", "free")
+	f.ask(t, "sheets")
+	time.Sleep(150 * time.Millisecond)
+	began := time.Now()
+	f.ask(t, "home")
+	f.router.mu.Lock()
+	woken := f.woken[world["a"].MAC]
+	f.router.mu.Unlock()
+	if woken.IsZero() || woken.Sub(began) > 90*time.Millisecond {
+		t.Error("waited for a card that has been empty all along")
+	}
+}
+
+// A request that is on its way to a card when that is reserved goes elsewhere.
+func TestReservedMeanwhile(t *testing.T) {
+	f := start(t)
+	f.wait = 3 * time.Second
+	f.set("a", "serving big")
+	f.set("b", "serving big")
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if f.put(t, "/reserve/a?on=true") != 200 {
+			t.Error("not reserved")
+		}
+		w.WriteHeader(500)
+	}))
+	defer slow.Close()
+	f.conf.Cards["a"].Lease = slow.URL
+	if code, on, body := f.ask(t, "home"); code != 200 || on != "host b" || len(f.sent("a")) != 0 {
+		t.Errorf("%d %s %s", code, on, body)
 	}
 }
 

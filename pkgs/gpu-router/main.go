@@ -46,6 +46,9 @@ const (
 	// How long a card may look empty while it changes its model. One that was
 	// left empty costs an app that much before it is told.
 	passing = 20 * time.Second
+	// The slowest model is there in 2.5 minutes. gpu-seatd calls one that hangs
+	// "loading" too, and nothing good comes of waiting for that.
+	stuck = 5 * time.Minute
 )
 
 // What may be asked of a model server. Everything else some engines have, such
@@ -61,6 +64,7 @@ type router struct {
 	wait time.Duration
 	poll time.Duration
 	pass time.Duration
+	slow time.Duration
 	// How long a machine's answer counts as new.
 	fresh time.Duration
 	held  atomic.Int64
@@ -77,9 +81,11 @@ type router struct {
 type host struct {
 	sync.Mutex
 	at     time.Time
-	cards  map[string]*reading // nil when it did not answer
-	last   map[string]*reading // its last answer, however long ago
-	asking chan struct{}       // closed when the question on its way is answered
+	cards  map[string]*reading  // nil when it did not answer
+	last   map[string]*reading  // its last answer, however long ago
+	since  map[string]time.Time // when each card was first seen doing what it does
+	missed int                  // questions without an answer since
+	asking chan struct{}        // closed when the question on its way is answered
 }
 
 type use struct {
@@ -112,7 +118,7 @@ var (
 
 func newRouter(c config) (*router, error) {
 	r := &router{
-		conf: c, apps: map[string]*app{}, wait: time.Duration(c.Wait) * time.Second, poll: time.Second, pass: passing, fresh: time.Second,
+		conf: c, apps: map[string]*app{}, wait: time.Duration(c.Wait) * time.Second, poll: time.Second, pass: passing, slow: stuck, fresh: time.Second,
 		hosts: map[string]*host{}, woken: map[string]time.Time{}, use: map[string]*use{},
 	}
 	for _, x := range c.Cards {
@@ -137,12 +143,20 @@ func newRouter(c config) (*router, error) {
 	return r, nil
 }
 
-// read asks a card's machine what the card does. Nil means no answer.
+// seen is what is known about a card.
+type seen struct {
+	now, last *reading // now is nil when there is no answer
+	since     time.Time
+	missed    int
+	skipped   bool
+}
+
+// read asks a card's machine what the card does.
 //
 // With `quick` it does not wait for a machine that did not answer last time: one
 // that is off must not cost every request its silence. `skipped` says that it
 // did so; the question goes out all the same, for the next one to read.
-func (r *router) read(c *card, id string, quick bool) (now, last *reading, skipped bool) {
+func (r *router) read(c *card, id string, quick bool) seen {
 	h := r.hosts[c.Status]
 	h.Lock()
 	if time.Since(h.at) > r.fresh {
@@ -152,7 +166,7 @@ func (r *router) read(c *card, id string, quick bool) (now, last *reading, skipp
 		}
 		if quick && !h.at.IsZero() && h.cards == nil {
 			defer h.Unlock()
-			return nil, h.last[id], true
+			return seen{last: h.last[id].at(time.Now().Unix()), missed: h.missed, skipped: true}
 		}
 		wait := h.asking
 		h.Unlock()
@@ -160,7 +174,7 @@ func (r *router) read(c *card, id string, quick bool) (now, last *reading, skipp
 		h.Lock()
 	}
 	defer h.Unlock()
-	return h.cards[id], h.last[id], false
+	return seen{now: h.cards[id], last: h.last[id].at(time.Now().Unix()), since: h.since[id], missed: h.missed}
 }
 
 func (h *host) ask(url string) {
@@ -181,10 +195,20 @@ func (h *host) ask(url string) {
 	}
 	h.Lock()
 	defer h.Unlock()
-	h.cards, h.at = cards, time.Now()
-	if cards != nil {
-		h.last = cards
+	h.at = time.Now()
+	if cards == nil {
+		h.missed++
+	} else {
+		since := map[string]time.Time{}
+		for id, now := range cards {
+			since[id] = h.at
+			if old := h.cards[id]; old != nil && old.Mode == now.Mode && old.Profile == now.Profile {
+				since[id] = h.since[id]
+			}
+		}
+		h.last, h.since, h.missed = cards, since, 0
 	}
+	h.cards = cards
 	close(h.asking)
 	h.asking = nil
 }
@@ -232,8 +256,8 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 		}
 		var whys []string
 		var sleepers []*card
-		// `awake` is the best of the cards that are, without those that should
-		// have answered by now.
+		// `awake` is the best of the cards that are, as far as it is worth waiting
+		// for: not one that has been empty or stuck for long.
 		best, awake, skipped := no, no, false
 		for _, p := range places {
 			c := r.conf.Cards[p.Card]
@@ -241,9 +265,16 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 				whys = append(whys, c.Name+" is reserved")
 				continue
 			}
-			now, last, skip := r.read(c, p.Card, quick)
-			skipped = skipped || skip
-			st, why := judge(p, c, now, last, wants)
+			s := r.read(c, p.Card, quick)
+			now := s.now
+			skipped = skipped || s.skipped
+			st, why := judge(p, c, now, s.last, wants)
+			if now == nil && st == no && s.missed == 1 && s.last != nil {
+				// One answer that got lost says nothing about a card that was fine.
+				if was, _ := judge(p, c, s.last, nil, wants); was >= soon {
+					st, s.since = maybe, time.Now()
+				}
+			}
 			if now == nil && st == no && !hope.IsZero() {
 				st = maybe // one answer that got lost does not end a wait
 			}
@@ -257,15 +288,26 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 				} else if conn, err := dial(ctx, "tcp", strings.TrimPrefix(c.URL, "http://")); err != nil {
 					release()
 					st, why = soon, "does not answer any more"
+				} else if !r.mayUse(a, p.Card) {
+					// Set by hand while this was under way.
+					conn.Close()
+					release()
+					st, why = soon, "was just set aside"
 				} else {
 					return c, c.Models[now.Profile], conn, release, nil
 				}
 			}
 			whys = append(whys, c.Name+" "+why)
 			best = max(best, st)
+			hopeful := time.Since(s.since) < r.pass
+			if st == soon && now.Mode == "loading" {
+				hopeful = time.Since(s.since) < r.slow
+			} else if st == soon {
+				hopeful = time.Since(began) < r.pass
+			}
 			if st == asleep {
 				sleepers = append(sleepers, c)
-			} else if st != soon || now.Mode == "loading" || time.Since(began) < r.pass {
+			} else if hopeful {
 				awake = max(awake, st)
 			}
 		}
@@ -277,7 +319,7 @@ func (r *router) find(ctx context.Context, a *app, wants []string) (*card, model
 		}
 		// ⛔ ONLY WHEN NO OTHER CARD WILL DO. A machine that the owner put to sleep
 		// stays awake once it is woken.
-		if awake < asleep {
+		if awake == no {
 			for _, c := range sleepers {
 				r.wakeUp(c)
 				woke = true
@@ -595,8 +637,9 @@ func (r *router) now() []map[string]any {
 				whys = append(whys, c.Name+" is reserved")
 				continue
 			}
-			s, last, _ := r.read(c, p.Card, false)
-			st, why := judge(p, c, s, last, nil)
+			seen := r.read(c, p.Card, false)
+			s := seen.now
+			st, why := judge(p, c, s, seen.last, nil)
 			if st > max(best, maybe) {
 				best = st
 				e["state"] = map[state]string{maybe: "none", asleep: "asleep", soon: "loading", ready: "ready"}[st]
@@ -626,6 +669,13 @@ func (r *router) byHand() byHand {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.set
+}
+
+// mayUse says whether an app may use a card at this moment.
+func (r *router) mayUse(a *app, card string) bool {
+	set := r.byHand()
+	places, pinned := set.of(a)
+	return slices.ContainsFunc(places, func(p place) bool { return p.Card == card }) && (pinned || !slices.Contains(set.Reserved, card))
 }
 
 // load takes up what was set before a restart. An app or card that is gone since

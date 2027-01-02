@@ -123,6 +123,23 @@ type reading struct {
 	ID      string `json:"id"`
 	Mode    string `json:"mode"`
 	Profile string `json:"profile"`
+	// When a timed choice ends, in Unix time, and what comes back then.
+	Until int64  `json:"until"`
+	Back  string `json:"back"`
+}
+
+// at is what a card that last said this does at another time, as far as that can
+// be known. A choice that ran out meanwhile does not count any more.
+func (r *reading) at(unix int64) *reading {
+	switch {
+	case r == nil || r.Until == 0 || unix < r.Until:
+		return r
+	case r.Back == "free":
+		return &reading{ID: r.ID, Mode: "free"}
+	case r.Back != "":
+		return &reading{ID: r.ID, Mode: "serving", Profile: r.Back}
+	}
+	return nil
 }
 
 type state int
@@ -139,6 +156,10 @@ const (
 // is what it did when its machine last answered: it wakes up doing the same, so
 // one that had the wrong model is left asleep.
 func judge(p place, c *card, r, last *reading, wants []string) (state, string) {
+	// An app that was held to one of its models, and this card never has that.
+	if len(p.Models) == 0 {
+		return no, "does not have that model"
+	}
 	if r == nil {
 		if c.MAC == "" {
 			return no, "does not answer"
