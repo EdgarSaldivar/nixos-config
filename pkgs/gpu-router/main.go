@@ -202,7 +202,9 @@ func (h *host) ask(url string) {
 		since := map[string]time.Time{}
 		for id, now := range cards {
 			since[id] = h.at
-			if old := h.cards[id]; old != nil && old.Mode == now.Mode && old.Profile == now.Profile {
+			// Neither a lost answer nor the next try of a model that keeps crashing
+			// is a new start.
+			if old := h.last[id]; old != nil && old.Mode == now.Mode && (old.Profile == now.Profile || now.Mode == "loading") {
 				since[id] = h.since[id]
 			}
 		}

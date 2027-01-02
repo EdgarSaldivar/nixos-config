@@ -471,6 +471,27 @@ func TestWakesForOneThatHangs(t *testing.T) {
 	}
 }
 
+func TestStuckIsNotForgotten(t *testing.T) {
+	f := start(t)
+	f.set("b", "loading big")
+	h, b := f.hosts[f.conf.Cards["b"].Status], f.conf.Cards["b"]
+	look := func(mode string) time.Time {
+		f.set("b", mode)
+		f.forget()
+		return f.read(b, "b", false).since
+	}
+	first := look("loading big")
+	for _, mode := range []string{"", "loading big", "loading", "loading big"} {
+		look(mode)
+	}
+	if got := look("loading big"); first.IsZero() || !got.Equal(first) {
+		t.Error("a lost answer or a crash started the clock again")
+	}
+	if got := look("serving big"); !got.After(first) || h.missed != 0 {
+		t.Error("a new state has the old clock")
+	}
+}
+
 func TestWaitsBeforeItWakes(t *testing.T) {
 	// The other card changes its model: that is worth a moment.
 	f := start(t)
