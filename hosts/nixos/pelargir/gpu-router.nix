@@ -20,6 +20,9 @@ let
   settings = pkgs.writeText "gpu-router.json" (
     builtins.toJSON (import ../../../lib/gpu-router.nix { inherit lib; })
   );
+  # ⛔ Not 443: Traefik has that on this host through a hostPort, which takes what
+  # comes to the tailnet address too, and `ss` does not show it.
+  httpsPort = 8443;
   local = map (a: a.loopback) (lib.filter (a: a ? loopback) apps.apps);
 in
 {
@@ -67,6 +70,34 @@ in
     };
   };
 
+  # The same address over HTTPS, for apps that take nothing else, such as Dungeon
+  # Scriber's extractor: https://pelargir.<tailnet>.ts.net:8443. The shape of edoras's
+  # vllm-tailnet-serve. tailscaled keeps what it serves, so stopping this turns it
+  # off. It listens on the tailnet addresses only. A pod here reaches those too,
+  # and then the router sees tailscaled and not the pod, so the router refuses
+  # who is not on the tailnet by the address tailscaled passes on.
+  systemd.services.gpu-router-https = {
+    description = "Serve the GPU router over tailnet HTTPS";
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "tailscaled.service" ];
+    after = [ "tailscaled.service" ];
+    partOf = [ "tailscaled.service" ];
+    path = [ pkgs.tailscale ];
+    script = ''
+      set -eu
+      tailscale serve --bg --https=${toString httpsPort} http://127.0.0.1:${toString apps.port}
+    '';
+    preStop = ''
+      tailscale serve --https=${toString httpsPort} off || true
+    '';
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      Restart = "on-failure";
+      RestartSec = "10s";
+    };
+  };
+
   # ⛔ THE MODEL SERVERS HAVE NO LOGIN AND NEITHER HAS THIS. The tailnet is the
   # fence. The ports for apps on this machine are not opened at all. The firewall
   # trusts this host's pods, so the service itself refuses them (IPAddressDeny);
@@ -75,7 +106,13 @@ in
   assertions = [
     {
       assertion =
-        !lib.any (p: lib.elem p config.networking.firewall.allowedTCPPorts) ([ apps.port ] ++ local);
+        !lib.any (p: lib.elem p config.networking.firewall.allowedTCPPorts) (
+          [
+            apps.port
+            httpsPort
+          ]
+          ++ local
+        );
       message = "pelargir: the GPU router has no login; its ports must not be opened outside the tailnet.";
     }
   ];
