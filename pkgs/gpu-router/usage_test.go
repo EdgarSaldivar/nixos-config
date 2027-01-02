@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -99,13 +101,58 @@ func TestUsage(t *testing.T) {
 		t.Errorf("%+v", got.Days)
 	}
 
+	// A model that dies in the middle of an answer failed, and an app that hangs up
+	// in the middle of one did not.
+	wait := func(n int64) appUse {
+		t.Helper()
+		for range 100 {
+			for _, a := range get().Today.Apps {
+				if a.ID == "home" && a.Requests == n {
+					return a
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("%d requests were not counted: %+v", n, get().Today.Apps)
+		return appUse{}
+	}
+	f.do = func(w http.ResponseWriter, q *http.Request) {
+		fmt.Fprint(w, "data: {}\n\n")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}
+	if resp, err := http.Post(f.url+chat, "application/json", strings.NewReader(`{"model":"home"}`)); err == nil {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+	if a := wait(4); a.Failed != 2 {
+		t.Errorf("died in the middle: %+v", a)
+	}
+	f.do = func(w http.ResponseWriter, q *http.Request) {
+		fmt.Fprint(w, "data: {}\n\n")
+		w.(http.Flusher).Flush()
+		<-q.Context().Done()
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	q, _ := http.NewRequestWithContext(ctx, "POST", f.url+chat, strings.NewReader(`{"model":"home"}`))
+	resp, err := http.DefaultClient.Do(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Read(make([]byte, 4))
+	leave()
+	resp.Body.Close()
+	if a := wait(5); a.Failed != 2 {
+		t.Errorf("an app that hung up: %+v", a)
+	}
+
 	// It is there after a restart, and goes on.
 	f.usage.save()
 	u := newUsage()
 	u.load(file)
 	u.request("home", "b", tally{Wrote: 4})
 	r := u.report(nil)["today"].(span)
-	if r.Apps[0].Requests != 4 || r.Apps[0].Wrote != 25 || r.Apps[0].Title != "home" {
+	if r.Apps[0].Requests != 6 || r.Apps[0].Wrote != 25 || r.Apps[0].Title != "home" {
 		t.Errorf("after a restart: %+v", r.Apps[0])
 	}
 	for _, broken := range []string{`{`, `[null,{"day":"x"},{"day":"y","apps":{"a":null,"b":{}},"cards":{"c":null}}]`} {
@@ -147,6 +194,14 @@ func TestHours(t *testing.T) {
 	}
 	if b := r["days"].([]bar); b[5].Cards["n-4090"] != 45 || b[6].Cards["n-4090"] != 15 || b[6].Day != "2027-01-02" {
 		t.Errorf("%+v", b)
+	}
+	// The clock is set back over midnight and forth again: the day is there twice.
+	at = at.AddDate(0, 0, -1)
+	u.sample("n-4090", busy, 15*time.Second)
+	at = at.AddDate(0, 0, 1)
+	u.sample("n-4090", busy, 15*time.Second)
+	if b := u.report(nil)["days"].([]bar); b[5].Cards["n-4090"] != 60 || b[6].Cards["n-4090"] != 30 {
+		t.Errorf("after the clock went back: %+v", b)
 	}
 	at = at.AddDate(0, 0, 7)
 	if w := u.report(nil)["week"].(span); len(w.Cards) != 0 {

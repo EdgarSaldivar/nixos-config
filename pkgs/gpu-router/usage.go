@@ -56,6 +56,7 @@ type usage struct {
 	days  []*day // oldest first
 	file  string
 	dirty bool
+	saves sync.Mutex // one at a time
 	now   func() time.Time
 }
 
@@ -163,6 +164,8 @@ func (u *usage) load(file string) {
 }
 
 func (u *usage) save() {
+	u.saves.Lock()
+	defer u.saves.Unlock()
 	u.mu.Lock()
 	if u.file == "" || !u.dirty {
 		u.mu.Unlock()
@@ -230,10 +233,10 @@ func (u *usage) report(titles map[string]string) map[string]any {
 				today = append(today, d)
 			}
 			for id, t := range d.Apps {
-				b.Apps[id] = t.Requests
+				b.Apps[id] += t.Requests // a clock set back can make a day twice
 			}
 			for id, m := range d.Cards {
-				b.Cards[id] = m["working"]
+				b.Cards[id] += m["working"]
 			}
 		}
 		bars = append(bars, b)
@@ -293,8 +296,9 @@ type meter struct {
 	stream bool
 	first  time.Time
 	tail   []byte
+	broken bool // it ended before its end
 	once   sync.Once
-	done   func(tally)
+	done   func(t tally, broken bool)
 }
 
 // The count is in the last lines of an answer.
@@ -311,6 +315,7 @@ func (m *meter) Read(p []byte) (int, error) {
 			m.tail = m.tail[:copy(m.tail, m.tail[x:])]
 		}
 	}
+	m.broken = m.broken || err != nil && err != io.EOF
 	return n, err
 }
 
@@ -320,7 +325,7 @@ func (m *meter) Close() error {
 		if took := time.Since(m.first); m.stream && t.Wrote > 0 && took >= 50*time.Millisecond {
 			t.Timed, t.TimedMS = t.Wrote, took.Milliseconds()
 		}
-		m.done(t)
+		m.done(t, m.broken)
 	})
 	return m.ReadCloser.Close()
 }
@@ -364,8 +369,8 @@ func (r *router) watch() {
 		byHost[c.Status] = c
 	}
 	last := time.Now()
-	for n := 1; ; n++ {
-		time.Sleep(sampling)
+	// The first reading is at once and counts for nothing.
+	for n := 0; ; n++ {
 		// This machine's own pauses do not count as work of a card.
 		took := min(time.Since(last).Round(time.Second), 2*sampling)
 		last = time.Now()
@@ -381,7 +386,9 @@ func (r *router) watch() {
 				}
 				h.Unlock()
 				for id, s := range now {
-					r.usage.sample(id, s, took)
+					if took > 0 {
+						r.usage.sample(id, s, took)
+					}
 				}
 			})
 		}
@@ -389,5 +396,6 @@ func (r *router) watch() {
 		if n%4 == 0 {
 			r.usage.save()
 		}
+		time.Sleep(sampling)
 	}
 }

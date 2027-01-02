@@ -17,7 +17,7 @@ struct Usage: Decodable, Equatable {
         var detail: String? {
             var all: [String] = []
             if (read ?? 0) + (wrote ?? 0) > 0 { all.append("read \(Usage.many(read ?? 0)), wrote \(Usage.many(wrote ?? 0)) tokens") }
-            if let speed { all.append("\(Int(speed)) tokens/s") }
+            if let speed { all.append("\(Usage.many(speed)) tokens/s") }
             if let failed, failed > 0 { all.append("\(Usage.many(failed)) failed") }
             return all.isEmpty ? nil : all.joined(separator: ", ")
         }
@@ -50,11 +50,14 @@ struct Usage: Decodable, Equatable {
     var week: Span
     var days: [Day]
 
+    /// A number from the network can be anything, and Int stops the app at some.
     static func many(_ n: Double) -> String {
+        let n = n.isFinite ? min(max(n, 0), 1e12) : 0
         if n >= 999_500 { return String(format: "%.1fM", n / 1_000_000) }
         return n >= 1000 ? "\(Int((n / 1000).rounded()))k" : "\(Int(n))"
     }
     static func long(_ s: Double) -> String {
+        let s = s.isFinite ? min(max(s, 0), 1e12) : 0
         if s >= 3600 { return String(format: "%.1f h", s / 3600) }
         return s >= 60 ? "\(Int((s / 60).rounded())) min" : "under a minute"
     }

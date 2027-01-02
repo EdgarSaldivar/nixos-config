@@ -72,6 +72,7 @@ private func seat(_ json: String) throws -> Seat { try JSONDecoder().decode(Seat
     #expect(u.week.cards[0].detail == "Worked 1.5 h of 12.0 h on, 2.0 h of games")
     // The day it was here, not in Greenwich.
     #expect(Calendar.current.component(.day, from: try #require(u.days[0].date)) == 1)
+    for n in [1e300, -1e300, .infinity, .nan] { _ = Usage.many(n) + Usage.long(n) }
     // Half an answer hides the usage and nothing else.
     let half = try JSONDecoder().decode(Reading.self, from: Data(#"{"seats":{},"usage":{"today":{}},"reserved":["n"]}"#.utf8))
     #expect(half.usage == nil && half.reserved == ["n"])

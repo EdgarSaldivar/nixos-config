@@ -32,10 +32,12 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -592,9 +594,10 @@ func (r *router) serve(w http.ResponseWriter, q *http.Request, name, path string
 			if p.StatusCode >= 500 {
 				p.Header.Set("X-Should-Retry", "false")
 			}
-			p.Body = &meter{ReadCloser: p.Body, stream: streams(p), done: func(t tally) {
-				if p.StatusCode >= 500 {
-					t = tally{Failed: 1}
+			p.Body = &meter{ReadCloser: p.Body, stream: streams(p), done: func(t tally, broken bool) {
+				// An app that hangs up breaks it off too, and that is no failure.
+				if p.StatusCode >= 500 || broken && q.Context().Err() == nil {
+					t.Failed = 1
 				}
 				count(t)
 			}}
@@ -835,5 +838,12 @@ func main() {
 		go func() { failed <- srv.ListenAndServe() }()
 		log.Printf("on %s %s", l.Addr, l.App)
 	}
-	log.Fatal(<-failed)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	select {
+	case err := <-failed:
+		log.Fatal(err)
+	case <-stop:
+		r.usage.save()
+	}
 }
